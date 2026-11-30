@@ -31,6 +31,11 @@ type Grant struct {
 	CreatedAt int64
 }
 
+const (
+	maxChildren = 16
+	maxDepth    = 4 // root is depth 0; a grant at maxDepth cannot delegate
+)
+
 func expired(g *Grant, now int64) bool {
 	return g.Rules.Expires > 0 && now >= g.Rules.Expires
 }
@@ -59,6 +64,9 @@ func OpenGrant(cur realm, agent address, keyType, constraints string, approver a
 		panic("behalf: " + err.Error())
 	}
 	now := time.Now().Unix()
+	if rules.Expires > 0 && rules.Expires <= now {
+		panic("behalf: constraints expires must be in the future")
+	}
 	if expires != 0 {
 		if expires <= now {
 			panic("behalf: expires must be in the future")
@@ -101,11 +109,27 @@ func DelegateGrant(cur realm, parentID uint64, child address, constraints string
 	if expired(p, now) {
 		panic("behalf: parent expired")
 	}
-	if !agentMatches(cur, p) && !isMasterUser(cur, p.Owner) {
+	byAgent := agentMatches(cur, p)
+	if !byAgent && !isMasterUser(cur, p.Owner) {
 		panic("behalf: unauthorized")
 	}
 	if !child.IsValid() {
 		panic("behalf: invalid child")
+	}
+	// A child is bounded by its own rules, every ancestor's rules and
+	// RevokeGrant on any ancestor, not by the parent's session.
+	if child == p.Agent || child == p.Owner {
+		panic("behalf: invalid child agent")
+	}
+	if len(p.Children) >= maxChildren {
+		panic("behalf: too many children")
+	}
+	depth := 1
+	for a := p; a.Parent != 0; a = mustGrant(a.Parent) {
+		depth++
+	}
+	if depth > maxDepth {
+		panic("behalf: delegation too deep")
 	}
 	rules, err := policy.Parse(constraints)
 	if err != nil {
@@ -124,7 +148,11 @@ func DelegateGrant(cur realm, parentID uint64, child address, constraints string
 	}
 	putGrant(g)
 	p.Children = append(p.Children, id)
-	agents.Record(cross(cur), p.Agent.String(), "delegated", child.String(), 0)
+	actor := p.Owner.String()
+	if byAgent {
+		actor = p.Agent.String()
+	}
+	agents.Record(cross(cur), actor, "delegated", child.String(), 0)
 	chain.Emit("GrantDelegated", "id", strconv.FormatUint(id, 10), "parent", strconv.FormatUint(parentID, 10))
 	return id
 }

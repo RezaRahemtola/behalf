@@ -16,7 +16,7 @@ func agentMatches(cur realm, g *Grant) bool {
 	prev := cur.Previous()
 	pk, sess := isSession()
 	if g.KeyType == "session" {
-		return sess && pk == g.Agent && prev.Address() == g.Owner
+		return sess && prev.IsUser() && pk == g.Agent && prev.Address() == g.Owner
 	}
 	return prev.IsUser() && prev.Address() == g.Agent && !sess
 }

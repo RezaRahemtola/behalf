@@ -1,6 +1,7 @@
 package behalf
 
 import (
+	"strconv"
 	"chain"
 	"chain/banker"
 	"strings"
@@ -303,4 +304,46 @@ func TestWithdrawChildPanics(cur realm, t *testing.T) {
 	c := DelegateGrant(cross(cur), root, kid, "budget=10;payees="+payee.String())
 	testing.SetRealm(testing.NewUserRealm(owner))
 	uassert.AbortsContains(t, cur, "only root grants", func() { Withdraw(cross(cur), c, 1) })
+}
+
+func TestDelegateCaps(cur realm, t *testing.T) {
+	root := openAs(cur, owner, "account", rules(";sub_max=500"), 1000)
+	c := "budget=10;sub_max=10;payees=" + payee.String()
+	testing.SetRealm(testing.NewUserRealm(agent))
+	for i := 0; i < maxChildren; i++ {
+		DelegateGrant(cross(cur), root, testutils.TestAddress("k"+strconv.Itoa(i)), c)
+	}
+	uassert.AbortsContains(t, cur, "too many children", func() {
+		DelegateGrant(cross(cur), root, kid, c)
+	})
+
+	// depth: root(0) -> 1 -> 2 -> 3 -> 4; grant at depth 4 cannot delegate
+	root2 := openAs(cur, owner, "account", rules(";sub_max=500"), 1000)
+	prev, who := root2, agent
+	for i := 1; i <= 4; i++ {
+		next := testutils.TestAddress("d" + strconv.Itoa(i))
+		testing.SetRealm(testing.NewUserRealm(who))
+		prev = DelegateGrant(cross(cur), prev, next, c)
+		who = next
+	}
+	testing.SetRealm(testing.NewUserRealm(who))
+	uassert.AbortsContains(t, cur, "delegation too deep", func() {
+		DelegateGrant(cross(cur), prev, kid, c)
+	})
+}
+
+func TestDelegateRejectsSelfAndOwner(cur realm, t *testing.T) {
+	root := openAs(cur, owner, "account", rules(";sub_max=500"), 1000)
+	c := "budget=10;payees=" + payee.String()
+	testing.SetRealm(testing.NewUserRealm(agent))
+	uassert.AbortsContains(t, cur, "invalid child agent", func() { DelegateGrant(cross(cur), root, agent, c) })
+	uassert.AbortsContains(t, cur, "invalid child agent", func() { DelegateGrant(cross(cur), root, owner, c) })
+}
+
+func TestOpenConstraintExpiresPast(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(owner))
+	fund(cur, 1000)
+	uassert.AbortsContains(t, cur, "constraints expires", func() {
+		OpenGrant(cross(cur), agent, "account", rules(";expires=1234567890"), "", 0)
+	})
 }
