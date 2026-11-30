@@ -1,0 +1,78 @@
+# gnotif: the deployer (test1) declares the ApprovalRequested triggers; an
+# approval request emits every attribute their templates and params use.
+
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/nt/seqid/v0
+loadpkg gno.land/p/moul/txlink/v0
+loadpkg gno.land/p/nt/bptree/v0
+loadpkg gno.land/r/sys/names
+loadpkg gno.land/p/nym-gfanton001/gnotif/trigger/v0 $WORK/gno/deps/p/nym-gfanton001/gnotif/trigger/v0
+loadpkg gno.land/r/nym-gfanton001/gnotif/v1 $WORK/gno/deps/r/nym-gfanton001/gnotif/v1
+loadpkg gno.land/p/$NS/a2a/v0 $WORK/gno/p/a2a
+loadpkg gno.land/p/$NS/policy/v0 $WORK/gno/p/policy
+loadpkg $AGENTS $WORK/gno/r/agents
+loadpkg $BEHALF $WORK/gno/r/behalf
+loadpkg gno.land/r/test/relay $WORK/relay
+
+adduser alice
+adduser bob
+adduser carol
+adduser dave
+addkey phone
+
+gnoland start
+
+gnokey query vm/qeval --data "gno.land/r/nym-gfanton001/gnotif/v1.Active(\"$BEHALF\")"
+stdout '\("" string\)'
+
+# Only the deployer, directly, with its own key.
+! gnokey maketx call -pkgpath $BEHALF -func EnableNotifications -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stderr 'only the deployer'
+! gnokey maketx call -pkgpath gno.land/r/test/relay -func Enable -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+stderr 'only the deployer'
+gnokey maketx session create -pubkey $phone_pubkey -allow-paths vm/exec:$BEHALF -expires-at 1h -spend-limit 10000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test test1
+stdout OK!
+! gnokey maketx call -pkgpath $BEHALF -func EnableNotifications -master test1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test phone
+stderr 'only the deployer'
+
+gnokey maketx call -pkgpath $BEHALF -func EnableNotifications -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+stdout '\("(v1-[0-9]+),(v1-[0-9]+)" string\)'
+capture IDS '\("(v1-[0-9]+,v1-[0-9]+)" string\)'
+gasline EnableNotifications
+storagemax EnableNotifications 40000
+stdout '"type":"TriggerDeclared","attrs":\[\{"key":"id","value":"v1-[0-9]+"\},\{"key":"target","value":"'$BEHALF'"\},\{"key":"name","value":"approval_owner"\},\{"key":"event","value":"ApprovalRequested"\},\{"key":"filter","value":""\},\{"key":"param","value":"owner"\},\{"key":"title","value":"Approval needed"\},\{"key":"body","value":"\{amount\} ugnot to \{payee\} \(grant \{grant\}\)"\},\{"key":"link","value":"/a/\{grant\}/\{task\}"\}'
+stdout '\{"key":"name","value":"approval_approver"\},\{"key":"event","value":"ApprovalRequested"\},\{"key":"filter","value":""\},\{"key":"param","value":"approver"\}'
+stdout '\{"key":"verified","value":"true"\}'
+gnokey query vm/qeval --data "gno.land/r/nym-gfanton001/gnotif/v1.Active(\"$BEHALF\")"
+stdout '\("'$IDS'" string\)'
+gnokey query vm/qrender --data 'gno.land/r/nym-gfanton001/gnotif/v1:target/'$BEHALF
+stdout 'approval\\_owner · ApprovalRequested · param owner · ✓ verified'
+stdout 'approval\\_approver · ApprovalRequested · param approver · ✓ verified'
+
+# A repeat keeps the handle and the ids and declares nothing.
+gnokey maketx call -pkgpath $BEHALF -func EnableNotifications -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+stdout '\("'$IDS'" string\)'
+! stdout TriggerDeclared
+gasline EnableNotifications-repeat
+
+# An over-threshold payment emits ApprovalRequested from behalf with the
+# attributes the triggers read: owner, approver (params), amount, payee,
+# grant (body), grant, task (link).
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $carol_user_addr -args account -args 'budget=5000000;approve_above=1000000;payees='$bob_user_addr -args $dave_user_addr -args 0 -send 5000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(1 uint64\)'
+now DL 3600
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test carol
+capture TASK '"needs_approval:([^"]+)"'
+stdout '"type":"ApprovalRequested","attrs":\[\{"key":"task","value":"'$TASK'"\},\{"key":"grant","value":"1"\},\{"key":"amount","value":"2000000"\},\{"key":"payee","value":"'$bob_user_addr'"\},\{"key":"paymentId","value":"pay-big"\},\{"key":"owner","value":"'$alice_user_addr'"\},\{"key":"approver","value":"'$dave_user_addr'"\},\{"key":"url","value":"[^"]+"\}\],"pkg_path":"'$BEHALF'"'
+
+-- relay/gnomod.toml --
+module = "gno.land/r/test/relay"
+gno = "0.9"
+-- relay/relay.gno --
+package relay
+
+import behalf "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+
+func Enable(cur realm) string {
+	return behalf.EnableNotifications(cross(cur))
+}

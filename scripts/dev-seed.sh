@@ -23,6 +23,7 @@ AGENTS=gno.land/r/$NS/agents/v0
 ECHO=gno.land/r/$NS/agents/echo/v0
 NAMES=gno.land/r/$NS/agents/names/v0
 INFER=gno.land/r/$NS/agents/inference/v0
+GNOTIF=gno.land/r/nym-gfanton001/gnotif/v1
 # gnodev's default deployer; its mnemonic is public in the gno repo.
 TEST1_MNEMONIC="source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
 GNOT=1000000
@@ -123,6 +124,13 @@ for k in child payee approver; do
 	fi
 	printf '  %-9s %s ugnot\n' "$k" "$(balance "$a")"
 done
+
+log "gnotif triggers"
+# Idempotent: a repeat keeps the ids and declares nothing.
+r=$(call test1 $BEHALF EnableNotifications)
+show "deployer EnableNotifications" "$r"
+expect EnableNotifications "$r" '"v1-*,v1-*"'
+"$GNOKEY" query -remote "$RPC" vm/qrender --data "$GNOTIF:target/$BEHALF" | grep -E '^- ' | sed -E 's/^- \[\*\*(v1-[0-9]+)\*\*\]\([^)]*\) [^ ]+ · /  \1  /; s/\\//g'
 
 log "grant"
 NOW=$(date +%s)
@@ -233,4 +241,5 @@ cat <<EOF
   $WEB/r/${INFER#gno.land/r/}
   $WEB/r/${ECHO#gno.land/r/}
   $WEB/r/${NAMES#gno.land/r/}
+  $WEB/r/${GNOTIF#gno.land/r/}:target/$BEHALF
 EOF
