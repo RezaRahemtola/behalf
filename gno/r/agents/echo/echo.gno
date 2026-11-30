@@ -22,7 +22,7 @@ const (
 var store = a2a.NewStore()
 
 func init(cur realm) {
-	agents.Register(cross(cur), "echo", "", "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
+	agents.Register(cross(cur), "echo", path, "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
 }
 
 // sessionInfo is replaced by tests.
@@ -129,8 +129,7 @@ func CancelTask(cur realm, taskID string) string {
 	return GetTaskStatus(taskID)
 }
 
-// AgentCard returns the A2A agent card JSON.
-func AgentCard() string {
+func card() a2a.Card {
 	return a2a.Card{
 		Name:        "echo",
 		Description: "Test agent that exercises every A2A task state. Input prefixes: complete, fail, input, reject.",
@@ -140,5 +139,28 @@ func AgentCard() string {
 			ID: skill, Name: "Echo", Description: "Echoes the input or ends in the state named by its prefix.",
 			Tags: []string{"test"},
 		}},
-	}.JSON()
+	}
+}
+
+// AgentCard returns the A2A agent card JSON.
+func AgentCard() string { return card().JSON() }
+
+const recentTasks = 10
+
+// Render serves the agent card with recent tasks at "" and a task page at
+// "task/<id>"; GetTaskStatus and AgentCard stay the machine-readable forms.
+func Render(p string) string {
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	switch {
+	case p == "":
+		return card().Markdown() + "- **Track record**: [agent registry profile](" + agents.ProfileLink(path) + ")\n" + "\n" + store.RecentMarkdown(path, recentTasks)
+	case strings.HasPrefix(p, "task/"):
+		if t, ok := store.Get(p[len("task/"):]); ok {
+			return t.Markdown(path)
+		}
+		return "task not found"
+	}
+	return "not found"
 }

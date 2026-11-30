@@ -9,6 +9,7 @@ import (
 	"chain/runtime"
 	"chain/runtime/unsafe"
 	"strconv"
+	"strings"
 	"time"
 
 	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/a2a/v0"
@@ -41,7 +42,7 @@ var sessionInfo = runtime.GetSessionInfo
 
 func init(cur realm) {
 	operator = unsafe.OriginCaller()
-	agents.Register(cross(cur), "inference", "", "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
+	agents.Register(cross(cur), "inference", path, "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
 }
 
 // callerID is the session key for session-signed txs, the address for other
@@ -226,8 +227,7 @@ func Fail(cur realm, taskID, reason string) string {
 	return GetTaskStatus(taskID)
 }
 
-// AgentCard returns the A2A agent card JSON.
-func AgentCard() string {
+func card() a2a.Card {
 	return a2a.Card{
 		Name:        "inference",
 		Description: "Paid AI inference. Submit a task, pay " + strconv.FormatInt(price, 10) + " ugnot through a Behalf hold to this realm, then collect the result.",
@@ -237,8 +237,11 @@ func AgentCard() string {
 			ID: skill, Name: "Infer", Description: "Runs an AI inference request off-chain; the input is the prompt.",
 			Tags: []string{"ai", "paid"},
 		}},
-	}.JSON()
+	}
 }
+
+// AgentCard returns the A2A agent card JSON.
+func AgentCard() string { return card().JSON() }
 
 // forward sends captured funds on to the operator; the guard keeps the realm
 // from overdrafting.
@@ -248,4 +251,33 @@ func forward(cur realm, amount int64) {
 	}
 	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
 	b.SendCoins(cur.Address(), operator, chain.Coins{{"ugnot", amount}})
+}
+
+const recentTasks = 10
+
+// Render serves the agent card with recent tasks at "" and a task page at
+// "task/<id>"; GetTaskStatus and AgentCard stay the machine-readable forms.
+func Render(p string) string {
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	switch {
+	case p == "":
+		return card().Markdown() + "- **Track record**: [agent registry profile](" + agents.ProfileLink(path) + ")\n" + priceMarkdown() + "\n" + store.RecentMarkdown(path, recentTasks)
+	case strings.HasPrefix(p, "task/"):
+		if t, ok := store.Get(p[len("task/"):]); ok {
+			return t.Markdown(path)
+		}
+		return "task not found"
+	}
+	return "not found"
+}
+
+func priceMarkdown() string {
+	p := strconv.FormatInt(price, 10)
+	return "\n## Price\n\n**" + p + " ugnot** (" + strconv.FormatInt(price/1000000, 10) + "." +
+		strings.TrimRight(strconv.FormatInt(1000000+price%1000000, 10)[1:], "0") + " GNOT) per task, paid through a Behalf hold to this realm:\n\n" +
+		"1. `SubmitTask` answers `input required` with the price.\n" +
+		"2. The client's grant agent calls Behalf `Authorize` for " + p + " ugnot to `" + path + "`, with the task id as paymentID.\n" +
+		"3. The operator links the hold (`MarkPaid`), runs the request off-chain and calls `Complete`, which captures the hold; `Fail` voids it.\n"
 }

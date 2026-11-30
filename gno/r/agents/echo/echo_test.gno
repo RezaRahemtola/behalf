@@ -78,3 +78,26 @@ func TestSessionClient(cur realm, t *testing.T) {
 	sessionInfo = func() (address, int64, []string, bool) { return sess, 0, nil, true }
 	has(t, CancelTask(cross(cur), "s1"), "TASK_STATE_CANCELED")
 }
+
+func TestRender(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(alice))
+	SubmitTask(cross(cur), "r1", "echo", "", "fail please")
+	SubmitTask(cross(cur), "r[2]", "echo", "", "<b>hi</b>")
+	md := Render("")
+	has(t, md, "# echo")
+	has(t, md, "[SubmitTask echo](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/echo/v0$help&func=SubmitTask&skillID=echo)")
+	has(t, md, "[agent registry profile](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0:"+path+")")
+	has(t, md, "## Recent tasks")
+	i, j := strings.Index(md, ":task/r%5B2%5D)"), strings.Index(md, ":task/r1)")
+	uassert.True(t, i > 0 && j > i, md)
+	uassert.True(t, strings.Count(md, ":task/") <= recentTasks)
+	page := Render("task/r[2]")
+	has(t, page, "# Task r\\[2\\]")
+	has(t, page, "**completed**")
+	has(t, page, "data\\:text\\/plain\\,\\<b\\>hi\\<\\/b\\>")
+	has(t, Render("task/r1"), "| status | failed as requested |")
+	uassert.Equal(t, "task not found", Render("task/nope"))
+	uassert.Equal(t, "not found", Render("other"))
+	has(t, Render("?x=1"), "# echo")
+	has(t, agents.Render(path), "- card: [gno.land/r/")
+}

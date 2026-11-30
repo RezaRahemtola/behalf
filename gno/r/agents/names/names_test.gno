@@ -78,3 +78,14 @@ func TestSessionClient(cur realm, t *testing.T) {
 	sessionInfo = func() (address, int64, []string, bool) { return sess, 0, nil, true }
 	uassert.Equal(t, "bad_state", CancelTask(cross(cur), "s1"))
 }
+
+func TestRender(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(bob))
+	SubmitTask(cross(cur), "rn1", "available", "", "nym-renderx123")
+	md := Render("")
+	has(t, md, "# names")
+	has(t, md, "- **Lookup** (`lookup`): ")
+	has(t, md, "skillID=available")
+	has(t, md, ":task/rn1)")
+	has(t, Render("task/rn1"), "# Task rn1")
+}

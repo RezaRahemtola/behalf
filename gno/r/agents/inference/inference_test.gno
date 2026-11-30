@@ -100,6 +100,8 @@ func scenarioPaidFlowCapture(cur realm, t *testing.T) {
 	uassert.Equal(t, before, bal(dest))
 	uassert.Equal(t, opBefore+100000, bal(opAddr))
 	has(t, behalf.GetHold(hold), `"state":"captured"`)
+	has(t, agents.Render(path), "| **Earned** (captured, as payee) | 1 | 0.1 |")
+	has(t, agents.Render(bot.String()), "| **Paid** (captured, as payer) | 1 | 0.1 |")
 	uassert.Equal(t, "bad_state", Complete(cross(cur), "p1", "abc123", "ipfs://result"))
 }
 
@@ -243,4 +245,16 @@ func TestSessionClient(cur realm, t *testing.T) {
 	uassert.Equal(t, "unauthorized", CancelTask(cross(cur), "ss1"))
 	sessionInfo = func() (address, int64, []string, bool) { return sess, 0, nil, true }
 	has(t, CancelTask(cross(cur), "ss1"), "TASK_STATE_CANCELED")
+}
+
+func TestRender(cur realm, t *testing.T) {
+	submit(cur, "rd1")
+	md := Render("")
+	has(t, md, "# inference")
+	has(t, md, "## Price")
+	has(t, md, "**100000 ugnot** (0.1 GNOT) per task")
+	has(t, md, ":task/rd1)")
+	page := Render("task/rd1")
+	has(t, page, "**input required**")
+	has(t, page, "payment required\\: 100000 ugnot")
 }

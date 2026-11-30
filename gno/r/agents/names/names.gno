@@ -5,6 +5,7 @@ import (
 	"chain/runtime"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/a2a/v0"
@@ -24,7 +25,7 @@ const (
 var store = a2a.NewStore()
 
 func init(cur realm) {
-	agents.Register(cross(cur), "names", "", "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
+	agents.Register(cross(cur), "names", path, "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
 }
 
 // sessionInfo is replaced by tests.
@@ -146,8 +147,7 @@ func CancelTask(cur realm, taskID string) string {
 	return GetTaskStatus(taskID)
 }
 
-// AgentCard returns the A2A agent card JSON.
-func AgentCard() string {
+func card() a2a.Card {
 	return a2a.Card{
 		Name:        "names",
 		Description: "Username registry lookups for gno.land.",
@@ -157,5 +157,28 @@ func AgentCard() string {
 			{ID: "lookup", Name: "Lookup", Description: "Resolves a username or address; input is the name or address.", Tags: []string{"names"}},
 			{ID: "available", Name: "Available", Description: "Checks whether a username can be registered; input is the candidate name.", Tags: []string{"names"}},
 		},
-	}.JSON()
+	}
+}
+
+// AgentCard returns the A2A agent card JSON.
+func AgentCard() string { return card().JSON() }
+
+const recentTasks = 10
+
+// Render serves the agent card with recent tasks at "" and a task page at
+// "task/<id>"; GetTaskStatus and AgentCard stay the machine-readable forms.
+func Render(p string) string {
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	switch {
+	case p == "":
+		return card().Markdown() + "- **Track record**: [agent registry profile](" + agents.ProfileLink(path) + ")\n" + "\n" + store.RecentMarkdown(path, recentTasks)
+	case strings.HasPrefix(p, "task/"):
+		if t, ok := store.Get(p[len("task/"):]); ok {
+			return t.Markdown(path)
+		}
+		return "task not found"
+	}
+	return "not found"
 }
