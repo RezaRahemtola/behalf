@@ -50,16 +50,17 @@ func TestScripts(t *testing.T) {
 		return copyPackages(filepath.Join(root, "gno"), filepath.Join(env.WorkDir, "gno"))
 	}
 	p.Cmds = map[string]func(ts *testscript.TestScript, neg bool, args []string){
-		"addkey":  addkeyCmd,
-		"pubkey":  pubkeyCmd,
-		"capture": captureCmd,
-		"gasline": gaslineCmd,
-		"now":     nowCmd,
-		"calc":    calcCmd,
-		"eq":      eqCmd,
-		"txcost":  txcostCmd,
-		"sleep":   sleepCmd,
-		"expand":  expandCmd,
+		"addkey":     addkeyCmd,
+		"pubkey":     pubkeyCmd,
+		"capture":    captureCmd,
+		"gasline":    gaslineCmd,
+		"storagemax": storagemaxCmd,
+		"now":        nowCmd,
+		"calc":       calcCmd,
+		"eq":         eqCmd,
+		"txcost":     txcostCmd,
+		"sleep":      sleepCmd,
+		"expand":     expandCmd,
 	}
 	require.NoError(t, integration.SetupGnolandTestscript(t, &p))
 	testscript.Run(t, p)
@@ -165,6 +166,31 @@ func gaslineCmd(ts *testscript.TestScript, neg bool, args []string) {
 		ts.Fatalf("gasline %s: no GAS USED in stdout", args[0])
 	}
 	ts.Logf("%s", fmt.Sprintf("GASLINE %s gas=%s storage=%s fee=%s", args[0], gas, pick(storageRe), pick(depositRe)))
+}
+
+// storagemax LABEL MAX logs the last tx's storage delta in bytes (negative
+// for a refund) as a "STORAGE" log line and fails if it exceeds MAX or the tx
+// reported none.
+func storagemaxCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 2 {
+		ts.Fatalf("usage: storagemax LABEL MAX")
+	}
+	limit, err := strconv.ParseInt(args[1], 10, 64)
+	ts.Check(err)
+	out := ts.ReadFile("stdout")
+	if !gasRe.MatchString(out) {
+		ts.Fatalf("storagemax %s: no GAS USED in stdout", args[0])
+	}
+	m := storageRe.FindStringSubmatch(out)
+	if m == nil {
+		ts.Fatalf("storagemax %s: no STORAGE DELTA in stdout", args[0])
+	}
+	delta, err := strconv.ParseInt(m[1], 10, 64)
+	ts.Check(err)
+	ts.Logf("STORAGE %s delta=%d max=%d", args[0], delta, limit)
+	if delta > limit {
+		ts.Fatalf("storagemax %s: delta %d > %d bytes", args[0], delta, limit)
+	}
 }
 
 // now VAR [SECONDS] sets VAR to the current unix time plus SECONDS; block
