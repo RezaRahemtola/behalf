@@ -291,6 +291,7 @@ func Stats(agentID string) string {
 		first = false
 		b.WriteString(quote(r) + ":" + strconv.Itoa(a.byReason[i]))
 	}
-	b.WriteString(`},"distinctCounterparties":` + strconv.Itoa(a.peerCount()) + "}")
+	b.WriteString(`},"distinctCounterparties":` + strconv.Itoa(a.peerCount()))
+	b.WriteString(`,"earned":` + strconv.Itoa(a.earned) + `,"earnedVolume":` + strconv.FormatInt(a.earnedVolume, 10) + "}")
 	return b.String()
 }

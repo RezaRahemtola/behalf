@@ -28,6 +28,23 @@ func Escape(s string) string {
 	return b.String()
 }
 
+// GNOT formats ugnot as GNOT without trailing zeros.
+func GNOT(ugnot int64) string {
+	neg := ugnot < 0
+	if neg {
+		ugnot = -ugnot
+	}
+	s := strconv.FormatInt(ugnot/1000000, 10)
+	if f := ugnot % 1000000; f != 0 {
+		fs := strconv.FormatInt(f, 10)
+		s += "." + strings.TrimRight(strings.Repeat("0", 6-len(fs))+fs, "0")
+	}
+	if neg {
+		s = "-" + s
+	}
+	return s
+}
+
 // WebPath is the gnoweb path of a gno.land package path, or "" for other URLs.
 func WebPath(pkgPath string) string {
 	if !strings.HasPrefix(pkgPath, "gno.land/") {

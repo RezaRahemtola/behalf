@@ -3,6 +3,8 @@ package agents
 import (
 	"strconv"
 	"strings"
+
+	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/a2a/v0"
 )
 
 const hexDigits = "0123456789abcdef"
@@ -52,16 +54,6 @@ func cell(s string) string {
 }
 
 const pageSize = 20
-
-// gnot formats ugnot as GNOT without trailing zeros.
-func gnot(v int64) string {
-	s := strconv.FormatInt(v/1000000, 10)
-	if f := v % 1000000; f != 0 {
-		fs := strconv.FormatInt(f, 10)
-		s += "." + strings.TrimRight(strings.Repeat("0", 6-len(fs))+fs, "0")
-	}
-	return s
-}
 
 // shortID abbreviates addresses and namespace segments of package paths.
 func shortID(id string) string {
@@ -146,7 +138,7 @@ func renderList(page int) string {
 			kind = "realm"
 		}
 		b.WriteString("| [" + cell(label) + "](" + ProfileLink(k) + ") | " + kind + " | " +
-			gnot(a.volume) + " | " + gnot(a.earnedVolume) + " | " + strconv.Itoa(a.actions) + " | " +
+			a2a.GNOT(a.volume) + " | " + a2a.GNOT(a.earnedVolume) + " | " + strconv.Itoa(a.actions) + " | " +
 			strconv.Itoa(a.denied) + " |\n")
 		return false
 	})
@@ -177,8 +169,8 @@ func profile(id string, a *agent) string {
 		b.WriteString("- not registered: stats come from its Behalf grants only\n")
 	}
 	b.WriteString("\n## Track record\n\n| | count | GNOT |\n|---|---|---|\n")
-	b.WriteString("| **Paid** (captured, as payer) | " + strconv.Itoa(a.captured) + " | " + gnot(a.volume) + " |\n")
-	b.WriteString("| **Earned** (captured, as payee) | " + strconv.Itoa(a.earned) + " | " + gnot(a.earnedVolume) + " |\n")
+	b.WriteString("| **Paid** (captured, as payer) | " + strconv.Itoa(a.captured) + " | " + a2a.GNOT(a.volume) + " |\n")
+	b.WriteString("| **Earned** (captured, as payee) | " + strconv.Itoa(a.earned) + " | " + a2a.GNOT(a.earnedVolume) + " |\n")
 	if a.actions > 0 {
 		b.WriteString("\n| activity as payer | count |\n|---|---|\n")
 		for _, r := range []struct {

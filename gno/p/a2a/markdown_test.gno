@@ -75,3 +75,13 @@ func TestCardMarkdown(t *testing.T) {
 	c.URL = "https://example.com"
 	uassert.False(t, strings.Contains(c.Markdown(), "How to call"))
 }
+
+func TestGNOT(t *testing.T) {
+	uassert.Equal(t, "0", GNOT(0))
+	uassert.Equal(t, "1", GNOT(1000000))
+	uassert.Equal(t, "6", GNOT(6000000))
+	uassert.Equal(t, "1.5", GNOT(1500000))
+	uassert.Equal(t, "0.1", GNOT(100000))
+	uassert.Equal(t, "0.000001", GNOT(1))
+	uassert.Equal(t, "-2.05", GNOT(-2050000))
+}

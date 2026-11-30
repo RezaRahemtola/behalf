@@ -275,8 +275,7 @@ func Render(p string) string {
 
 func priceMarkdown() string {
 	p := strconv.FormatInt(price, 10)
-	return "\n## Price\n\n**" + p + " ugnot** (" + strconv.FormatInt(price/1000000, 10) + "." +
-		strings.TrimRight(strconv.FormatInt(1000000+price%1000000, 10)[1:], "0") + " GNOT) per task, paid through a Behalf hold to this realm:\n\n" +
+	return "\n## Price\n\n**" + p + " ugnot** (" + a2a.GNOT(price) + " GNOT) per task, paid through a Behalf hold to this realm:\n\n" +
 		"1. `SubmitTask` answers `input required` with the price.\n" +
 		"2. The client's grant agent calls Behalf `Authorize` for " + p + " ugnot to `" + path + "`, with the task id as paymentID.\n" +
 		"3. The operator links the hold (`MarkPaid`), runs the request off-chain and calls `Complete`, which captures the hold; `Fail` voids it.\n"

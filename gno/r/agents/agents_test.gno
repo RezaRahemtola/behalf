@@ -120,7 +120,7 @@ func TestRecordEvents(cur realm, t *testing.T) {
 	Record(cross(cur), id, "approved", "", 0)
 	Record(cross(cur), id, "rejected", "", 0)
 	Record(cross(cur), id, "delegated", "", 0)
-	want := `{"id":"gno.land/r/ghost/v0","name":"","registered":false,"repoAtSha":"","resets":0,"actions":11,"volume":130,"captured":3,"voided":1,"reclaimed":1,"approved":1,"rejected":1,"delegated":1,"denied":3,"deniedByReason":{"budget_exceeded":2,"revoked":1},"distinctCounterparties":2}`
+	want := `{"id":"gno.land/r/ghost/v0","name":"","registered":false,"repoAtSha":"","resets":0,"actions":11,"volume":130,"captured":3,"voided":1,"reclaimed":1,"approved":1,"rejected":1,"delegated":1,"denied":3,"deniedByReason":{"budget_exceeded":2,"revoked":1},"distinctCounterparties":2,"earned":0,"earnedVolume":0}`
 	uassert.Equal(t, want, Stats(id))
 	uassert.Equal(t, "{}", Stats("nobody"))
 	uassert.AbortsWithMessage(t, cur, "agents: unknown event: nope", func() { Record(cross(cur), id, "nope", "", 0) })
@@ -156,7 +156,7 @@ func TestRecordGranted(cur realm, t *testing.T) {
 	id := "gno.land/r/granted/v0"
 	uassert.Equal(t, "{}", Stats(id))
 	Record(cross(cur), id, "granted", "g1x", 5)
-	want := `{"id":"gno.land/r/granted/v0","name":"","registered":false,"repoAtSha":"","resets":0,"actions":0,"volume":0,"captured":0,"voided":0,"reclaimed":0,"approved":0,"rejected":0,"delegated":0,"denied":0,"deniedByReason":{},"distinctCounterparties":0}`
+	want := `{"id":"gno.land/r/granted/v0","name":"","registered":false,"repoAtSha":"","resets":0,"actions":0,"volume":0,"captured":0,"voided":0,"reclaimed":0,"approved":0,"rejected":0,"delegated":0,"denied":0,"deniedByReason":{},"distinctCounterparties":0,"earned":0,"earnedVolume":0}`
 	uassert.Equal(t, want, Stats(id))
 	Record(cross(cur), id, "granted", "", 0)
 	uassert.Equal(t, want, Stats(id))
@@ -193,6 +193,7 @@ func TestEarned(cur realm, t *testing.T) {
 	uassert.Equal(t, 0, a.actions)
 	uassert.Equal(t, 0, len(a.peerList))
 	uassert.True(t, a.peers == nil)
+	uassert.True(t, strings.HasSuffix(Stats(p), `,"distinctCounterparties":0,"earned":12,"earnedVolume":3000000}`), Stats(p))
 	has(t, Render(p), "| **Earned** (captured, as payee) | 12 | 3 |")
 	has(t, Render(p), "| **Paid** (captured, as payer) | 0 | 0 |")
 	has(t, Render(""), "| [Earner]("+ProfileLink(p)+") | realm | 0 | 3 | 0 | 0 |")
