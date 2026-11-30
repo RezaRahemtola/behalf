@@ -124,6 +124,7 @@ func TestRecordEvents(cur realm, t *testing.T) {
 	uassert.Equal(t, want, Stats(id))
 	uassert.Equal(t, "{}", Stats("nobody"))
 	uassert.AbortsWithMessage(t, cur, "agents: unknown event: nope", func() { Record(cross(cur), id, "nope", "", 0) })
+	uassert.AbortsWithMessage(t, cur, "agents: unknown event: deny", func() { Record(cross(cur), id, "deny", "", 0) })
 	uassert.AbortsWithMessage(t, cur, "agents: unknown event: denied", func() { Record(cross(cur), id, "denied", "", 0) })
 	uassert.AbortsWithMessage(t, cur, "agents: unknown denial reason: denied:bogus", func() { Record(cross(cur), id, "denied:bogus", "", 0) })
 }

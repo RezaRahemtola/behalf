@@ -160,12 +160,13 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		if ri < 0 {
 			panic("agents: unknown denial reason: " + event)
 		}
-		event = "deny"
-	}
-	switch event {
-	case "captured", "voided", "reclaimed", "deny", "approved", "rejected", "delegated":
-	default:
-		panic("agents: unknown event: " + event)
+		event = ""
+	} else {
+		switch event {
+		case "captured", "voided", "reclaimed", "approved", "rejected", "delegated":
+		default:
+			panic("agents: unknown event: " + event)
+		}
 	}
 	a := get(agentID)
 	if a == nil {
@@ -187,7 +188,7 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		a.rejected++
 	case "delegated":
 		a.delegated++
-	case "deny":
+	case "":
 		a.denied++
 		a.byReason[ri]++
 	}
