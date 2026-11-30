@@ -161,6 +161,37 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestParseCharge(t *testing.T) {
+	shop, cafe := "gno.land/r/demo/shop", "gno.land/r/demo/cafe"
+	r, err := Parse("budget=100;payees=" + addr1 + "," + shop + "," + cafe + ";charge=" + cafe + "," + shop)
+	urequire.NoError(t, err)
+	uassert.Equal(t, 2, len(r.Charge))
+	uassert.Equal(t, cafe, r.Charge[0])
+	s := r.String()
+	uassert.Equal(t, "budget=100;charge="+cafe+","+shop+";payees="+addr1+","+shop+","+cafe+";period=day", s)
+	r2, err := Parse(s)
+	urequire.NoError(t, err)
+	uassert.Equal(t, s, r2.String())
+	uassert.Equal(t, shop, r2.Charge[1])
+
+	r, err = Parse("budget=100;payees=" + shop)
+	urequire.NoError(t, err)
+	uassert.Equal(t, 0, len(r.Charge))
+	uassert.False(t, strings.Contains(r.String(), "charge"))
+
+	for in, want := range map[string]string{
+		"budget=100;payees=" + shop + ";charge=" + addr1:             "policy: charge: not a realm payee " + addr1,
+		"budget=100;payees=" + shop + ";charge=" + cafe:              "policy: charge: not in payees " + cafe,
+		"budget=100;payees=" + shop + ";charge=" + shop + "," + shop: "policy: charge: duplicate payee " + shop,
+		"budget=100;payees=" + shop + ";charge=":                     "policy: charge: empty value",
+		"budget=100;payees=" + shop + ";charge=gno.land/p/demo/x":    "policy: charge: not a realm payee gno.land/p/demo/x",
+	} {
+		_, err := Parse(in)
+		urequire.Error(t, err, in)
+		uassert.Equal(t, want, err.Error(), in)
+	}
+}
+
 func TestStringCanonical(t *testing.T) {
 	r, _ := Parse("payees=" + addr2 + "," + addr1 + ";max_per_call=30;budget=100")
 	uassert.Equal(t, "budget=100;max=30;payees="+addr2+","+addr1+";period=day", r.String())

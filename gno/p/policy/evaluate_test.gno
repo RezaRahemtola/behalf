@@ -148,6 +148,14 @@ func TestNarrow(t *testing.T) {
 	urequire.Error(t, err)
 	uassert.Equal(t, "policy: narrow: sub_max exceeds parent sub_max", err.Error())
 
+	shop, cafe := "gno.land/r/demo/shop", "gno.land/r/demo/cafe"
+	cp := mk("budget=1000;sub_max=500;payees=" + shop + "," + cafe + ";charge=" + shop)
+	uassert.NoError(t, Narrow(cp, mk("budget=10;payees="+shop+";charge="+shop)))
+	uassert.NoError(t, Narrow(cp, mk("budget=10;payees="+shop+","+cafe)))
+	err = Narrow(cp, mk("budget=10;payees="+cafe+";charge="+cafe))
+	urequire.Error(t, err)
+	uassert.Equal(t, "policy: narrow: charge payee not allowed by parent: "+cafe, err.Error())
+
 	err = Narrow(mk("budget=1000;"+p), mk("budget=1;payees="+addr1))
 	urequire.Error(t, err)
 	uassert.Equal(t, "policy: narrow: delegation not allowed", err.Error())

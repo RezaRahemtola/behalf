@@ -18,6 +18,7 @@ type Rules struct {
 	Period       string // hour | day | week
 	Recurrence   int
 	Payees       []string // input order; addresses or gno.land/r/ paths
+	Charge       []string // input order; realm payees allowed to pull via Charge; subset of Payees
 	NotBefore    int64
 	Expires      int64
 	Ref          string
@@ -37,7 +38,7 @@ func PeriodSeconds(p string) int64 {
 }
 
 // String is the canonical form: only canonical keys (never max_per_call), keys
-// sorted, zero-valued optionals omitted, payees in input order.
+// sorted, zero-valued optionals omitted, payees and charge in input order.
 // Parse(String()) yields an equal Rules.
 func (m Rules) String() string {
 	var parts []string
@@ -49,6 +50,9 @@ func (m Rules) String() string {
 	}
 	addInt("approve_above", m.ApproveAbove)
 	add("budget", strconv.FormatInt(m.Budget, 10))
+	if len(m.Charge) > 0 {
+		add("charge", strings.Join(m.Charge, ","))
+	}
 	addInt("expires", m.Expires)
 	addInt("max", m.Max)
 	addInt("min", m.Min)

@@ -23,6 +23,15 @@ func Narrow(parent, child Rules) error {
 			return nerr("payee not allowed by parent: " + p)
 		}
 	}
+	pull := map[string]bool{}
+	for _, p := range parent.Charge {
+		pull[p] = true
+	}
+	for _, p := range child.Charge {
+		if !pull[p] {
+			return nerr("charge payee not allowed by parent: " + p)
+		}
+	}
 	if parent.Max > 0 && (child.Max == 0 || child.Max > parent.Max) {
 		return nerr("max exceeds parent max")
 	}

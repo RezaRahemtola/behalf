@@ -12,6 +12,7 @@ var knownKeys = map[string]bool{
 	"budget": true, "period": true, "period_budget": true, "recurrence": true,
 	"min": true, "max": true, "max_per_call": true, "payees": true,
 	"approve_above": true, "sub_max": true, "not_before": true, "expires": true, "ref": true,
+	"charge": true,
 }
 
 func perr(key, reason string) error {
@@ -205,6 +206,22 @@ func Parse(s string) (Rules, error) {
 		}
 		seen[p] = true
 		r.Payees = append(r.Payees, p)
+	}
+	if cv, ok := raw["charge"]; ok {
+		cseen := map[string]bool{}
+		for _, p := range strings.Split(cv, ",") {
+			if !strings.HasPrefix(p, realmPrefix) || !validPayee(p) {
+				return r, perr("charge", "not a realm payee "+p)
+			}
+			if !seen[p] {
+				return r, perr("charge", "not in payees "+p)
+			}
+			if cseen[p] {
+				return r, perr("charge", "duplicate payee "+p)
+			}
+			cseen[p] = true
+			r.Charge = append(r.Charge, p)
+		}
 	}
 	return r, nil
 }
