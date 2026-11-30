@@ -150,3 +150,21 @@ func TestPeersSpillToTree(cur realm, t *testing.T) {
 	uassert.True(t, strings.Contains(Stats(id), `"distinctCounterparties":12`))
 	uassert.True(t, get(id).peers != nil)
 }
+
+func TestRecordGranted(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	id := "gno.land/r/granted/v0"
+	uassert.Equal(t, "{}", Stats(id))
+	Record(cross(cur), id, "granted", "g1x", 5)
+	want := `{"id":"gno.land/r/granted/v0","name":"","registered":false,"repoAtSha":"","resets":0,"actions":0,"volume":0,"captured":0,"voided":0,"reclaimed":0,"approved":0,"rejected":0,"delegated":0,"denied":0,"deniedByReason":{},"distinctCounterparties":0}`
+	uassert.Equal(t, want, Stats(id))
+	Record(cross(cur), id, "granted", "", 0)
+	uassert.Equal(t, want, Stats(id))
+	Record(cross(cur), id, "voided", "", 0)
+	contains := strings.Contains(Stats(id), `"actions":1`)
+	uassert.True(t, contains)
+	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("mallory")))
+	uassert.AbortsWithMessage(t, cur, "agents: unauthorized", func() { Record(cross(cur), id, "granted", "", 0) })
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/other/v0"))
+	uassert.AbortsWithMessage(t, cur, "agents: unauthorized", func() { Record(cross(cur), id, "granted", "", 0) })
+}

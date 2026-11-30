@@ -197,7 +197,7 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		event = ""
 	} else {
 		switch event {
-		case "captured", "voided", "reclaimed", "approved", "rejected", "delegated":
+		case "captured", "voided", "reclaimed", "approved", "rejected", "delegated", "granted":
 		default:
 			panic("agents: unknown event: " + event)
 		}
@@ -206,6 +206,10 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 	if a == nil {
 		a = &agent{}
 		agents.Set(agentID, a)
+	}
+	if event == "granted" {
+		// Only ensures the entry exists, so the grant's creator pays for it.
+		return
 	}
 	a.actions++
 	switch event {

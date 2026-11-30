@@ -9,6 +9,7 @@ import (
 
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/nt/uassert/v0"
+	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
 )
 
 var (
@@ -360,4 +361,17 @@ func TestOpenConstraintExpiresPast(cur realm, t *testing.T) {
 	uassert.AbortsContains(t, cur, "constraints expires", func() {
 		OpenGrant(cross(cur), agent, "account", rules(";expires=1234567890"), "", 0)
 	})
+}
+
+func TestGrantCreatesAgentEntry(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("a-ag-granted")
+	child := testutils.TestAddress("a-child-granted")
+	uassert.Equal(t, "{}", agents.Stats(ag.String()))
+	root := openFor(cur, ag, "account", rules(";sub_max=500"), 1000)
+	st := agents.Stats(ag.String())
+	contains(t, st, `"actions":0`, `"captured":0`, `"delegated":0`)
+	uassert.Equal(t, "{}", agents.Stats(child.String()))
+	delegate(cur, ag, root, child, "budget=100;max=100;payees="+payee.String())
+	contains(t, agents.Stats(child.String()), `"actions":0`)
+	contains(t, agents.Stats(ag.String()), `"actions":1`, `"delegated":1`)
 }

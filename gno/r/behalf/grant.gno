@@ -121,6 +121,7 @@ func OpenGrant(cur realm, agent address, keyType, constraints string, approver a
 		Root: id, Rules: rules, Deposit: deposit, CreatedAt: now,
 	}
 	putGrant(g)
+	agents.Record(cross(cur), agent.String(), "granted", "", 0)
 	chain.Emit("GrantOpened", "id", strconv.FormatUint(id, 10), "owner", owner.String(), "agent", agent.String())
 	return id
 }
@@ -179,6 +180,7 @@ func DelegateGrant(cur realm, parentID uint64, child address, constraints string
 		actor = p.Agent.String()
 	}
 	agents.Record(cross(cur), actor, "delegated", child.String(), 0)
+	agents.Record(cross(cur), child.String(), "granted", "", 0)
 	chain.Emit("GrantDelegated", "id", strconv.FormatUint(id, 10), "parent", strconv.FormatUint(parentID, 10))
 	return id
 }

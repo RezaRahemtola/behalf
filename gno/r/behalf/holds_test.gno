@@ -368,8 +368,8 @@ func TestHoldUnauthorizedNotRecorded(cur realm, t *testing.T) {
 		uassert.Equal(t, "unauthorized", Authorize(cross(cur), root, payee.String(), 10, "pay-u", now()+60, ""))
 	})
 	uassert.Equal(t, "not_found", auth(cur, ag, 999999, payee.String(), 10, "pay-u"))
-	uassert.Equal(t, "{}", agents.Stats(ag.String()))
-	uassert.Equal(t, "{}", agents.Stats(other.String()))
+	contains(t, agents.Stats(ag.String()), `"actions":0`)
+	contains(t, agents.Stats(other.String()), `"actions":0`)
 	// paymentID untouched
 	hid(t, auth(cur, ag, root, payee.String(), 10, "pay-u"))
 }
