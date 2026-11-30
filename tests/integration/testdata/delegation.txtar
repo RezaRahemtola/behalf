@@ -1,0 +1,87 @@
+# Delegation: the session agent derives a child grant for a separate account.
+
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/nt/seqid/v0
+loadpkg gno.land/p/moul/txlink/v0
+loadpkg gno.land/p/$NS/a2a/v0 $WORK/gno/p/a2a
+loadpkg gno.land/p/$NS/policy/v0 $WORK/gno/p/policy
+loadpkg $AGENTS $WORK/gno/r/agents
+loadpkg $BEHALF $WORK/gno/r/behalf
+
+adduser alice
+adduser bob
+adduser carol
+adduser dave
+adduser child
+addkey agent
+
+gnoland start
+
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent_user_addr -args session -args 'budget=3000000;max_per_call=1000000;sub_max=2000000;payees='$bob_user_addr','$carol_user_addr -args '' -args 0 -send 3000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(1 uint64\)'
+capture REALM '"to":"(g1[a-z0-9]+)","coins":\[\{"denom":"ugnot","amount":3000000\}\]'
+gnokey maketx session create -pubkey $agent_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 1h -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+stdout OK!
+now DL 3600
+
+# The child must narrow the parent.
+! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args 'budget=2000000;max_per_call=1000000;payees='$dave_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stderr 'payee not allowed by parent'
+! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args 'budget=2500000;max_per_call=1000000;payees='$bob_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stderr 'budget exceeds parent sub_max'
+! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args 'budget=2000000;payees='$bob_user_addr -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stderr 'behalf: unauthorized'
+
+# The agent's session delegates.
+gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args 'budget=2000000;max_per_call=1000000;payees='$bob_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\(2 uint64\)'
+stdout '"type":"GrantDelegated"'
+gasline DelegateGrant
+gnokey query vm/qeval --data $BEHALF'.GetGrant(2)'
+stdout '\\"keyType\\":\\"account\\"'
+stdout '\\"parent\\":1,\\"root\\":1'
+
+# The child pays from its own account within limits; both grants' counters move.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 800000 -args c-1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test child
+stdout '\("ok:1" string\)'
+gasline Authorize-child
+gnokey query vm/qeval --data $BEHALF'.GetGrant(1)'
+stdout '\\"spent\\":800000'
+stdout '\\"held\\":800000'
+gnokey query vm/qeval --data $BEHALF'.GetGrant(2)'
+stdout '\\"spent\\":800000'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $carol_user_addr -args 100000 -args c-x -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test child
+stdout '\("payee_not_allowed" string\)'
+
+# Only the child's own account acts for the child grant.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 100000 -args c-y -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("unauthorized" string\)'
+
+# Parent agent spends; the child's next payment now breaks the parent's budget.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $carol_user_addr -args 1000000 -args p-1 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("ok:2" string\)'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $carol_user_addr -args 1000000 -args p-2 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("ok:3" string\)'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 500000 -args c-2 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test child
+stdout '\("exceeds_parent" string\)'
+stdout '"type":"Denied"'
+gnokey query vm/qeval --data $BEHALF'.GetGrant(2)'
+stdout '\\"spent\\":800000'
+
+# The child's hold is paid from the root vault.
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\("ok" string\)'
+gnokey query bank/balances/$REALM
+stdout '"2200000ugnot"'
+
+# The agent may not revoke the root; the owner may, and the child is revoked with it.
+! gnokey maketx call -pkgpath $BEHALF -func RevokeGrant -args 1 -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stderr 'behalf: unauthorized'
+gnokey maketx call -pkgpath $BEHALF -func RevokeGrant -args 1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '"type":"Revoked"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 100000 -args c-3 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test child
+stdout '\("revoked" string\)'
+gnokey query vm/qeval --data $BEHALF'.GetGrant(2)'
+stdout '\\"revoked\\":true'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $carol_user_addr -args 100000 -args p-3 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("revoked" string\)'

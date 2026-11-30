@@ -1,0 +1,106 @@
+# Approvals: an over-threshold payment waits for the approver's direct signature.
+
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/nt/seqid/v0
+loadpkg gno.land/p/moul/txlink/v0
+loadpkg gno.land/p/$NS/a2a/v0 $WORK/gno/p/a2a
+loadpkg gno.land/p/$NS/policy/v0 $WORK/gno/p/policy
+loadpkg $AGENTS $WORK/gno/r/agents
+loadpkg $BEHALF $WORK/gno/r/behalf
+
+adduser alice
+adduser bob
+addkey agent
+addkey phone
+
+gnoland start
+
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent_user_addr -args session -args 'budget=5000000;max_per_call=3000000;approve_above=1000000;payees='$bob_user_addr -args '' -args 0 -send 5000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(1 uint64\)'
+capture REALM '"to":"(g1[a-z0-9]+)","coins":\[\{"denom":"ugnot","amount":5000000\}\]'
+gnokey maketx session create -pubkey $agent_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 1h -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+stdout OK!
+gnokey maketx session create -pubkey $phone_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 1h -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+stdout OK!
+now DL 3600
+
+# Over threshold: an approval task, an ApprovalRequested event, no funds held.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("needs_approval:[^"]+" string\)'
+gasline Authorize-needs-approval
+capture TASK '"needs_approval:([^"]+)"'
+stdout '"type":"ApprovalRequested","attrs":\[\{"key":"task","value":"'$TASK'"\}'
+stdout '\{"key":"approver","value":"'$alice_user_addr'"\}'
+stdout '\{"key":"url","value":"/r/'$NS'/behalf/v0:grant/1/approvals"\}'
+gnokey query vm/qeval --data $BEHALF'.GetGrant(1)'
+stdout '\\"held\\":0'
+gnokey query vm/qeval --data "$BEHALF.GetTaskStatus(\"$TASK\")"
+stdout 'TASK_STATE_INPUT_REQUIRED'
+
+# The approvals page lists the request with Approve/Reject links.
+gnokey query vm/qrender --data $BEHALF':grant/1/approvals'
+stdout '## Task '$TASK
+stdout 'Pay 2 GNOT to '$bob_user_addr
+stdout 'Payment id: pay-big'
+stdout '\[Approve\]\(.*func=Approve.*taskID='$TASK'.*\) · \[Reject\]'
+
+# Retrying before a decision returns the same task.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("needs_approval:'$TASK'" string\)'
+
+# No session of the approver may approve, not even one that is not the agent's.
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TASK -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test phone
+stdout '\("unauthorized" string\)'
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TASK -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("unauthorized" string\)'
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TASK -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\("unauthorized" string\)'
+
+# The approver approves directly; the retry is held.
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TASK -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("ok" string\)'
+stdout '"type":"ApprovalGranted"'
+gasline Approve
+gnokey query vm/qeval --data "$BEHALF.GetTaskStatus(\"$TASK\")"
+stdout 'TASK_STATE_COMPLETED'
+gnokey query vm/qrender --data $BEHALF':grant/1/approvals'
+stdout 'None.'
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TASK -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("bad_state" string\)'
+
+# The approval covers exactly one (paymentID, payee, amount).
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2500000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("bad_state" string\)'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("ok:1" string\)'
+gasline Authorize-after-approval
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("already_settled" string\)'
+gnokey query vm/qeval --data $BEHALF'.GetGrant(1)'
+stdout '\\"held\\":2000000'
+gnokey query bank/balances/$REALM
+stdout '"5000000ugnot"'
+
+# Reject: the payment id is burnt.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 1500000 -args pay-rej -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+capture TASK2 '"needs_approval:([^"]+)"'
+gnokey maketx call -pkgpath $BEHALF -func Reject -args $TASK2 -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test phone
+stdout '\("unauthorized" string\)'
+gnokey maketx call -pkgpath $BEHALF -func Reject -args $TASK2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("ok" string\)'
+stdout '"type":"ApprovalRejected"'
+gnokey query vm/qeval --data "$BEHALF.GetTaskStatus(\"$TASK2\")"
+stdout 'TASK_STATE_REJECTED'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 1500000 -args pay-rej -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("already_settled" string\)'
+
+# Approval never lifts hard caps: over max_per_call is refused outright.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 3500000 -args pay-huge -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("amount_out_of_range" string\)'
+
+# The activity log shows the whole story.
+gnokey query vm/qrender --data $BEHALF':grant/1'
+stdout 'approval_requested'
+stdout '\| approved \|'
+stdout '\| rejected \|'
+stdout 'denied \| already_settled'
