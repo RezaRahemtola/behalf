@@ -36,6 +36,21 @@ const (
 	maxDepth    = 4 // root is depth 0; a grant at maxDepth cannot delegate
 )
 
+// effectivelyRevoked reports whether g or any ancestor is revoked. Revocation
+// marks only the target grant; descendants inherit it through this walk.
+func effectivelyRevoked(g *Grant) bool {
+	for i := 0; i <= maxDepth; i++ {
+		if g.Revoked {
+			return true
+		}
+		if g.Parent == 0 {
+			return false
+		}
+		g = mustGrant(g.Parent)
+	}
+	return false
+}
+
 func expired(g *Grant, now int64) bool {
 	return g.Rules.Expires > 0 && now >= g.Rules.Expires
 }
@@ -102,7 +117,7 @@ func OpenGrant(cur realm, agent address, keyType, constraints string, approver a
 // DelegateGrant lets a grant's agent or owner derive a narrower child grant.
 func DelegateGrant(cur realm, parentID uint64, child address, constraints string) uint64 {
 	p := mustGrant(parentID)
-	if p.Revoked {
+	if effectivelyRevoked(p) {
 		panic("behalf: parent revoked")
 	}
 	now := time.Now().Unix()
@@ -157,8 +172,8 @@ func DelegateGrant(cur realm, parentID uint64, child address, constraints string
 	return id
 }
 
-// RevokeGrant revokes a grant and all its descendants. Allowed for the owner
-// and for the parent grant's agent.
+// RevokeGrant revokes a grant and, effectively, all its descendants. Allowed
+// for the owner and for the parent grant's agent.
 func RevokeGrant(cur realm, id uint64) {
 	g := mustGrant(id)
 	ok := isMasterUser(cur, g.Owner)
@@ -168,14 +183,7 @@ func RevokeGrant(cur realm, id uint64) {
 	if !ok {
 		panic("behalf: unauthorized")
 	}
-	stack := []uint64{id}
-	for len(stack) > 0 {
-		n := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		x := mustGrant(n)
-		x.Revoked = true
-		stack = append(stack, x.Children...)
-	}
+	g.Revoked = true
 	chain.Emit("GrantRevoked", "id", strconv.FormatUint(id, 10))
 }
 
@@ -230,7 +238,7 @@ func GetGrant(id uint64) string {
 		`,"periodCount":` + strconv.Itoa(g.Counters.PeriodCount) +
 		`,"deposit":` + i(g.Deposit) +
 		`,"held":` + i(g.Held) +
-		`,"revoked":` + strconv.FormatBool(g.Revoked) +
+		`,"revoked":` + strconv.FormatBool(effectivelyRevoked(g)) +
 		`,"children":[` + strings.Join(kids, ",") + `]` +
 		`,"expires":` + i(g.Rules.Expires) + `}`
 }

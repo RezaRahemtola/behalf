@@ -249,16 +249,29 @@ func TestRevokeCascade(cur realm, t *testing.T) {
 	// parent agent revokes subtree
 	testing.SetRealm(testing.NewUserRealm(kid))
 	RevokeGrant(cross(cur), l2)
-	uassert.False(t, getGrant(l1).Revoked)
+	uassert.False(t, effectivelyRevoked(getGrant(l1)))
 	uassert.True(t, getGrant(l2).Revoked)
-	uassert.True(t, getGrant(l3).Revoked)
+	uassert.False(t, getGrant(l3).Revoked) // only the target is marked
+	uassert.True(t, effectivelyRevoked(getGrant(l3)))
+	uassert.True(t, strings.Contains(GetGrant(l3), `"revoked":true`))
+
+	// grandchild cannot delegate under a revoked ancestor
+	testing.SetRealm(testing.NewUserRealm(other))
+	uassert.AbortsContains(t, cur, "parent revoked", func() {
+		DelegateGrant(cross(cur), l3, kid, "budget=1;payees="+payee.String())
+	})
 
 	// owner revokes whole tree
 	testing.SetRealm(testing.NewUserRealm(owner))
 	RevokeGrant(cross(cur), root)
+	uassert.False(t, getGrant(l1).Revoked)
 	for _, id := range []uint64{root, l1, l1b, l2, l3} {
-		uassert.True(t, getGrant(id).Revoked)
+		uassert.True(t, effectivelyRevoked(getGrant(id)))
 	}
+	testing.SetRealm(testing.NewUserRealm(agent))
+	uassert.AbortsContains(t, cur, "parent revoked", func() {
+		DelegateGrant(cross(cur), l1, kid, "budget=1;payees="+payee.String())
+	})
 }
 
 func TestRevokeSessionOwnerPanics(cur realm, t *testing.T) {
