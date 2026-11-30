@@ -50,6 +50,9 @@ func TestBadRequestAndCancel(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(bob))
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "", "nope", "", "x"))
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "", "lookup", "", strings.Repeat("x", 1025)))
+	for _, id := range []string{"a b", "a/b", "a?b", "é", strings.Repeat("x", 65)} {
+		uassert.Equal(t, "bad_request", SubmitTask(cross(cur), id, "lookup", "", "x"))
+	}
 	SubmitTask(cross(cur), "dup", "lookup", "", "x")
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "dup", "lookup", "", "x"))
 	uassert.Equal(t, "{}", GetTaskStatus("none"))

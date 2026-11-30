@@ -44,12 +44,14 @@ func callerID(cur realm) string {
 	return prev.PkgPath()
 }
 
+// validID accepts behalf's paymentID charset; empty is allowed.
 func validID(id string) bool {
 	if len(id) > maxID {
 		return false
 	}
 	for i := 0; i < len(id); i++ {
-		if id[i] <= 0x20 || id[i] >= 0x7f {
+		c := id[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == ':' || c == '-') {
 			return false
 		}
 	}

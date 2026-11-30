@@ -40,7 +40,7 @@ func TestRender(cur realm, t *testing.T) {
 
 	d := Render("grant/" + gs)
 	contains(t, d,
-		"# Grant "+gs, "Status: **active**", "Owner: "+owner.String(), "Agent: "+ag.String()+" (account key)",
+		"# Grant "+gs, "Status: **active**", "Owner: "+owner.String(), "Agent: "+ag.String()+" (account key) · [track record](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0:"+ag.String()+")",
 		"Approver: "+owner.String(), "Expires: never", "Raw JSON: `GetGrant("+gs+")`",
 		"## Rules", "- Budget: 0.001 GNOT in total\n", "- Per day: 0.0008 GNOT\n", "- Max per payment: 0.0005 GNOT\n",
 		"- Approval needed above: 0.0001 GNOT\n", "- Child grants: not allowed\n", "- Payees:\n  - "+short(payee)+"\n",

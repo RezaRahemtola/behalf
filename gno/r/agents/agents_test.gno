@@ -234,3 +234,18 @@ func TestUnregisteredProfile(cur realm, t *testing.T) {
 	has(t, md, "not registered")
 	uassert.False(t, strings.Contains(md, "registration"))
 }
+
+func TestNavAndEscapedNames(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	Record(cross(cur), "gno.land/r/nav/x", "voided", "", 0)
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/nav/x"))
+	Register(cross(cur), "**b**_i_|p", "", "r", "")
+	has(t, Render(""), "| [\\*\\*b\\*\\*\\_i\\_\\|p](")
+	has(t, Render(""), "[Behalf overview](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0)")
+	uassert.False(t, strings.Contains(Render(""), "[Agents]("))
+	prof := Render("gno.land/r/nav/x")
+	has(t, prof, "# \\*\\*b\\*\\*\\_i\\_\\|p\n")
+	has(t, prof, "[Agents](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0) · [Behalf overview](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0)")
+	has(t, Render("gno.land/r/nav/x/registration"), "# \\*\\*b\\*\\*\\_i\\_\\|p registration")
+	has(t, Render("gno.land/r/nav/x/registration"), "| name | \\*\\*b")
+}

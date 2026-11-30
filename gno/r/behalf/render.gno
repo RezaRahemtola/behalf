@@ -227,7 +227,7 @@ func renderGrant(g *Grant) string {
 	}
 	b.WriteString("- Status: **" + status(g, now) + "**\n")
 	b.WriteString("- Owner: " + g.Owner.String() + "\n")
-	b.WriteString("- Agent: " + g.Agent.String() + " (" + g.KeyType + " key)\n")
+	b.WriteString("- Agent: " + g.Agent.String() + " (" + g.KeyType + " key) · [track record](" + agents.ProfileLink(g.Agent.String()) + ")\n")
 	b.WriteString("- Approver: " + g.Approver.String() + "\n")
 	if g.Parent == 0 {
 		b.WriteString("- Deposit: " + a2a.GNOT(g.Deposit) + " GNOT; paid " + a2a.GNOT(g.Paid) + ", held " + a2a.GNOT(g.Held) +

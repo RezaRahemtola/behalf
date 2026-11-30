@@ -112,17 +112,21 @@ func Render(path string) string {
 	return "agent not found"
 }
 
+// navFooter links to the list (omitted on the list itself) and to Behalf.
+func navFooter(list bool) string {
+	s := "\n---\n\n"
+	if list {
+		s += "[Agents](" + selfWeb + ") · "
+	}
+	return s + "[Behalf overview](" + a2a.WebPath(BehalfPath) + ")\n"
+}
+
 func renderList(page int) string {
 	var b strings.Builder
 	b.WriteString("# Agents\n\nAgents that pay through Behalf grants or get paid by them. Paid and earned count captured holds; refusals are payments Behalf denied.\n\n")
 	b.WriteString("| agent | kind | paid (GNOT) | earned (GNOT) | actions | refused |\n|---|---|---|---|---|---|\n")
-	skip := (page - 1) * pageSize
 	shown, more := 0, false
-	agents.Iterate("", "", func(k string, v any) bool {
-		if skip > 0 {
-			skip--
-			return false
-		}
+	agents.IterateByOffset((page-1)*pageSize, pageSize+1, func(k string, v any) bool {
 		if shown == pageSize {
 			more = true
 			return true
@@ -137,7 +141,7 @@ func renderList(page int) string {
 		if strings.HasPrefix(k, "gno.land/") {
 			kind = "realm"
 		}
-		b.WriteString("| [" + cell(label) + "](" + ProfileLink(k) + ") | " + kind + " | " +
+		b.WriteString("| [" + a2a.Escape(label) + "](" + ProfileLink(k) + ") | " + kind + " | " +
 			a2a.GNOT(a.volume) + " | " + a2a.GNOT(a.earnedVolume) + " | " + strconv.Itoa(a.actions) + " | " +
 			strconv.Itoa(a.denied) + " |\n")
 		return false
@@ -145,6 +149,7 @@ func renderList(page int) string {
 	if more {
 		b.WriteString("\n[next page](?page=" + strconv.Itoa(page+1) + ")\n")
 	}
+	b.WriteString(navFooter(false))
 	return b.String()
 }
 
@@ -154,7 +159,7 @@ func profile(id string, a *agent) string {
 	if name == "" {
 		name = shortID(id)
 	}
-	b.WriteString("# " + cell(name) + "\n\n")
+	b.WriteString("# " + a2a.Escape(name) + "\n\n")
 	b.WriteString("- id: `" + id + "`\n")
 	if a.repo != "" {
 		b.WriteString("- built from: `" + a.repo + "`\n")
@@ -193,16 +198,17 @@ func profile(id string, a *agent) string {
 		}
 	}
 	b.WriteString("\nRaw JSON: `Stats(\"" + id + "\")`.\n")
+	b.WriteString(navFooter(true))
 	return b.String()
 }
 
 func registrationPage(id string, a *agent) string {
 	var b strings.Builder
-	b.WriteString("# " + cell(a.name) + " registration\n\n")
+	b.WriteString("# " + a2a.Escape(a.name) + " registration\n\n")
 	b.WriteString("ERC-8004 registration file (`registration-v1`). Machine clients read [registration.json](" +
 		ProfileLink(id) + "/registration.json).\n\n")
 	b.WriteString("| field | value |\n|---|---|\n")
-	b.WriteString("| name | " + cell(a.name) + " |\n")
+	b.WriteString("| name | " + a2a.Escape(a.name) + " |\n")
 	b.WriteString("| description | Behalf agent `" + id + "` built from `" + a.repo + "` |\n")
 	b.WriteString("| x402 support | yes |\n| active | yes |\n")
 	b.WriteString("\n| service | endpoint |\n|---|---|\n")

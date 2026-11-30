@@ -47,6 +47,11 @@ func TestBadRequest(cur realm, t *testing.T) {
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "b1", "nope", "", "x"))
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "b1", "echo", "", strings.Repeat("x", 1025)))
 	has(t, SubmitTask(cross(cur), "", "echo", "", strings.Repeat("x", 1024)), "TASK_STATE_COMPLETED")
+	for _, id := range []string{"a b", "a/b", "a?b", "a#b", "é", strings.Repeat("x", 65)} {
+		uassert.Equal(t, "bad_request", SubmitTask(cross(cur), id, "echo", "", "x"))
+		uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "", "echo", id, "x"))
+	}
+	uassert.True(t, validID("A_b.c:d-1"))
 }
 
 func TestCancel(cur realm, t *testing.T) {
@@ -82,17 +87,17 @@ func TestSessionClient(cur realm, t *testing.T) {
 func TestRender(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice))
 	SubmitTask(cross(cur), "r1", "echo", "", "fail please")
-	SubmitTask(cross(cur), "r[2]", "echo", "", "<b>hi</b>")
+	SubmitTask(cross(cur), "r.2:x", "echo", "", "<b>hi</b>")
 	md := Render("")
 	has(t, md, "# echo")
 	has(t, md, "[SubmitTask echo](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/echo/v0$help&func=SubmitTask&skillID=echo)")
 	has(t, md, "[agent registry profile](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0:"+path+")")
 	has(t, md, "## Recent tasks")
-	i, j := strings.Index(md, ":task/r%5B2%5D)"), strings.Index(md, ":task/r1)")
+	i, j := strings.Index(md, ":task/r.2:x)"), strings.Index(md, ":task/r1)")
 	uassert.True(t, i > 0 && j > i, md)
 	uassert.True(t, strings.Count(md, ":task/") <= recentTasks)
-	page := Render("task/r[2]")
-	has(t, page, "# Task r\\[2\\]")
+	page := Render("task/r.2:x")
+	has(t, page, "# Task r\\.2\\:x")
 	has(t, page, "**completed**")
 	has(t, page, "data\\:text\\/plain\\,\\<b\\>hi\\<\\/b\\>")
 	has(t, Render("task/r1"), "| status | failed as requested |")
