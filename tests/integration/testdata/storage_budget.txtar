@@ -102,7 +102,7 @@ gasline Capture-pay-aw1
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 600000 -args pay-as1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '"needs_approval:1\.pay-as1\.[0-9]+"'
 capture TS1 '"needs_approval:([^"]+)"'
-storagemax Request-pay-as1 7000
+storagemax Request-pay-as1 4000
 gnokey maketx call -pkgpath $BEHALF -func Approve -args $TS1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '"ok"'
 storagemax Approve-pay-as1 100
@@ -115,7 +115,7 @@ gasline Capture-pay-as1
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 600000 -args pay-as2 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '"needs_approval:1\.pay-as2\.[0-9]+"'
 capture TS2 '"needs_approval:([^"]+)"'
-storagemax Request-pay-as2 7000
+storagemax Request-pay-as2 4000
 gnokey maketx call -pkgpath $BEHALF -func Approve -args $TS2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '"ok"'
 storagemax Approve-pay-as2 100
