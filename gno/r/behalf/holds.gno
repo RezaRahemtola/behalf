@@ -41,9 +41,14 @@ const (
 var (
 	holds      avl.Tree // idKey(id) -> *Hold
 	lastHoldID uint64
-	// payments holds every paymentID ever authorized; entries are never removed.
-	payments avl.Tree // paymentID -> hold id
+	// payments holds every paymentID ever authorized or rejected; entries are
+	// never removed.
+	payments avl.Tree // paymentID -> hold id, or "rejected"
+	// openHolds indexes held holds by leaf grant; entries leave on capture/release.
+	openHolds avl.Tree // idKey(grant)+idKey(hold) -> true
 )
+
+func openKey(h *Hold) string { return idKey(h.GrantID) + idKey(h.ID) }
 
 func getHold(id uint64) *Hold {
 	v := holds.Get(idKey(id))
@@ -119,12 +124,13 @@ func deny(cur realm, leaf *Grant, payee string, amount int64, paymentID, reason 
 		"reason", reason,
 	)
 	agents.Record(cross(cur), leaf.Agent.String(), "denied:"+reason, payee, amount)
+	appendLog(leaf.ID, "denied", reason, payee, amount, paymentID)
 	return reason
 }
 
 // Authorize lets grant gid's agent hold amount ugnot for payee until deadline.
-// Returns "ok:<holdID>" or a reason code. Policy refusals never panic so their
-// Denied record persists; malformed input panics.
+// Returns "ok:<holdID>", "needs_approval:<taskID>" or a reason code. Policy
+// refusals never panic so their Denied record persists; malformed input panics.
 func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID string, deadline int64, ref string) string {
 	leaf := getGrant(gid)
 	if leaf == nil {
@@ -136,9 +142,7 @@ func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID stri
 	if !validToken(paymentID) {
 		panic("behalf: invalid paymentID")
 	}
-	if ref != "" && !validToken(ref) {
-		panic("behalf: invalid ref")
-	}
+	checkRef(ref)
 	if len(payee) > maxPayeeLen || !policy.ValidPayee(payee) {
 		panic("behalf: invalid payee")
 	}
@@ -146,8 +150,31 @@ func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID stri
 	if deadline <= now || deadline-now > maxHoldWindow {
 		panic("behalf: deadline must be within 30 days")
 	}
+	return placeHold(cur, leaf, payee, amount, paymentID, deadline, ref, now)
+}
+
+func checkRef(ref string) {
+	if ref != "" && !validToken(ref) {
+		panic("behalf: invalid ref")
+	}
+}
+
+// placeHold runs the payment evaluation for an already authenticated agent of
+// leaf and, on success, reserves the funds. Inputs must already be validated.
+func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID string, deadline int64, ref string, now int64) string {
 	if payments.Has(paymentID) {
 		return deny(cur, leaf, payee, amount, paymentID, reasonSettled)
+	}
+	pa := getPre(paymentID)
+	if pa != nil && pa.live() {
+		if now >= pa.Deadline {
+			expirePre(pa, now)
+			return policy.ReasonExpired
+		}
+		if pa.GrantID != leaf.ID || pa.Payee != payee || pa.Amount != amount {
+			appendLog(leaf.ID, "denied", reasonBadState, payee, amount, paymentID)
+			return reasonBadState
+		}
 	}
 
 	req := policy.Request{Payee: payee, Amount: amount, Now: now}
@@ -170,11 +197,22 @@ func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID stri
 		root = anc[len(anc)-1]
 	}
 	if approval {
-		return deny(cur, leaf, payee, amount, paymentID, policy.ReasonNeedsApproval)
+		if pa == nil || !pa.live() {
+			return requestApproval(leaf, root, payee, amount, paymentID, deadline, now)
+		}
+		if pa.State == preApproved {
+			// The approval waives only approve_above; every other check above still ran.
+			approval = false
+		} else {
+			return "needs_approval:" + pa.TaskID
+		}
 	}
 	// amount > 0 here (Evaluate rejects non-positive amounts).
 	if freeFunds(root) < amount {
 		return deny(cur, leaf, payee, amount, paymentID, policy.ReasonBudgetExceeded)
+	}
+	if pa != nil && pa.live() {
+		pa.State = preUsed
 	}
 
 	leaf.Counters = policy.Apply(leaf.Rules, leaf.Counters, amount, now)
@@ -184,12 +222,14 @@ func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID stri
 	root.Held += amount
 	lastHoldID++
 	h := &Hold{
-		ID: lastHoldID, GrantID: gid, Payee: payee, Amount: amount, PaymentID: paymentID,
+		ID: lastHoldID, GrantID: leaf.ID, Payee: payee, Amount: amount, PaymentID: paymentID,
 		Deadline: deadline, Ref: ref, State: stateHeld, At: now,
 	}
 	holds.Set(idKey(h.ID), h)
+	openHolds.Set(openKey(h), true)
 	payments.Set(paymentID, strconv.FormatUint(h.ID, 10))
 	chain.Emit("HoldAuthorized", holdAttrs(h, leaf)...)
+	appendLog(leaf.ID, "authorized", "", payee, amount, paymentID)
 	return "ok:" + strconv.FormatUint(h.ID, 10)
 }
 
@@ -209,6 +249,13 @@ func Capture(cur realm, holdID uint64) string {
 	if !isPayee(cur, h.Payee) {
 		return reasonUnauth
 	}
+	payOut(cur, h)
+	return policy.ReasonOK
+}
+
+// payOut sends a held amount to its payee. Callers must have checked State,
+// deadline and caller.
+func payOut(cur realm, h *Hold) {
 	leaf := mustGrant(h.GrantID)
 	root := mustGrant(leaf.Root)
 	// Invariants; a send beyond the realm balance would abort the whole tx.
@@ -221,6 +268,7 @@ func Capture(cur realm, holdID uint64) string {
 		dest = chain.PackageAddress(h.Payee)
 	}
 	h.State = "captured"
+	openHolds.Remove(openKey(h))
 	root.Held -= h.Amount
 	root.Paid += h.Amount
 	escrow -= h.Amount
@@ -228,7 +276,7 @@ func Capture(cur realm, holdID uint64) string {
 	b.SendCoins(cur.Address(), dest, chain.Coins{{"ugnot", h.Amount}})
 	chain.Emit("HoldCaptured", holdAttrs(h, leaf)...)
 	agents.Record(cross(cur), leaf.Agent.String(), "captured", h.Payee, h.Amount)
-	return policy.ReasonOK
+	appendLog(leaf.ID, "captured", "", h.Payee, h.Amount, h.PaymentID)
 }
 
 // release closes a held hold and undoes its counters on the leaf and every
@@ -237,6 +285,7 @@ func Capture(cur realm, holdID uint64) string {
 func release(cur realm, h *Hold, state, eventType string) {
 	leaf := mustGrant(h.GrantID)
 	h.State = state
+	openHolds.Remove(openKey(h))
 	leaf.Counters = policy.Release(leaf.Counters, h.Amount, h.At, leaf.Rules)
 	for _, a := range ancestors(leaf) {
 		a.Counters = policy.Release(a.Counters, h.Amount, h.At, a.Rules)
@@ -245,6 +294,7 @@ func release(cur realm, h *Hold, state, eventType string) {
 	root.Held -= h.Amount
 	chain.Emit(eventType, holdAttrs(h, leaf)...)
 	agents.Record(cross(cur), leaf.Agent.String(), state, h.Payee, h.Amount)
+	appendLog(leaf.ID, state, "", h.Payee, h.Amount, h.PaymentID)
 }
 
 // Void cancels a held payment. Callable by the payee or the grant owner.

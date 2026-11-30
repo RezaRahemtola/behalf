@@ -196,15 +196,18 @@ func TestHoldAncestorNeedsApproval(cur realm, t *testing.T) {
 	k1 := testutils.TestAddress("h-k5")
 	root := openFor(cur, ag, "account", rules(";max=200;approve_above=100;sub_max=500"), 1000)
 	c1 := delegate(cur, ag, root, k1, "budget=300;max=200;payees="+payee.String())
-	uassert.Equal(t, "needs_approval", auth(cur, k1, c1, payee.String(), 150, "pay-na"))
+	r := auth(cur, k1, c1, payee.String(), 150, "pay-na")
+	uassert.True(t, strings.HasPrefix(r, "needs_approval:"), r)
 	uassert.Equal(t, int64(0), spent(c1))
 	uassert.Equal(t, int64(0), spent(root))
 	uassert.Equal(t, int64(0), getGrant(root).Held)
-	uassert.Equal(t, "needs_approval", auth(cur, ag, root, payee.String(), 150, "pay-na2"))
+	r2 := auth(cur, ag, root, payee.String(), 150, "pay-na2")
+	uassert.True(t, strings.HasPrefix(r2, "needs_approval:"), r2)
+	uassert.NotEqual(t, r, r2)
 	uassert.Equal(t, "amount_out_of_range", auth(cur, k1, c1, payee.String(), 201, "pay-na3"))
-	// paymentID was not consumed
-	hid(t, auth(cur, k1, c1, payee.String(), 50, "pay-na"))
-	uassert.True(t, strings.Contains(agents.Stats(k1.String()), `"needs_approval":1`))
+	// a pending request pins its paymentID to the requested payment
+	uassert.Equal(t, "bad_state", auth(cur, k1, c1, payee.String(), 50, "pay-na"))
+	uassert.False(t, strings.Contains(agents.Stats(k1.String()), `"needs_approval":1`))
 }
 
 func TestHoldVoidRestoresOnce(cur realm, t *testing.T) {
