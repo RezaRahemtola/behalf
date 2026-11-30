@@ -32,8 +32,8 @@ var (
 	store    = a2a.NewStore()
 	operator address
 	// holdTask and taskHold link a hold to its task one-to-one once paid.
-	holdTask avl.Tree // hold id -> task id
-	taskHold avl.Tree // task id -> hold id (uint64)
+	holdTask avl.Tree // hold key -> task id
+	taskHold avl.Tree // task id -> hold key
 )
 
 // sessionInfo is replaced by tests.
@@ -90,8 +90,6 @@ func validID(id string) bool {
 	return true
 }
 
-func holdKey(id uint64) string { return strconv.FormatUint(id, 10) }
-
 // SubmitTask records an inference request and asks for payment. Returns the
 // task JSON in INPUT_REQUIRED, or "bad_request".
 func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
@@ -137,8 +135,9 @@ func CancelTask(cur realm, taskID string) string {
 // MarkPaid links a held payment to an unpaid task and starts work. Operator
 // only. Returns the task JSON or a reason code. Behalf paymentIDs are unique
 // per root grant only, so several holds may carry a taskID; holdTask keeps
-// each hold linked to at most one task.
-func MarkPaid(cur realm, taskID string, holdID uint64) string {
+// each hold linked to at most one task. A hold key behalf reused after
+// garbage-collecting a settled hold stays refused here.
+func MarkPaid(cur realm, taskID string, holdKey string) string {
 	if !isOperator(cur) {
 		return "unauthorized"
 	}
@@ -149,7 +148,7 @@ func MarkPaid(cur realm, taskID string, holdID uint64) string {
 	if t.State != a2a.StateInputRequired {
 		return "bad_state"
 	}
-	_, payee, amount, paymentID, state, deadline, found := behalf.HoldInfo(holdID)
+	_, payee, amount, paymentID, state, deadline, found := behalf.HoldInfo(holdKey)
 	switch {
 	case !found:
 		return "not_found"
@@ -159,7 +158,7 @@ func MarkPaid(cur realm, taskID string, holdID uint64) string {
 		return "amount_out_of_range"
 	case state != "held":
 		return "bad_state"
-	case holdTask.Has(holdKey(holdID)):
+	case holdTask.Has(holdKey):
 		return "already_settled"
 	case paymentID != taskID:
 		return "unauthorized"
@@ -167,8 +166,8 @@ func MarkPaid(cur realm, taskID string, holdID uint64) string {
 		return "expired"
 	}
 	store.SetPayment(taskID, paymentID)
-	holdTask.Set(holdKey(holdID), taskID)
-	taskHold.Set(taskID, holdID)
+	holdTask.Set(holdKey, taskID)
+	taskHold.Set(taskID, holdKey)
 	store.Move(taskID, a2a.StateWorking, "paid", time.Now().Unix())
 	return GetTaskStatus(taskID)
 }
@@ -187,7 +186,7 @@ func Complete(cur realm, taskID, artifactHash, artifactURI string) string {
 	if !ok {
 		return "not_found"
 	}
-	hold, linked := taskHold.Get(taskID).(uint64)
+	hold, linked := taskHold.Get(taskID).(string)
 	if t.State != a2a.StateWorking || !linked {
 		return "bad_state"
 	}
@@ -217,7 +216,7 @@ func Fail(cur realm, taskID, reason string) string {
 	if t.State.Terminal() {
 		return "bad_state"
 	}
-	if hold, linked := taskHold.Get(taskID).(uint64); linked {
+	if hold, linked := taskHold.Get(taskID).(string); linked {
 		// bad_state means the hold was already closed elsewhere.
 		if r := behalf.Void(cross(cur), hold); r != "ok" && r != "bad_state" {
 			return r

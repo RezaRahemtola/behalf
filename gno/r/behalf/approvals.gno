@@ -201,14 +201,14 @@ func Approve(cur realm, taskID string) string {
 	return policy.ReasonOK
 }
 
-// Reject refuses a pending payment; its paymentID can never be used again.
+// Reject refuses a pending payment; its paymentID can never be used again: the
+// rejected PreApproval is kept as its tombstone.
 func Reject(cur realm, taskID string) string {
 	p, leaf, r := decide(cur, taskID)
 	if r != policy.ReasonOK {
 		return r
 	}
 	closePre(p, preRejected, a2a.StateRejected, "rejected", time.Now().Unix())
-	payments.Set(payKey(leaf.Root, p.PaymentID), "rejected")
 	chain.Emit("ApprovalRejected", "task", taskID, "grant", strconv.FormatUint(p.GrantID, 10), "paymentId", p.PaymentID)
 	agents.Record(cross(cur), leaf.Agent.String(), "rejected", p.Payee, p.Amount)
 	appendLog(p.GrantID, "rejected", "", p.Payee, p.Amount, p.PaymentID)

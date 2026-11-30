@@ -32,12 +32,12 @@ stdout '\\"client\\":\\"'$agent_user_addr
 gnokey maketx call -pkgpath $INFER -func CancelTask -args task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\("unauthorized" string\)'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args task-1 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
-stdout '\("ok:1" string\)'
-gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\("ok:1/task-1" string\)'
+gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1/task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout '\("unauthorized" string\)'
-gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1/task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout 'TASK_STATE_WORKING'
-gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1/task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout '\("bad_state" string\)'
 gnokey query bank/balances/$test1_user_addr
 capture OP0 '"(\d+)ugnot"'
@@ -51,20 +51,20 @@ gnokey query bank/balances/$test1_user_addr
 stdout '"'$OP1'ugnot"'
 gnokey query bank/balances/$REALM
 stdout '"900000ugnot"'
-gnokey query vm/qeval --data $BEHALF'.GetHold(1)'
+gnokey query vm/qeval --data "$BEHALF.GetHold(\"1/task-1\")"
 stdout '\\"state\\":\\"captured\\"'
 
 # Paid task, failed: the hold is voided and the budget restored.
 gnokey maketx call -pkgpath $INFER -func SubmitTask -args task-2 -args infer -args ctx-1 -args again -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout 'TASK_STATE_INPUT_REQUIRED'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args task-2 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
-stdout '\("ok:2" string\)'
-gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-2 -args 2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+stdout '\("ok:1/task-2" string\)'
+gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-2 -args 1/task-2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout 'TASK_STATE_WORKING'
 gnokey maketx call -pkgpath $INFER -func Fail -args task-2 -args upstream-down -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout 'TASK_STATE_FAILED'
 stdout '"type":"HoldVoided"'
-gnokey query vm/qeval --data $BEHALF'.GetHold(2)'
+gnokey query vm/qeval --data "$BEHALF.GetHold(\"1/task-2\")"
 stdout '\\"state\\":\\"voided\\"'
 gnokey query vm/qeval --data $BEHALF'.GetGrant(1)'
 stdout '\\"spent\\":100000'
@@ -75,8 +75,8 @@ stdout '"900000ugnot"'
 # A hold whose paymentID is not the task id cannot pay for it.
 gnokey maketx call -pkgpath $INFER -func SubmitTask -args task-3 -args infer -args ctx-1 -args third -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args other-id -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
-stdout '\("ok:3" string\)'
-gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-3 -args 3 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+stdout '\("ok:1/other-id" string\)'
+gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-3 -args 1/other-id -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout '\("unauthorized" string\)'
 
 # SetOperator: refused through the operator's session, accepted when signed directly.
@@ -86,7 +86,7 @@ gnokey maketx call -pkgpath $INFER -func SetOperator -args $bob_user_addr -maste
 stdout '\("unauthorized" string\)'
 gnokey maketx call -pkgpath $INFER -func SetOperator -args $bob_user_addr -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout '\("ok" string\)'
-gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-3 -args 3 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-3 -args 1/other-id -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout '\("unauthorized" string\)'
 gnokey maketx call -pkgpath $INFER -func Fail -args task-3 -args cancelled -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout 'TASK_STATE_FAILED'

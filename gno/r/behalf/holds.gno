@@ -13,9 +13,9 @@ import (
 )
 
 // Hold reserves part of a root grant's deposit for one payee until it is
-// captured, voided or reclaimed. Holds are never deleted.
+// captured, voided or reclaimed. It is stored under payKey(root, PaymentID)
+// and is that paymentID's replay tombstone until gcSettled deletes it.
 type Hold struct {
-	ID        uint64
 	GrantID   uint64 // leaf grant that authorized it
 	Payee     string
 	Amount    int64
@@ -36,30 +36,74 @@ const (
 	reasonBadState = "bad_state"
 	reasonSettled  = "already_settled"
 	reasonParent   = "exceeds_parent"
+
+	// settleGrace is how long a settled hold outlives its deadline; its
+	// paymentID cannot be reused before then.
+	settleGrace = 24 * 3600
+	gcBatch     = 4  // settled holds deleted per placeHold
+	gcScan      = 32 // holds examined per placeHold
 )
 
 var (
-	holds      avl.Tree // idKey(id) -> *Hold
-	lastHoldID uint64
-	// payments holds every payKey ever authorized or rejected; entries are
-	// never removed.
-	payments avl.Tree // payKey -> hold id, or "rejected"
-	// openHolds indexes held holds by leaf grant; entries leave on capture/release.
-	openHolds avl.Tree // idKey(grant)+idKey(hold) -> true
+	holds     avl.Tree // payKey -> *Hold
+	holdCount uint64   // holds ever authorized
 )
 
-func openKey(h *Hold) string { return idKey(h.GrantID) + idKey(h.ID) }
-
 // payKey scopes a paymentID to its root grant: paymentIDs are unique per
-// payer, not chain-wide.
-func payKey(root uint64, paymentID string) string { return idKey(root) + "/" + paymentID }
+// payer, not chain-wide. It is the hold id. paymentIDs contain no '/', so a
+// root's keys are exactly the range [rootLo, rootHi).
+func payKey(root uint64, paymentID string) string {
+	return strconv.FormatUint(root, 10) + "/" + paymentID
+}
 
-func getHold(id uint64) *Hold {
-	v := holds.Get(idKey(id))
+func rootLo(root uint64) string { return strconv.FormatUint(root, 10) + "/" }
+func rootHi(root uint64) string { return strconv.FormatUint(root, 10) + "0" } // '0' follows '/'
+
+func getHold(key string) *Hold {
+	v := holds.Get(key)
 	if v == nil {
 		return nil
 	}
 	return v.(*Hold)
+}
+
+// gcSettled deletes up to gcBatch of root's settled holds whose deadline is
+// more than settleGrace past, examining at most gcScan holds. Keys sort by
+// paymentID, not time, so the scan resumes at root.GCCursor and wraps around
+// the root's range; a fixed start could stall behind in-grace holds forever.
+// Held holds are never deleted: they carry funds and counters.
+func gcSettled(root *Grant, now int64) {
+	lo, hi := rootLo(root.ID), rootHi(root.ID)
+	start := root.GCCursor
+	if start < lo || start >= hi {
+		start = lo
+	}
+	var dead []string
+	n := 0
+	last := ""
+	visit := func(k string, v any) bool {
+		h := v.(*Hold)
+		if h.State != stateHeld && now >= h.Deadline+settleGrace {
+			dead = append(dead, k)
+		}
+		last = k
+		n++
+		return len(dead) >= gcBatch || n >= gcScan
+	}
+	stopped := holds.Iterate(start, hi, visit)
+	if !stopped && start != lo {
+		stopped = holds.Iterate(lo, start, visit)
+	}
+	cursor := ""
+	if stopped {
+		cursor = last + "\x00" // smallest key after last
+	}
+	if root.GCCursor != cursor {
+		root.GCCursor = cursor
+	}
+	for _, k := range dead {
+		holds.Remove(k)
+	}
 }
 
 // freeFunds is the part of a root deposit neither paid out nor held.
@@ -107,7 +151,7 @@ func ancestors(g *Grant) []*Grant {
 
 func holdAttrs(h *Hold, leaf *Grant) []string {
 	return []string{
-		"hold", strconv.FormatUint(h.ID, 10),
+		"hold", payKey(leaf.Root, h.PaymentID),
 		"grant", strconv.FormatUint(h.GrantID, 10),
 		"payee", h.Payee,
 		"amount", strconv.FormatInt(h.Amount, 10),
@@ -133,7 +177,7 @@ func deny(cur realm, leaf *Grant, payee string, amount int64, paymentID, reason 
 }
 
 // Authorize lets grant gid's agent hold amount ugnot for payee until deadline.
-// Returns "ok:<holdID>", "needs_approval:<taskID>" or a reason code. Policy
+// Returns "ok:<holdKey>", "needs_approval:<taskID>" or a reason code. Policy
 // refusals never panic so their Denied record persists; malformed input panics.
 func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID string, deadline int64, ref string) string {
 	leaf := getGrant(gid)
@@ -165,12 +209,14 @@ func checkRef(ref string) {
 
 // placeHold runs the payment evaluation for an already authenticated agent of
 // leaf and, on success, reserves the funds. Inputs must already be validated.
+// The tx signer is the agent, so gcSettled's storage refund goes to it.
 func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID string, deadline int64, ref string, now int64) string {
+	gcSettled(mustGrant(leaf.Root), now)
 	pk := payKey(leaf.Root, paymentID)
-	if payments.Has(pk) {
+	pa := getPre(pk)
+	if holds.Has(pk) || pa != nil && pa.State == preRejected {
 		return deny(cur, leaf, payee, amount, paymentID, reasonSettled)
 	}
-	pa := getPre(pk)
 	if pa != nil && pa.live() {
 		if now >= pa.Deadline {
 			expirePre(pa, now)
@@ -225,24 +271,22 @@ func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID str
 		a.Counters = policy.Apply(a.Rules, a.Counters, amount, now)
 	}
 	root.Held += amount
-	lastHoldID++
+	holdCount++
 	h := &Hold{
-		ID: lastHoldID, GrantID: leaf.ID, Payee: payee, Amount: amount, PaymentID: paymentID,
+		GrantID: leaf.ID, Payee: payee, Amount: amount, PaymentID: paymentID,
 		Deadline: deadline, Ref: ref, State: stateHeld, At: now,
 	}
-	holds.Set(idKey(h.ID), h)
-	openHolds.Set(openKey(h), true)
+	holds.Set(pk, h)
 	leaf.OpenHolds++
-	payments.Set(pk, strconv.FormatUint(h.ID, 10))
 	chain.Emit("HoldAuthorized", holdAttrs(h, leaf)...)
 	appendLog(leaf.ID, "authorized", "", payee, amount, paymentID)
-	return "ok:" + strconv.FormatUint(h.ID, 10)
+	return "ok:" + pk
 }
 
 // Capture pays a held amount to its payee. Only the payee may call it, before
 // the deadline.
-func Capture(cur realm, holdID uint64) string {
-	h := getHold(holdID)
+func Capture(cur realm, holdKey string) string {
+	h := getHold(holdKey)
 	if h == nil {
 		return reasonNotFound
 	}
@@ -274,7 +318,6 @@ func payOut(cur realm, h *Hold) {
 		dest = chain.PackageAddress(h.Payee)
 	}
 	h.State = "captured"
-	openHolds.Remove(openKey(h))
 	leaf.OpenHolds--
 	root.Held -= h.Amount
 	root.Paid += h.Amount
@@ -292,7 +335,6 @@ func payOut(cur realm, h *Hold) {
 func release(cur realm, h *Hold, state, eventType string) {
 	leaf := mustGrant(h.GrantID)
 	h.State = state
-	openHolds.Remove(openKey(h))
 	leaf.OpenHolds--
 	leaf.Counters = policy.Release(leaf.Counters, h.Amount, h.At, leaf.Rules)
 	for _, a := range ancestors(leaf) {
@@ -307,8 +349,8 @@ func release(cur realm, h *Hold, state, eventType string) {
 
 // Void cancels a held payment. Payee only: a hold is the payee's escrow until
 // its deadline; the owner recovers funds with Reclaim after it.
-func Void(cur realm, holdID uint64) string {
-	h := getHold(holdID)
+func Void(cur realm, holdKey string) string {
+	h := getHold(holdKey)
 	if h == nil {
 		return reasonNotFound
 	}
@@ -324,8 +366,8 @@ func Void(cur realm, holdID uint64) string {
 
 // Reclaim releases a held payment once its deadline has passed. Callable by
 // anyone.
-func Reclaim(cur realm, holdID uint64) string {
-	h := getHold(holdID)
+func Reclaim(cur realm, holdKey string) string {
+	h := getHold(holdKey)
 	if h == nil {
 		return reasonNotFound
 	}
@@ -338,14 +380,14 @@ func Reclaim(cur realm, holdID uint64) string {
 
 // GetHold returns a hold as JSON, or {} if unknown. All string fields are
 // validated at Authorize to need no escaping.
-func GetHold(id uint64) string {
-	h := getHold(id)
+func GetHold(key string) string {
+	h := getHold(key)
 	if h == nil {
 		return "{}"
 	}
 	i := func(v int64) string { return strconv.FormatInt(v, 10) }
-	return `{"id":` + strconv.FormatUint(h.ID, 10) +
-		`,"grant":` + strconv.FormatUint(h.GrantID, 10) +
+	return `{"id":"` + key +
+		`","grant":` + strconv.FormatUint(h.GrantID, 10) +
 		`,"payee":"` + h.Payee +
 		`","amount":` + i(h.Amount) +
 		`,"paymentId":"` + h.PaymentID +
@@ -357,8 +399,8 @@ func GetHold(id uint64) string {
 
 // HoldInfo is the typed form of GetHold for realm callers; ok is false for an
 // unknown hold.
-func HoldInfo(id uint64) (grant uint64, payee string, amount int64, paymentID string, state string, deadline int64, ok bool) {
-	h := getHold(id)
+func HoldInfo(key string) (grant uint64, payee string, amount int64, paymentID string, state string, deadline int64, ok bool) {
+	h := getHold(key)
 	if h == nil {
 		return 0, "", 0, "", "", 0, false
 	}

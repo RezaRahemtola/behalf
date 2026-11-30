@@ -40,18 +40,14 @@ func auth(cur realm, as address, gid uint64, to string, amt int64, pid string) s
 	return Authorize(cross(cur), gid, to, amt, pid, now()+3600, "")
 }
 
-func hid(t *testing.T, r string) uint64 {
+func hid(t *testing.T, r string) string {
 	if !strings.HasPrefix(r, "ok:") {
-		t.Fatalf("want ok:<id>, got %s", r)
+		t.Fatalf("want ok:<key>, got %s", r)
 	}
-	id, err := strconv.ParseUint(r[3:], 10, 64)
-	if err != nil {
-		t.Fatalf("bad hold id %s", r)
-	}
-	return id
+	return r[3:]
 }
 
-func capture(cur realm, as address, id uint64) string {
+func capture(cur realm, as address, id string) string {
 	testing.SetRealm(testing.NewUserRealm(as))
 	return Capture(cross(cur), id)
 }
@@ -71,7 +67,7 @@ func TestHoldCaptureAddressPayee(cur realm, t *testing.T) {
 	uassert.True(t, strings.Contains(j, `"state":"held"`), j)
 	uassert.True(t, strings.Contains(j, `"paymentId":"pay-1"`), j)
 	uassert.True(t, strings.Contains(j, `"amount":300`), j)
-	uassert.Equal(t, "{}", GetHold(999999))
+	uassert.Equal(t, "{}", GetHold("999999/x"))
 
 	before, esc := bal(payee), escrow
 	uassert.Equal(t, "ok", capture(cur, payee, id))
@@ -85,7 +81,7 @@ func TestHoldCaptureAddressPayee(cur realm, t *testing.T) {
 
 	uassert.Equal(t, "bad_state", capture(cur, payee, id))
 	uassert.Equal(t, before+300, bal(payee))
-	uassert.Equal(t, "not_found", capture(cur, payee, 999999))
+	uassert.Equal(t, "not_found", capture(cur, payee, "999999/x"))
 }
 
 func TestHoldCaptureRealmPayee(cur realm, t *testing.T) {
@@ -245,7 +241,7 @@ func TestHoldVoidRestoresOnce(cur realm, t *testing.T) {
 	uassert.Equal(t, int64(0), g.Held)
 	uassert.True(t, strings.Contains(GetHold(id2), `"state":"voided"`))
 	uassert.True(t, strings.Contains(agents.Stats(ag.String()), `"voided":2`))
-	uassert.Equal(t, "not_found", Void(cross(cur), 999999))
+	uassert.Equal(t, "not_found", Void(cross(cur), "999999/x"))
 }
 
 func TestHoldOwnerReclaims(cur realm, t *testing.T) {
@@ -425,6 +421,63 @@ func TestHoldInfo(cur realm, t *testing.T) {
 	uassert.Equal(t, "pay-info", pid)
 	uassert.Equal(t, "held", st)
 	uassert.Equal(t, now()+3600, dl)
-	_, _, _, _, _, _, ok = HoldInfo(999999)
+	_, _, _, _, _, _, ok = HoldInfo("999999/x")
 	uassert.False(t, ok)
+}
+
+func TestHoldReplayWithinGrace(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("h-ag17")
+	root := openFor(cur, ag, "account", rules(""), 1000)
+	t0 := now()
+	id := hid(t, auth(cur, ag, root, payee.String(), 10, "pay-g1"))
+	uassert.Equal(t, strconv.FormatUint(root, 10)+"/pay-g1", id)
+	uassert.Equal(t, "ok", capture(cur, payee, id))
+	setNow(t0 + 3600 + settleGrace - 1)
+	uassert.Equal(t, "already_settled", auth(cur, ag, root, payee.String(), 10, "pay-g1"))
+	uassert.True(t, strings.Contains(GetHold(id), `"state":"captured"`))
+	setNow(t0)
+}
+
+func TestHoldGC(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("h-ag18")
+	ag2 := testutils.TestAddress("h-ag19")
+	root := openFor(cur, ag, "account", rules(approvalRules), 1000)
+	root2 := openFor(cur, ag2, "account", rules(""), 1000)
+	t0 := now()
+	var settled []string
+	for i := 0; i < 6; i++ {
+		id := hid(t, auth(cur, ag, root, payee.String(), 10, "gc-"+strconv.Itoa(i)))
+		uassert.Equal(t, "ok", capture(cur, payee, id))
+		settled = append(settled, id)
+	}
+	held := hid(t, auth(cur, ag, root, payee.String(), 10, "gc-held"))
+	task := taskOf(t, auth(cur, ag, root, payee.String(), 300, "gc-rej"))
+	uassert.Equal(t, "ok", reject(cur, owner, task))
+	other2 := hid(t, auth(cur, ag2, root2, payee.String(), 10, "gc-0"))
+	uassert.Equal(t, "ok", capture(cur, payee, other2))
+
+	setNow(t0 + 3600 + settleGrace)
+	// a refused Authorize still collects: up to gcBatch settled holds of this root
+	uassert.Equal(t, "payee_not_allowed", auth(cur, ag, root, other.String(), 10, "gc-x"))
+	for i, id := range settled {
+		uassert.Equal(t, i >= gcBatch, holds.Has(id), id)
+	}
+	uassert.True(t, holds.Has(held))
+	uassert.True(t, holds.Has(other2))
+	// a collected paymentID is reusable; the call also collects the rest
+	id := hid(t, auth(cur, ag, root, payee.String(), 10, "gc-0"))
+	uassert.True(t, strings.Contains(GetHold(id), `"state":"held"`))
+	uassert.False(t, holds.Has(settled[4]))
+	uassert.False(t, holds.Has(settled[5]))
+	// held holds are never collected, even long past their deadline
+	uassert.True(t, holds.Has(held))
+	uassert.Equal(t, int64(20), getGrant(root).Held)
+	uassert.Equal(t, 2, getGrant(root).OpenHolds)
+	// a rejected paymentID stays refused
+	uassert.Equal(t, "already_settled", auth(cur, ag, root, payee.String(), 300, "gc-rej"))
+
+	testing.SetRealm(testing.NewUserRealm(other))
+	uassert.Equal(t, "ok", Reclaim(cross(cur), held))
+	uassert.Equal(t, int64(10), getGrant(root).Held)
+	setNow(t0)
 }

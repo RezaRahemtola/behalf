@@ -39,7 +39,7 @@ expand run/authorize.gno authorize.gno
 
 # Authorize from MsgRun by an account agent: the signer is the agent, so it is accepted.
 gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bot $WORK/authorize.gno
-stdout 'authorize=ok:1'
+stdout 'authorize=ok:1/run-1'
 stdout 'big=needs_approval:'
 capture TASK 'big=needs_approval:(\S+)'
 

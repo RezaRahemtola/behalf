@@ -275,21 +275,29 @@ func TestAgentCard(t *testing.T) {
 	uassert.True(t, strings.Contains(c, `"id":"approval"`), c)
 }
 
-func TestLogCap(cur realm, t *testing.T) {
+func TestLogRing(cur realm, t *testing.T) {
 	ag := testutils.TestAddress("a-ag8")
 	root := openFor(cur, ag, "account", rules(""), 1000)
-	for i := 0; i < maxLogEntries+5; i++ {
+	uassert.Equal(t, 0, len(lastLog(root, 20)))
+	for i := 0; i < 3; i++ {
+		auth(cur, ag, root, other.String(), 1, "lg-"+strconv.Itoa(i))
+	}
+	l := lastLog(root, 20)
+	uassert.Equal(t, 3, len(l))
+	uassert.Equal(t, "lg-2", l[0].PaymentID)
+	uassert.Equal(t, "lg-0", l[2].PaymentID)
+	for i := 3; i < recentSize+5; i++ {
 		uassert.Equal(t, "payee_not_allowed", auth(cur, ag, root, other.String(), 1, "lg-"+strconv.Itoa(i)))
 	}
-	l := getLog(root)
-	uassert.Equal(t, maxLogEntries, l.entries.Size())
-	uassert.False(t, l.entries.Has(idKey(5)))
-	uassert.True(t, l.entries.Has(idKey(6)))
-	last := lastLog(root, 20)
-	uassert.Equal(t, 20, len(last))
-	uassert.Equal(t, "lg-104", last[0].PaymentID)
-	uassert.Equal(t, "denied", last[0].Kind)
-	uassert.Equal(t, "payee_not_allowed", last[0].Reason)
+	l = lastLog(root, 20)
+	uassert.Equal(t, recentSize, len(l))
+	for n, e := range l {
+		uassert.Equal(t, "lg-"+strconv.Itoa(recentSize+4-n), e.PaymentID)
+		uassert.Equal(t, "denied", e.Kind)
+		uassert.Equal(t, "payee_not_allowed", e.Reason)
+	}
+	uassert.Equal(t, 2, len(lastLog(root, 2)))
+	uassert.Equal(t, uint64(recentSize+5), getGrant(root).RecentN)
 }
 
 func TestLogKinds(cur realm, t *testing.T) {

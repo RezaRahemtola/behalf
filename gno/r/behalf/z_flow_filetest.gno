@@ -3,7 +3,6 @@ package flow
 
 import (
 	"chain"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,10 +17,7 @@ var (
 	shop  = testutils.TestAddress("shop")
 )
 
-func holdID(r string) uint64 {
-	id, _ := strconv.ParseUint(strings.TrimPrefix(r, "ok:"), 10, 64)
-	return id
-}
+func holdID(r string) string { return strings.TrimPrefix(r, "ok:") }
 
 func main(cur realm) {
 	deadline := time.Now().Unix() + 3600
@@ -56,11 +52,11 @@ func main(cur realm) {
 
 // Output:
 // open: 1
-// authorize: ok:1
+// authorize: ok:1/order-1
 // capture: ok
 // refusal: amount_out_of_range
 // approval request: needs_approval:t-1
 // approve: ok
-// retry: ok:2
+// retry: ok:1/order-3
 // capture: ok
 // {"id":1,"owner":"g1damkuetjta047h6lta047h6lta047h6lwwxf76","agent":"g1v9nk2mn5ta047h6lta047h6lta047h6lphdy24","keyType":"account","approver":"g1damkuetjta047h6lta047h6lta047h6lwwxf76","parent":0,"root":1,"rules":"approve_above=200;budget=1000;max=500;payees=g1wd5x7uzlta047h6lta047h6lta047h6lw8qs6c;period=day","spent":550,"periodSpent":550,"periodCount":2,"deposit":1000,"paid":550,"held":0,"revoked":false,"children":[],"expires":0}

@@ -28,8 +28,11 @@ type Grant struct {
 	Paid      int64  // root only: captured total
 	Held      int64  // root only: sum of open holds; Paid+Held <= Deposit
 	ChargeSeq uint64 // root only: last generated charge-<n> payment id
+	GCCursor  string // root only: holds key where gcSettled resumes; "" is the range start
 	OpenHolds int    // held holds authorized by this grant
 	Revoked   bool
+	Recent    [recentSize]string // encoded LogEntry ring; slot RecentN%recentSize is next
+	RecentN   uint64               // entries ever appended
 	Children  []uint64
 	CreatedAt int64
 }

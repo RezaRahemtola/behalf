@@ -3,7 +3,6 @@ package inference
 import (
 	"chain"
 	"chain/banker"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +34,7 @@ var opAddr = testutils.TestAddress("inf-op")
 
 // holdFor opens a funded grant allowing the inference realm and authorizes a
 // hold of amt to payee.
-func holdFor(cur realm, t *testing.T, payee string, amt int64, pid string, ttl int64) uint64 {
+func holdFor(cur realm, t *testing.T, payee string, amt int64, pid string, ttl int64) string {
 	t.Helper()
 	baddr := chain.PackageAddress(behalfPath)
 	testing.SetRealm(testing.NewUserRealm(owner))
@@ -47,8 +46,7 @@ func holdFor(cur realm, t *testing.T, payee string, amt int64, pid string, ttl i
 	if !strings.HasPrefix(r, "ok:") {
 		t.Fatalf("authorize: %s", r)
 	}
-	id, _ := strconv.ParseUint(r[3:], 10, 64)
-	return id
+	return r[3:]
 }
 
 func submit(cur realm, id string) string {
@@ -142,7 +140,7 @@ func scenarioMarkPaidRejections(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(opAddr))
 	uassert.Equal(t, "payee_not_allowed", MarkPaid(cross(cur), "m1", wrongPayee))
 	uassert.Equal(t, "amount_out_of_range", MarkPaid(cross(cur), "m1", small))
-	uassert.Equal(t, "not_found", MarkPaid(cross(cur), "m1", 999999))
+	uassert.Equal(t, "not_found", MarkPaid(cross(cur), "m1", "999999/m1"))
 	uassert.Equal(t, "not_found", MarkPaid(cross(cur), "nope", good))
 	has(t, MarkPaid(cross(cur), "m1", good), "TASK_STATE_WORKING")
 	uassert.Equal(t, "already_settled", MarkPaid(cross(cur), "m2", good))

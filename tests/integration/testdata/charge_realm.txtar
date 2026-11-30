@@ -29,7 +29,7 @@ stdout '""'
 
 # Agent-signed tx calling the payee realm: paid immediately.
 gnokey maketx call -pkgpath gno.land/r/test/shop -func Buy -args 1 -args 400000 -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
-stdout '\("ok:1" string\)'
+stdout '\("ok:1/charge-1" string\)'
 stdout '"type":"HoldAuthorized"'
 stdout '"type":"HoldCaptured"'
 gasline Charge
@@ -37,7 +37,7 @@ gnokey query bank/balances/$SHOP
 stdout '"400000ugnot"'
 gnokey query bank/balances/$REALM
 stdout '"1600000ugnot"'
-gnokey query vm/qeval --data $BEHALF'.GetHold(1)'
+gnokey query vm/qeval --data "$BEHALF.GetHold(\"1/charge-1\")"
 stdout '\\"paymentId\\":\\"charge-1\\"'
 stdout '\\"state\\":\\"captured\\"'
 

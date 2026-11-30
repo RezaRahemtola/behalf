@@ -72,7 +72,7 @@ stdout '\("bad_state" string\)'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2500000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\("bad_state" string\)'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
-stdout '\("ok:1" string\)'
+stdout '\("ok:1/pay-big" string\)'
 gasline Authorize-after-approval
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\("already_settled" string\)'

@@ -40,7 +40,7 @@ func nextChargeID(root *Grant) string {
 		root.ChargeSeq++
 		id := "charge-" + strconv.FormatUint(root.ChargeSeq, 10)
 		pk := payKey(root.ID, id)
-		if !payments.Has(pk) && !pre.Has(pk) {
+		if !holds.Has(pk) && !pre.Has(pk) {
 			return id
 		}
 	}
@@ -49,7 +49,7 @@ func nextChargeID(root *Grant) string {
 // Charge lets a payee realm listed in the grant's charge rule take amount from
 // grant gid in one call, in a tx signed by the grant's agent. The calling
 // realm is the payee. Returns
-// "ok:<holdID>" with funds already paid, "needs_approval:<taskID>" or a reason.
+// "ok:<holdKey>" with funds already paid, "needs_approval:<taskID>" or a reason.
 // After approval the agent completes it with Authorize on the returned task's
 // paymentID and the realm captures.
 func Charge(cur realm, gid uint64, amount int64, ref string) string {
@@ -78,7 +78,6 @@ func Charge(cur realm, gid uint64, amount int64, ref string) string {
 	if !strings.HasPrefix(r, "ok:") {
 		return r
 	}
-	id, _ := strconv.ParseUint(r[3:], 10, 64)
-	payOut(cur, getHold(id))
+	payOut(cur, getHold(r[3:]))
 	return r
 }

@@ -10,8 +10,10 @@ import (
 )
 
 const (
-	logLines      = 20
-	openHoldLines = 20 // newest open holds shown per grant
+	openHoldLines = 20 // open holds listed per grant
+	// openHoldScan bounds the holds a grant page visits: the root's range
+	// also holds settled holds and every descendant's holds.
+	openHoldScan = 128
 )
 
 func Render(path string) string {
@@ -27,11 +29,10 @@ func Render(path string) string {
 		if g := grantArg(parts[1]); g != nil {
 			return renderApprovals(g)
 		}
-	case len(parts) == 3 && parts[0] == "hold" && parts[2] == "receipt.json":
-		if id, err := strconv.ParseUint(parts[1], 10, 64); err == nil {
-			if h := getHold(id); h != nil {
-				return receiptJSON(h)
-			}
+	case len(parts) == 4 && parts[0] == "hold" && parts[3] == "receipt.json":
+		key := parts[1] + "/" + parts[2]
+		if h := getHold(key); h != nil {
+			return receiptJSON(key, h)
 		}
 	case len(parts) == 2 && parts[0] == "task":
 		if t, ok := tasks.Get(parts[1]); ok {
@@ -106,7 +107,7 @@ func renderOverview() string {
 	b.WriteString("Every payment is checked on-chain against the grant's budget, payees, limits and expiry.\n")
 	b.WriteString("Payments above the approval threshold wait for a human approver.\n\n")
 	b.WriteString("- Grants: " + u64(lastID) + "\n")
-	b.WriteString("- Holds: " + u64(lastHoldID) + "\n")
+	b.WriteString("- Holds: " + u64(holdCount) + "\n")
 	b.WriteString("- Pending approvals: " + strconv.Itoa(pendingCount) + "\n")
 	return b.String()
 }
@@ -145,26 +146,31 @@ func renderGrant(g *Grant) string {
 	}
 
 	b.WriteString("\n## Open holds\n\n")
-	n := 0
-	openHolds.ReverseIterate(idKey(g.ID), idKey(g.ID+1), func(k string, _ any) bool {
-		id, _ := strconv.ParseUint(k[20:], 10, 64)
-		h := getHold(id)
+	n, visited := 0, 0
+	holds.Iterate(rootLo(g.Root), rootHi(g.Root), func(k string, v any) bool {
+		visited++
+		h := v.(*Hold)
+		if h.GrantID != g.ID || h.State != stateHeld {
+			return visited >= openHoldScan
+		}
 		if n == 0 {
 			b.WriteString("| hold | payee | amount | paymentId | deadline |\n|---|---|---|---|---|\n")
 		}
 		n++
-		b.WriteString("| [" + u64(h.ID) + "](" + realmLink("hold/"+u64(h.ID)+"/receipt.json") + ") | " +
+		b.WriteString("| [" + k + "](" + realmLink("hold/"+k+"/receipt.json") + ") | " +
 			cell(h.Payee) + " | " + gnot(h.Amount) + " | " + cell(h.PaymentID) + " | " + when(h.Deadline) + " |\n")
-		return n >= openHoldLines
+		return n >= openHoldLines || visited >= openHoldScan
 	})
-	if n == 0 {
+	// The counter, not the scan, says what is missing: a scan cut short by
+	// openHoldScan still reports every unlisted open hold.
+	if g.OpenHolds == 0 {
 		b.WriteString("None.\n")
 	} else if more := g.OpenHolds - n; more > 0 {
 		b.WriteString("\n… " + strconv.Itoa(more) + " more\n")
 	}
 
 	b.WriteString("\n## Activity\n\n")
-	entries := lastLog(g.ID, logLines)
+	entries := lastLog(g.ID, recentSize)
 	if len(entries) == 0 {
 		b.WriteString("None.\n")
 	} else {
@@ -206,8 +212,8 @@ func renderApprovals(g *Grant) string {
 
 // receiptJSON renders an AP2 payment-receipt-shaped view of a hold. Hold
 // strings are validated at Authorize to need no JSON escaping.
-func receiptJSON(h *Hold) string {
-	return `{"payment_id":"` + u64(h.ID) +
+func receiptJSON(key string, h *Hold) string {
+	return `{"payment_id":"` + key +
 		`","reference":"` + h.PaymentID +
 		`","status":"` + h.State +
 		`","amount":` + strconv.FormatInt(h.Amount, 10) +

@@ -43,7 +43,7 @@ stdout '\\"parent\\":1,\\"root\\":1'
 
 # The child pays from its own account within limits; both grants' counters move.
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 800000 -args c-1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test child
-stdout '\("ok:1" string\)'
+stdout '\("ok:1/c-1" string\)'
 gasline Authorize-child
 gnokey query vm/qeval --data $BEHALF'.GetGrant(1)'
 stdout '\\"spent\\":800000'
@@ -59,9 +59,9 @@ stdout '\("unauthorized" string\)'
 
 # Parent agent spends; the child's next payment now breaks the parent's budget.
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $carol_user_addr -args 1000000 -args p-1 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
-stdout '\("ok:2" string\)'
+stdout '\("ok:1/p-1" string\)'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $carol_user_addr -args 1000000 -args p-2 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
-stdout '\("ok:3" string\)'
+stdout '\("ok:1/p-2" string\)'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 500000 -args c-2 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test child
 stdout '\("exceeds_parent" string\)'
 stdout '"type":"Denied"'
@@ -69,7 +69,7 @@ gnokey query vm/qeval --data $BEHALF'.GetGrant(2)'
 stdout '\\"spent\\":800000'
 
 # The child's hold is paid from the root vault.
-gnokey maketx call -pkgpath $BEHALF -func Capture -args 1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/c-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout '\("ok" string\)'
 gnokey query bank/balances/$REALM
 stdout '"2200000ugnot"'

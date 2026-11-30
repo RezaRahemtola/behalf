@@ -35,7 +35,7 @@ stdout 'vm/exec:gno.land/r/'$NS
 # Session-signed Authorize: the realm sees the owner as caller and the agent as session key.
 now DL 3600
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 500000 -args pay-1 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
-stdout '\("ok:1" string\)'
+stdout '\("ok:1/pay-1" string\)'
 stdout '"type":"HoldAuthorized"'
 gasline Authorize
 txcost AUTHCOST 1000000
@@ -45,7 +45,7 @@ stdout '"spend_used": "'$AUTHCOST'ugnot"'
 # Payee captures: bob gains exactly the amount net of his own tx cost; the vault loses it.
 gnokey query bank/balances/$bob_user_addr
 capture BOB0 '"(\d+)ugnot"'
-gnokey maketx call -pkgpath $BEHALF -func Capture -args 1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/pay-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout '\("ok" string\)'
 stdout '"type":"HoldCaptured"'
 gasline Capture
@@ -113,7 +113,7 @@ stderr 'unknown session'
 gnokey maketx session create -pubkey $agent2_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 6s -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
 stdout OK!
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 100000 -args pay-5 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent2
-stdout '\("ok:2" string\)'
+stdout '\("ok:2/pay-5" string\)'
 sleep 8s
 gnokey maketx send -send 1ugnot -to $carol_user_addr -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test bob
 ! gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 100000 -args pay-6 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent2
