@@ -114,11 +114,11 @@ gnokey sign -tx-path $WORK/revoked.tx -chainid tendermint_test -account-number $
 stderr 'unknown session'
 
 # Expired session: rejected by the ante handler.
-gnokey maketx session create -pubkey $agent2_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 6s -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+gnokey maketx session create -pubkey $agent2_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 20s -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
 stdout OK!
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 100000 -args pay-5 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent2
 stdout '\("ok:2/pay-5" string\)'
-sleep 8s
+sleep 26s
 gnokey maketx send -send 1ugnot -to $carol_user_addr -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test bob
 ! gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 100000 -args pay-6 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent2
 stderr 'session expired'
