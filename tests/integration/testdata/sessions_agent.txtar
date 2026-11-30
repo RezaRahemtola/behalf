@@ -1,0 +1,120 @@
+# Session-key agent: a grant's agent acts through a gnokey session of the owner.
+
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/nt/seqid/v0
+loadpkg gno.land/p/moul/txlink/v0
+loadpkg gno.land/p/$NS/a2a/v0 $WORK/gno/p/a2a
+loadpkg gno.land/p/$NS/policy/v0 $WORK/gno/p/policy
+loadpkg $AGENTS $WORK/gno/r/agents
+loadpkg $BEHALF $WORK/gno/r/behalf
+
+adduser alice
+adduser bob
+adduser carol
+adduser mallory
+addkey agent
+addkey agent2
+
+gnoland start
+
+# Owner opens grant 1 with a real deposit.
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent_user_addr -args session -args 'budget=3000000;max_per_call=1000000;approve_above=800000;payees='$bob_user_addr -args '' -args 0 -send 3000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(1 uint64\)'
+stdout '"type":"GrantOpened"'
+gasline OpenGrant
+capture REALM '"to":"(g1[a-z0-9]+)","coins":\[\{"denom":"ugnot","amount":3000000\}\]'
+gnokey query bank/balances/$REALM
+stdout '"3000000ugnot"'
+
+# Owner creates the agent's session: namespace-wide AllowPaths and a SpendLimit.
+gnokey maketx session create -pubkey $agent_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 1h -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+stdout OK!
+gnokey query auth/accounts/$alice_user_addr/session/$agent_user_addr
+stdout 'vm/exec:gno.land/r/'$NS
+
+# Session-signed Authorize: the realm sees the owner as caller and the agent as session key.
+now DL 3600
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 500000 -args pay-1 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("ok:1" string\)'
+stdout '"type":"HoldAuthorized"'
+gasline Authorize
+txcost AUTHCOST 1000000
+gnokey query auth/accounts/$alice_user_addr/session/$agent_user_addr
+stdout '"spend_used": "'$AUTHCOST'ugnot"'
+
+# Payee captures: bob gains exactly the amount net of his own tx cost; the vault loses it.
+gnokey query bank/balances/$bob_user_addr
+capture BOB0 '"(\d+)ugnot"'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\("ok" string\)'
+stdout '"type":"HoldCaptured"'
+gasline Capture
+txcost COST 1000000
+calc BOB1 $BOB0 + 500000 - $COST
+gnokey query bank/balances/$bob_user_addr
+stdout '"'$BOB1'ugnot"'
+gnokey query bank/balances/$REALM
+stdout '"2500000ugnot"'
+
+# The agent key registered as a session of mallory's own account is not the grant's agent.
+gnokey maketx session create -pubkey $agent_pubkey -allow-paths '*' -expires-at none -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test mallory
+stdout OK!
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 500000 -args pay-2 -args $DL -args '' -master mallory -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("unauthorized" string\)'
+gnokey query bank/balances/$REALM
+stdout '"2500000ugnot"'
+
+# A session-signed bank send is outside AllowPaths: rejected before execution.
+! gnokey maketx send -send 1000ugnot -to $carol_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test agent
+stderr 'session not allowed'
+gnokey query bank/balances/$carol_user_addr
+stdout '"1000000000ugnot"'
+
+# Owner-only functions refuse the owner's session.
+! gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent2_user_addr -args session -args 'budget=1000000;payees='$bob_user_addr -args '' -args 0 -send 1000000ugnot -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stderr 'must be called directly by the owner'
+! gnokey maketx call -pkgpath $BEHALF -func Withdraw -args 1 -args 100000 -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stderr 'behalf: unauthorized'
+gnokey query bank/balances/$REALM
+stdout '"2500000ugnot"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 900000 -args pay-3 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("needs_approval:([^"]+)" string\)'
+capture TASK '"needs_approval:([^"]+)"'
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TASK -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("unauthorized" string\)'
+
+# The same calls signed directly by the owner succeed.
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TASK -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("ok" string\)'
+gasline Approve
+gnokey maketx call -pkgpath $BEHALF -func Withdraw -args 1 -args 100000 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout OK!
+gnokey query bank/balances/$REALM
+stdout '"2400000ugnot"'
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent2_user_addr -args session -args 'budget=1000000;payees='$bob_user_addr -args '' -args 0 -send 1000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(2 uint64\)'
+
+# Revoked session: a tx signed with the last valid session account number and
+# sequence is rejected on chain (gnokey cannot even look the session up).
+gnokey query auth/accounts/$alice_user_addr/session/$agent_user_addr
+capture ACCNUM '"account_number": "(\d+)"'
+capture SEQ '"sequence": "(\d+)"'
+gnokey maketx session revoke -pubkey $agent_pubkey -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+stdout OK!
+! gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 500000 -args pay-4 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stderr 'cannot decode empty bytes'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 500000 -args pay-4 -args $DL -args '' -master alice -broadcast=false -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+cp stdout $WORK/revoked.tx
+gnokey sign -tx-path $WORK/revoked.tx -chainid tendermint_test -account-number $ACCNUM -account-sequence $SEQ -session agent
+! gnokey broadcast $WORK/revoked.tx
+stderr 'unknown session'
+
+# Expired session: rejected by the ante handler.
+gnokey maketx session create -pubkey $agent2_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 6s -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+stdout OK!
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 100000 -args pay-5 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent2
+stdout '\("ok:2" string\)'
+sleep 8s
+gnokey maketx send -send 1ugnot -to $carol_user_addr -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test bob
+! gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 100000 -args pay-6 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent2
+stderr 'session expired'

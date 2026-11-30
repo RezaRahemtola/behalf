@@ -5,7 +5,7 @@ EX := $(GNO_SRC)/examples/gno.land
 NT_DEPS := avl seqid ufmt uassert urequire testutils cford32 bptree
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
-.PHONY: deps test
+.PHONY: deps test itest
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
 	@test -x $(GNO) || (cd .cache/gno && GOTOOLCHAIN=auto GOBIN=$(ROOT)/.cache/bin go install ./gnovm/cmd/gno)
@@ -24,3 +24,6 @@ deps:
 
 test: deps
 	cd gno && GNOHOME=$(ROOT)/.cache/gnohome $(GNO) test ./p/... ./r/...
+
+itest: deps
+	cd tests/integration && GOTOOLCHAIN=auto go test -count=1 ./...

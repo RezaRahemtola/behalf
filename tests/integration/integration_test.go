@@ -1,0 +1,248 @@
+// Package integration runs the gno/ packages on an in-memory gnoland node with
+// txtar scripts (testdata/*.txtar).
+package integration
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gnolang/gno/gno.land/pkg/integration"
+	gno_integration "github.com/gnolang/gno/gnovm/pkg/integration"
+	"github.com/gnolang/gno/tm2/pkg/crypto"
+	"github.com/gnolang/gno/tm2/pkg/crypto/bip39"
+	"github.com/gnolang/gno/tm2/pkg/crypto/keys"
+	"github.com/rogpeppe/go-internal/testscript"
+	"github.com/stretchr/testify/require"
+)
+
+func TestScripts(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	require.NoError(t, err)
+	if os.Getenv("GNOROOT") == "" {
+		t.Setenv("GNOROOT", filepath.Join(root, ".cache", "gno"))
+	}
+
+	p := gno_integration.NewTestingParams(t, "testdata")
+	setup := p.Setup
+	p.Setup = func(env *testscript.Env) error {
+		if err := setup(env); err != nil {
+			return err
+		}
+		ns := "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+		for k, v := range map[string]string{
+			"NS":     ns,
+			"BEHALF": "gno.land/r/" + ns + "/behalf/v0",
+			"AGENTS": "gno.land/r/" + ns + "/agents/v0",
+			"ECHO":   "gno.land/r/" + ns + "/agents/echo/v0",
+			"NAMES":  "gno.land/r/" + ns + "/agents/names/v0",
+			"INFER":  "gno.land/r/" + ns + "/agents/inference/v0",
+		} {
+			env.Setenv(k, v)
+		}
+		// loadpkg only accepts directories under $WORK.
+		return copyPackages(filepath.Join(root, "gno"), filepath.Join(env.WorkDir, "gno"))
+	}
+	p.Cmds = map[string]func(ts *testscript.TestScript, neg bool, args []string){
+		"addkey":  addkeyCmd,
+		"pubkey":  pubkeyCmd,
+		"capture": captureCmd,
+		"gasline": gaslineCmd,
+		"now":     nowCmd,
+		"calc":    calcCmd,
+		"eq":      eqCmd,
+		"txcost":  txcostCmd,
+		"sleep":   sleepCmd,
+	}
+	require.NoError(t, integration.SetupGnolandTestscript(t, &p))
+	testscript.Run(t, p)
+}
+
+// copyPackages copies src/{p,r} without test files: their imports are not
+// deployable and loadpkg would try to resolve them.
+func copyPackages(src, dst string) error {
+	for _, top := range []string{"p", "r"} {
+		base := filepath.Join(src, top)
+		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(src, path)
+			if d.IsDir() {
+				return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+			}
+			name := d.Name()
+			if strings.HasSuffix(name, "_test.gno") || strings.HasSuffix(name, "_filetest.gno") {
+				return nil
+			}
+			if !strings.HasSuffix(name, ".gno") && name != "gnomod.toml" {
+				return nil
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addkey NAME creates a keybase key that has no on-chain account, as session
+// keys require. Sets NAME_user_addr and NAME_pubkey.
+func addkeyCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 1 {
+		ts.Fatalf("usage: addkey NAME")
+	}
+	kb, err := keys.NewKeyBaseFromDir(ts.Getenv("GNOHOME"))
+	ts.Check(err)
+	entropy, err := bip39.NewEntropy(256)
+	ts.Check(err)
+	mnemonic, err := bip39.NewMnemonic(entropy)
+	ts.Check(err)
+	info, err := kb.CreateAccount(args[0], mnemonic, "", "", 0, 0)
+	ts.Check(err)
+	ts.Setenv(args[0]+"_user_addr", info.GetAddress().String())
+	ts.Setenv(args[0]+"_pubkey", crypto.PubKeyToBech32(info.GetPubKey()))
+}
+
+// pubkey NAME sets NAME_pubkey from the keybase.
+func pubkeyCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 1 {
+		ts.Fatalf("usage: pubkey NAME")
+	}
+	kb, err := keys.NewKeyBaseFromDir(ts.Getenv("GNOHOME"))
+	ts.Check(err)
+	info, err := kb.GetByNameOrAddress(args[0])
+	ts.Check(err)
+	ts.Setenv(args[0]+"_pubkey", crypto.PubKeyToBech32(info.GetPubKey()))
+}
+
+// capture VAR REGEXP sets VAR to the first submatch of REGEXP in the last
+// command's stdout.
+func captureCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 2 {
+		ts.Fatalf("usage: capture VAR REGEXP")
+	}
+	m := regexp.MustCompile(args[1]).FindStringSubmatch(ts.ReadFile("stdout"))
+	if m == nil || len(m) < 2 {
+		ts.Fatalf("capture %s: no match for %q", args[0], args[1])
+	}
+	ts.Setenv(args[0], m[1])
+}
+
+var (
+	gasRe     = regexp.MustCompile(`GAS USED:\s+(\d+)`)
+	storageRe = regexp.MustCompile(`STORAGE DELTA:\s+(-?\d+) bytes`)
+	depositRe = regexp.MustCompile(`STORAGE FEE:\s+(\d+)ugnot`)
+)
+
+// gasline LABEL logs gas used, storage delta and storage fee of the last tx
+// as a "GASLINE" log line.
+func gaslineCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 1 {
+		ts.Fatalf("usage: gasline LABEL")
+	}
+	out := ts.ReadFile("stdout")
+	pick := func(re *regexp.Regexp) string {
+		if m := re.FindStringSubmatch(out); m != nil {
+			return m[1]
+		}
+		return "-"
+	}
+	gas := pick(gasRe)
+	if _, err := strconv.Atoi(gas); err != nil {
+		ts.Fatalf("gasline %s: no GAS USED in stdout", args[0])
+	}
+	ts.Logf("%s", fmt.Sprintf("GASLINE %s gas=%s storage=%s fee=%s", args[0], gas, pick(storageRe), pick(depositRe)))
+}
+
+// now VAR [SECONDS] sets VAR to the current unix time plus SECONDS; block
+// time on the in-memory node follows wall time.
+func nowCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) < 1 || len(args) > 2 {
+		ts.Fatalf("usage: now VAR [SECONDS]")
+	}
+	off := int64(0)
+	if len(args) == 2 {
+		n, err := strconv.ParseInt(args[1], 10, 64)
+		ts.Check(err)
+		off = n
+	}
+	ts.Setenv(args[0], strconv.FormatInt(time.Now().Unix()+off, 10))
+}
+
+// calc VAR N [+|- N]... sets VAR to the integer result.
+func calcCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) < 2 || len(args)%2 != 0 {
+		ts.Fatalf("usage: calc VAR N [+|- N]...")
+	}
+	parse := func(s string) int64 {
+		n, err := strconv.ParseInt(s, 10, 64)
+		ts.Check(err)
+		return n
+	}
+	v := parse(args[1])
+	for i := 2; i < len(args); i += 2 {
+		switch args[i] {
+		case "+":
+			v += parse(args[i+1])
+		case "-":
+			v -= parse(args[i+1])
+		default:
+			ts.Fatalf("calc: bad operator %q", args[i])
+		}
+	}
+	ts.Setenv(args[0], strconv.FormatInt(v, 10))
+}
+
+// eq A B fails unless A == B (negated with !).
+func eqCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 2 {
+		ts.Fatalf("usage: eq A B")
+	}
+	if (args[0] == args[1]) == neg {
+		ts.Fatalf("eq: %q vs %q (neg=%v)", args[0], args[1], neg)
+	}
+}
+
+var refundRe = regexp.MustCompile(`STORAGE REFUND:\s+(\d+)ugnot`)
+
+// txcost VAR FEE sets VAR to what the last tx cost its signer: FEE plus the
+// storage fee, minus any storage refund.
+func txcostCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 2 {
+		ts.Fatalf("usage: txcost VAR FEE")
+	}
+	out := ts.ReadFile("stdout")
+	v, err := strconv.ParseInt(args[1], 10, 64)
+	ts.Check(err)
+	if m := depositRe.FindStringSubmatch(out); m != nil {
+		n, _ := strconv.ParseInt(m[1], 10, 64)
+		v += n
+	}
+	if m := refundRe.FindStringSubmatch(out); m != nil {
+		n, _ := strconv.ParseInt(m[1], 10, 64)
+		v -= n
+	}
+	ts.Setenv(args[0], strconv.FormatInt(v, 10))
+}
+
+// sleep DURATION pauses the script, e.g. to let block time pass an expiry.
+func sleepCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 1 {
+		ts.Fatalf("usage: sleep DURATION")
+	}
+	d, err := time.ParseDuration(args[0])
+	ts.Check(err)
+	time.Sleep(d)
+}
