@@ -1,0 +1,208 @@
+// Package inference is the on-chain task record for a paid off-chain AI
+// service. The operator settles tasks through holds in r/behalf.
+//
+// Captured funds accumulate in this realm's balance; there is no operator
+// withdrawal.
+package inference
+
+import (
+	"chain/runtime/unsafe"
+	"strconv"
+	"time"
+
+	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/a2a/v0"
+	"gno.land/p/nt/avl/v0"
+	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
+	behalf "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+)
+
+const (
+	path     = "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/inference/v0"
+	skill    = "infer"
+	price    = int64(100000)
+	maxInput = 1024
+	maxID    = 64
+	maxField = 512
+)
+
+var (
+	store    = a2a.NewStore()
+	operator address
+	// holdTask and taskHold link a hold to its task one-to-one once paid.
+	holdTask avl.Tree // hold id -> task id
+	taskHold avl.Tree // task id -> hold id (uint64)
+)
+
+func init(cur realm) {
+	operator = unsafe.OriginCaller()
+	agents.Register(cross(cur), "inference", "", "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
+}
+
+// callerID is the address for users and the package path for realms.
+func callerID(cur realm) string {
+	prev := cur.Previous()
+	if prev.IsUser() {
+		return prev.Address().String()
+	}
+	return prev.PkgPath()
+}
+
+func isOperator(cur realm) bool {
+	prev := cur.Previous()
+	return prev.IsUserCall() && prev.Address() == operator
+}
+
+func validID(id string) bool {
+	if len(id) > maxID {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] <= 0x20 || id[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func holdKey(id uint64) string { return strconv.FormatUint(id, 10) }
+
+// SubmitTask records an inference request and asks for payment. Returns the
+// task JSON in INPUT_REQUIRED, or "bad_request".
+func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
+	if skillID != skill || len(input) > maxInput || !validID(taskID) || !validID(contextID) {
+		return "bad_request"
+	}
+	now := time.Now().Unix()
+	t, err := store.Submit(taskID, callerID(cur), path, skill, contextID, "", "", 0, now)
+	if err != nil {
+		return "bad_request"
+	}
+	store.Move(t.ID, a2a.StateInputRequired,
+		"payment required: "+strconv.FormatInt(price, 10)+" ugnot to "+path, now)
+	return GetTaskStatus(t.ID)
+}
+
+// GetTaskStatus returns the task JSON or "{}" when unknown.
+func GetTaskStatus(taskID string) string {
+	t, ok := store.Get(taskID)
+	if !ok {
+		return "{}"
+	}
+	return t.JSON()
+}
+
+// CancelTask cancels an unpaid task; only its client may cancel. Returns the
+// task JSON or "unauthorized", "bad_state", "not_found".
+func CancelTask(cur realm, taskID string) string {
+	t, ok := store.Get(taskID)
+	if !ok {
+		return "not_found"
+	}
+	if t.Client != callerID(cur) {
+		return "unauthorized"
+	}
+	if t.State != a2a.StateInputRequired {
+		return "bad_state"
+	}
+	store.Move(taskID, a2a.StateCanceled, "canceled by client", time.Now().Unix())
+	return GetTaskStatus(taskID)
+}
+
+// MarkPaid links a held payment to an unpaid task and starts work. Operator
+// only. Returns the task JSON or a reason code.
+func MarkPaid(cur realm, taskID string, holdID uint64) string {
+	if !isOperator(cur) {
+		return "unauthorized"
+	}
+	t, ok := store.Get(taskID)
+	if !ok {
+		return "not_found"
+	}
+	if t.State != a2a.StateInputRequired {
+		return "bad_state"
+	}
+	_, payee, amount, paymentID, state, found := behalf.HoldInfo(holdID)
+	switch {
+	case !found:
+		return "not_found"
+	case payee != path:
+		return "payee_not_allowed"
+	case amount < price:
+		return "amount_out_of_range"
+	case state != "held":
+		return "bad_state"
+	case holdTask.Has(holdKey(holdID)):
+		return "already_settled"
+	}
+	store.SetPayment(taskID, paymentID)
+	holdTask.Set(holdKey(holdID), taskID)
+	taskHold.Set(taskID, holdID)
+	store.Move(taskID, a2a.StateWorking, "paid", time.Now().Unix())
+	return GetTaskStatus(taskID)
+}
+
+// Complete stores the artifact, captures the task's hold and completes the
+// task. Operator only. Returns the task JSON or a reason code; a refused
+// capture leaves the task unchanged.
+func Complete(cur realm, taskID, artifactHash, artifactURI string) string {
+	if !isOperator(cur) {
+		return "unauthorized"
+	}
+	if len(artifactHash) > maxField || len(artifactURI) > maxField {
+		return "bad_request"
+	}
+	t, ok := store.Get(taskID)
+	if !ok {
+		return "not_found"
+	}
+	hold, linked := taskHold.Get(taskID).(uint64)
+	if t.State != a2a.StateWorking || !linked {
+		return "bad_state"
+	}
+	if r := behalf.Capture(cross(cur), hold); r != "ok" {
+		return r
+	}
+	store.SetArtifact(taskID, artifactHash, artifactURI)
+	store.Move(taskID, a2a.StateCompleted, "done", time.Now().Unix())
+	return GetTaskStatus(taskID)
+}
+
+// Fail voids the task's hold, if any, and fails the task. Operator only.
+// Returns the task JSON or a reason code.
+func Fail(cur realm, taskID, reason string) string {
+	if !isOperator(cur) {
+		return "unauthorized"
+	}
+	if len(reason) > maxField {
+		return "bad_request"
+	}
+	t, ok := store.Get(taskID)
+	if !ok {
+		return "not_found"
+	}
+	if t.State.Terminal() {
+		return "bad_state"
+	}
+	if hold, linked := taskHold.Get(taskID).(uint64); linked {
+		// bad_state means the hold was already closed elsewhere.
+		if r := behalf.Void(cross(cur), hold); r != "ok" && r != "bad_state" {
+			return r
+		}
+	}
+	store.Move(taskID, a2a.StateFailed, reason, time.Now().Unix())
+	return GetTaskStatus(taskID)
+}
+
+// AgentCard returns the A2A agent card JSON.
+func AgentCard() string {
+	return a2a.Card{
+		Name:        "inference",
+		Description: "Paid AI inference. Submit a task, pay " + strconv.FormatInt(price, 10) + " ugnot through a Behalf hold to this realm, then collect the result.",
+		URL:         path,
+		Version:     "1.0.0",
+		Skills: []a2a.Skill{{
+			ID: skill, Name: "Infer", Description: "Runs an AI inference request off-chain; the input is the prompt.",
+			Tags: []string{"ai", "paid"},
+		}},
+	}.JSON()
+}

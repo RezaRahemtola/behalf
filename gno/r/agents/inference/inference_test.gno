@@ -1,0 +1,167 @@
+package inference
+
+import (
+	"chain"
+	"chain/banker"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"gno.land/p/nt/testutils/v0"
+	"gno.land/p/nt/uassert/v0"
+	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
+	behalf "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+)
+
+const behalfPath = "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+
+var (
+	owner  = testutils.TestAddress("inf-owner")
+	bot    = testutils.TestAddress("inf-bot")
+	client = testutils.TestAddress("inf-client")
+)
+
+func has(t *testing.T, s, sub string) {
+	t.Helper()
+	uassert.True(t, strings.Contains(s, sub), s)
+}
+
+func bal(a address) int64 { return banker.NewReadonlyBanker().GetCoin(a, "ugnot") }
+
+// Tests have no origin caller at init, so the operator is set directly. SetRealm
+// only applies in the frame that calls it, so tests inline it.
+var opAddr = testutils.TestAddress("inf-op")
+
+// holdFor opens a funded grant allowing the inference realm and authorizes a
+// hold of amt to payee.
+func holdFor(cur realm, t *testing.T, payee string, amt int64, pid string) uint64 {
+	t.Helper()
+	baddr := chain.PackageAddress(behalfPath)
+	testing.SetRealm(testing.NewUserRealm(owner))
+	testing.SetOriginSend(chain.Coins{{"ugnot", 1000000}})
+	testing.IssueCoins(baddr, chain.Coins{{"ugnot", 1000000}})
+	gid := behalf.OpenGrant(cross(cur), bot, "account", "budget=1000000;payees="+path+",gno.land/r/test/other", "", 0)
+	testing.SetRealm(testing.NewUserRealm(bot))
+	r := behalf.Authorize(cross(cur), gid, payee, amt, pid, time.Now().Unix()+3600, "")
+	if !strings.HasPrefix(r, "ok:") {
+		t.Fatalf("authorize: %s", r)
+	}
+	id, _ := strconv.ParseUint(r[3:], 10, 64)
+	return id
+}
+
+func submit(cur realm, id string) string {
+	testing.SetRealm(testing.NewUserRealm(client))
+	return SubmitTask(cross(cur), id, "infer", "ctx", "hello")
+}
+
+func TestSubmitAndCancel(cur realm, t *testing.T) {
+	r := submit(cur, "s1")
+	has(t, r, "TASK_STATE_INPUT_REQUIRED")
+	has(t, r, "payment required: 100000 ugnot to "+path)
+	has(t, r, `"contextId":"ctx"`)
+	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s1", "infer", "", "x"))
+	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s2", "other", "", "x"))
+	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s2", "infer", "", strings.Repeat("x", 1025)))
+	testing.SetRealm(testing.NewUserRealm(owner))
+	uassert.Equal(t, "unauthorized", CancelTask(cross(cur), "s1"))
+	uassert.Equal(t, "not_found", CancelTask(cross(cur), "nope"))
+	testing.SetRealm(testing.NewUserRealm(client))
+	has(t, CancelTask(cross(cur), "s1"), "TASK_STATE_CANCELED")
+	uassert.Equal(t, "bad_state", CancelTask(cross(cur), "s1"))
+	has(t, AgentCard(), `"id":"infer"`)
+	has(t, agents.Stats(path), `"registered":true`)
+}
+
+func scenarioPaidFlowCapture(cur realm, t *testing.T) {
+	submit(cur, "p1")
+	hold := holdFor(cur, t, path, 100000, "pay-p1")
+	dest := chain.PackageAddress(path)
+
+	testing.SetRealm(testing.NewUserRealm(client))
+	uassert.Equal(t, "unauthorized", MarkPaid(cross(cur), "p1", hold))
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	has(t, MarkPaid(cross(cur), "p1", hold), "TASK_STATE_WORKING")
+	has(t, GetTaskStatus("p1"), `pay-p1`)
+	uassert.Equal(t, "bad_state", MarkPaid(cross(cur), "p1", hold))
+
+	testing.SetRealm(testing.NewUserRealm(client))
+	uassert.Equal(t, "unauthorized", Complete(cross(cur), "p1", "h", "u"))
+	uassert.Equal(t, "bad_state", CancelTask(cross(cur), "p1"))
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	before := bal(dest)
+	r := Complete(cross(cur), "p1", "abc123", "ipfs://result")
+	has(t, r, "TASK_STATE_COMPLETED")
+	has(t, r, "ipfs://result")
+	uassert.Equal(t, before+100000, bal(dest))
+	has(t, behalf.GetHold(hold), `"state":"captured"`)
+	uassert.Equal(t, "bad_state", Complete(cross(cur), "p1", "abc123", "ipfs://result"))
+}
+
+func scenarioFailVoids(cur realm, t *testing.T) {
+	submit(cur, "f1")
+	hold := holdFor(cur, t, path, 150000, "pay-f1")
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	MarkPaid(cross(cur), "f1", hold)
+	testing.SetRealm(testing.NewUserRealm(client))
+	uassert.Equal(t, "unauthorized", Fail(cross(cur), "f1", "nope"))
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	dest := chain.PackageAddress(path)
+	before := bal(dest)
+	has(t, Fail(cross(cur), "f1", "model crashed"), "TASK_STATE_FAILED")
+	has(t, behalf.GetHold(hold), `"state":"voided"`)
+	uassert.Equal(t, before, bal(dest))
+	uassert.Equal(t, "bad_state", Fail(cross(cur), "f1", "again"))
+
+	submit(cur, "f2")
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	has(t, Fail(cross(cur), "f2", "unpaid"), "TASK_STATE_FAILED")
+}
+
+func scenarioMarkPaidRejections(cur realm, t *testing.T) {
+	submit(cur, "m1")
+	submit(cur, "m2")
+	wrongPayee := holdFor(cur, t, "gno.land/r/test/other", 100000, "pay-m-other")
+	small := holdFor(cur, t, path, 99999, "pay-m-small")
+	good := holdFor(cur, t, path, 100000, "pay-m-good")
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	uassert.Equal(t, "payee_not_allowed", MarkPaid(cross(cur), "m1", wrongPayee))
+	uassert.Equal(t, "amount_out_of_range", MarkPaid(cross(cur), "m1", small))
+	uassert.Equal(t, "not_found", MarkPaid(cross(cur), "m1", 999999))
+	uassert.Equal(t, "not_found", MarkPaid(cross(cur), "nope", good))
+	has(t, MarkPaid(cross(cur), "m1", good), "TASK_STATE_WORKING")
+	uassert.Equal(t, "already_settled", MarkPaid(cross(cur), "m2", good))
+	has(t, GetTaskStatus("m2"), "TASK_STATE_INPUT_REQUIRED")
+}
+
+func scenarioCompleteCaptureRefused(cur realm, t *testing.T) {
+	submit(cur, "c1")
+	hold := holdFor(cur, t, path, 100000, "pay-c1")
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	MarkPaid(cross(cur), "c1", hold)
+	// Someone else closes the hold first, so capture is refused.
+	testing.SetRealm(testing.NewUserRealm(owner))
+	uassert.Equal(t, "ok", behalf.Void(cross(cur), hold))
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	uassert.Equal(t, "bad_state", Complete(cross(cur), "c1", "h", "u"))
+	has(t, GetTaskStatus("c1"), "TASK_STATE_WORKING")
+	has(t, Fail(cross(cur), "c1", "hold voided"), "TASK_STATE_FAILED")
+}
+
+// Balances reset between tests while r/behalf's escrow persists, so every
+// scenario that opens a grant runs inside one test.
+func TestSettlement(cur realm, t *testing.T) {
+	scenarioPaidFlowCapture(cur, t)
+	scenarioFailVoids(cur, t)
+	scenarioMarkPaidRejections(cur, t)
+	scenarioCompleteCaptureRefused(cur, t)
+}
