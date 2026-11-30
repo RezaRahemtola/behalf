@@ -35,7 +35,7 @@ var opAddr = testutils.TestAddress("inf-op")
 
 // holdFor opens a funded grant allowing the inference realm and authorizes a
 // hold of amt to payee.
-func holdFor(cur realm, t *testing.T, payee string, amt int64, pid string) uint64 {
+func holdFor(cur realm, t *testing.T, payee string, amt int64, pid string, ttl int64) uint64 {
 	t.Helper()
 	baddr := chain.PackageAddress(behalfPath)
 	testing.SetRealm(testing.NewUserRealm(owner))
@@ -43,7 +43,7 @@ func holdFor(cur realm, t *testing.T, payee string, amt int64, pid string) uint6
 	testing.IssueCoins(baddr, chain.Coins{{"ugnot", 1000000}})
 	gid := behalf.OpenGrant(cross(cur), bot, "account", "budget=1000000;payees="+path+",gno.land/r/test/other", "", 0)
 	testing.SetRealm(testing.NewUserRealm(bot))
-	r := behalf.Authorize(cross(cur), gid, payee, amt, pid, time.Now().Unix()+3600, "")
+	r := behalf.Authorize(cross(cur), gid, payee, amt, pid, time.Now().Unix()+ttl, "")
 	if !strings.HasPrefix(r, "ok:") {
 		t.Fatalf("authorize: %s", r)
 	}
@@ -63,6 +63,8 @@ func TestSubmitAndCancel(cur realm, t *testing.T) {
 	has(t, r, `"contextId":"ctx"`)
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s1", "infer", "", "x"))
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s2", "other", "", "x"))
+	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "bad id", "infer", "", "x"))
+	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), strings.Repeat("a", 65), "infer", "", "x"))
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s2", "infer", "", strings.Repeat("x", 1025)))
 	testing.SetRealm(testing.NewUserRealm(owner))
 	uassert.Equal(t, "unauthorized", CancelTask(cross(cur), "s1"))
@@ -76,15 +78,16 @@ func TestSubmitAndCancel(cur realm, t *testing.T) {
 
 func scenarioPaidFlowCapture(cur realm, t *testing.T) {
 	submit(cur, "p1")
-	hold := holdFor(cur, t, path, 100000, "pay-p1")
+	hold := holdFor(cur, t, path, 100000, "p1", 3600)
 	dest := chain.PackageAddress(path)
+	opBefore := bal(opAddr)
 
 	testing.SetRealm(testing.NewUserRealm(client))
 	uassert.Equal(t, "unauthorized", MarkPaid(cross(cur), "p1", hold))
 	operator = opAddr
 	testing.SetRealm(testing.NewUserRealm(opAddr))
 	has(t, MarkPaid(cross(cur), "p1", hold), "TASK_STATE_WORKING")
-	has(t, GetTaskStatus("p1"), `pay-p1`)
+	has(t, GetTaskStatus("p1"), `"paymentId":"p1"`)
 	uassert.Equal(t, "bad_state", MarkPaid(cross(cur), "p1", hold))
 
 	testing.SetRealm(testing.NewUserRealm(client))
@@ -96,14 +99,15 @@ func scenarioPaidFlowCapture(cur realm, t *testing.T) {
 	r := Complete(cross(cur), "p1", "abc123", "ipfs://result")
 	has(t, r, "TASK_STATE_COMPLETED")
 	has(t, r, "ipfs://result")
-	uassert.Equal(t, before+100000, bal(dest))
+	uassert.Equal(t, before, bal(dest))
+	uassert.Equal(t, opBefore+100000, bal(opAddr))
 	has(t, behalf.GetHold(hold), `"state":"captured"`)
 	uassert.Equal(t, "bad_state", Complete(cross(cur), "p1", "abc123", "ipfs://result"))
 }
 
 func scenarioFailVoids(cur realm, t *testing.T) {
 	submit(cur, "f1")
-	hold := holdFor(cur, t, path, 150000, "pay-f1")
+	hold := holdFor(cur, t, path, 150000, "f1", 3600)
 	operator = opAddr
 	testing.SetRealm(testing.NewUserRealm(opAddr))
 	MarkPaid(cross(cur), "f1", hold)
@@ -127,9 +131,13 @@ func scenarioFailVoids(cur realm, t *testing.T) {
 func scenarioMarkPaidRejections(cur realm, t *testing.T) {
 	submit(cur, "m1")
 	submit(cur, "m2")
-	wrongPayee := holdFor(cur, t, "gno.land/r/test/other", 100000, "pay-m-other")
-	small := holdFor(cur, t, path, 99999, "pay-m-small")
-	good := holdFor(cur, t, path, 100000, "pay-m-good")
+	submit(cur, "m3")
+	submit(cur, "m4")
+	foreign := holdFor(cur, t, path, 100000, "someone-else", 3600)
+	short := holdFor(cur, t, path, 100000, "m4", 30)
+	wrongPayee := holdFor(cur, t, "gno.land/r/test/other", 100000, "m1-wp", 3600)
+	small := holdFor(cur, t, path, 99999, "m1-small", 3600)
+	good := holdFor(cur, t, path, 100000, "m1", 3600)
 	operator = opAddr
 	testing.SetRealm(testing.NewUserRealm(opAddr))
 	uassert.Equal(t, "payee_not_allowed", MarkPaid(cross(cur), "m1", wrongPayee))
@@ -139,11 +147,14 @@ func scenarioMarkPaidRejections(cur realm, t *testing.T) {
 	has(t, MarkPaid(cross(cur), "m1", good), "TASK_STATE_WORKING")
 	uassert.Equal(t, "already_settled", MarkPaid(cross(cur), "m2", good))
 	has(t, GetTaskStatus("m2"), "TASK_STATE_INPUT_REQUIRED")
+	uassert.Equal(t, "unauthorized", MarkPaid(cross(cur), "m3", foreign))
+	uassert.Equal(t, "expired", MarkPaid(cross(cur), "m4", short))
+	has(t, GetTaskStatus("m3"), "TASK_STATE_INPUT_REQUIRED")
 }
 
 func scenarioCompleteCaptureRefused(cur realm, t *testing.T) {
 	submit(cur, "c1")
-	hold := holdFor(cur, t, path, 100000, "pay-c1")
+	hold := holdFor(cur, t, path, 100000, "c1", 3600)
 	operator = opAddr
 	testing.SetRealm(testing.NewUserRealm(opAddr))
 	MarkPaid(cross(cur), "c1", hold)

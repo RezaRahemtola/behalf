@@ -1,11 +1,11 @@
 // Package inference is the on-chain task record for a paid off-chain AI
-// service. The operator settles tasks through holds in r/behalf.
-//
-// Captured funds accumulate in this realm's balance; there is no operator
-// withdrawal.
+// service. The operator settles tasks through holds in r/behalf; captured
+// funds are forwarded to the operator.
 package inference
 
 import (
+	"chain"
+	"chain/banker"
 	"chain/runtime/unsafe"
 	"strconv"
 	"time"
@@ -23,6 +23,8 @@ const (
 	maxInput = 1024
 	maxID    = 64
 	maxField = 512
+	// minHoldLife is the least time a hold must have left to be linked.
+	minHoldLife = 60
 )
 
 var (
@@ -52,12 +54,14 @@ func isOperator(cur realm) bool {
 	return prev.IsUserCall() && prev.Address() == operator
 }
 
+// validID accepts behalf's paymentID charset; empty is allowed.
 func validID(id string) bool {
 	if len(id) > maxID {
 		return false
 	}
 	for i := 0; i < len(id); i++ {
-		if id[i] <= 0x20 || id[i] >= 0x7f {
+		c := id[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == ':' || c == '-') {
 			return false
 		}
 	}
@@ -121,7 +125,7 @@ func MarkPaid(cur realm, taskID string, holdID uint64) string {
 	if t.State != a2a.StateInputRequired {
 		return "bad_state"
 	}
-	_, payee, amount, paymentID, state, found := behalf.HoldInfo(holdID)
+	_, payee, amount, paymentID, state, deadline, found := behalf.HoldInfo(holdID)
 	switch {
 	case !found:
 		return "not_found"
@@ -133,6 +137,10 @@ func MarkPaid(cur realm, taskID string, holdID uint64) string {
 		return "bad_state"
 	case holdTask.Has(holdKey(holdID)):
 		return "already_settled"
+	case paymentID != taskID:
+		return "unauthorized"
+	case deadline <= time.Now().Unix()+minHoldLife:
+		return "expired"
 	}
 	store.SetPayment(taskID, paymentID)
 	holdTask.Set(holdKey(holdID), taskID)
@@ -159,9 +167,11 @@ func Complete(cur realm, taskID, artifactHash, artifactURI string) string {
 	if t.State != a2a.StateWorking || !linked {
 		return "bad_state"
 	}
+	_, _, amount, _, _, _, _ := behalf.HoldInfo(hold)
 	if r := behalf.Capture(cross(cur), hold); r != "ok" {
 		return r
 	}
+	forward(cur, amount)
 	store.SetArtifact(taskID, artifactHash, artifactURI)
 	store.Move(taskID, a2a.StateCompleted, "done", time.Now().Unix())
 	return GetTaskStatus(taskID)
@@ -205,4 +215,14 @@ func AgentCard() string {
 			Tags: []string{"ai", "paid"},
 		}},
 	}.JSON()
+}
+
+// forward sends captured funds on to the operator; the guard keeps the realm
+// from overdrafting.
+func forward(cur realm, amount int64) {
+	if banker.NewReadonlyBanker().GetCoin(cur.Address(), "ugnot") < amount {
+		panic("inference: realm balance too low")
+	}
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	b.SendCoins(cur.Address(), operator, chain.Coins{{"ugnot", amount}})
 }
