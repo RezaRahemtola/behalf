@@ -1,0 +1,136 @@
+// Package echo is an A2A agent that exercises every task state.
+package echo
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+	"time"
+
+	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/a2a/v0"
+	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
+)
+
+const (
+	path     = "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/echo/v0"
+	maxInput = 1024
+	maxID    = 64
+	skill    = "echo"
+)
+
+var store = a2a.NewStore()
+
+func init(cur realm) {
+	agents.Register(cross(cur), "echo", "", "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
+}
+
+// callerID is the address for users and the package path for realms.
+func callerID(cur realm) string {
+	prev := cur.Previous()
+	if prev.IsUser() {
+		return prev.Address().String()
+	}
+	return prev.PkgPath()
+}
+
+func validID(id string) bool {
+	if len(id) > maxID {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] <= 0x20 || id[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func hashHex(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+// SubmitTask runs the echo skill and returns the task JSON, or "bad_request",
+// "unauthorized" or "bad_state". A repeated taskID continues an INPUT_REQUIRED
+// task of the same client and contextID.
+func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
+	if skillID != skill || len(input) > maxInput || !validID(taskID) || !validID(contextID) {
+		return "bad_request"
+	}
+	now := time.Now().Unix()
+	client := callerID(cur)
+	if taskID != "" {
+		if t, ok := store.Get(taskID); ok {
+			if t.Client != client {
+				return "unauthorized"
+			}
+			if t.State != a2a.StateInputRequired || t.ContextID != contextID {
+				return "bad_state"
+			}
+			store.Move(taskID, a2a.StateWorking, "continued", now)
+			complete(taskID, input, now)
+			return GetTaskStatus(taskID)
+		}
+	}
+	t, err := store.Submit(taskID, client, path, skill, contextID, hashHex(input), "", 0, now)
+	if err != nil {
+		return "bad_request"
+	}
+	id := t.ID
+	switch {
+	case strings.HasPrefix(input, "fail"):
+		store.Move(id, a2a.StateFailed, "failed as requested", now)
+	case strings.HasPrefix(input, "input"):
+		store.Move(id, a2a.StateInputRequired, "more input required", now)
+	case strings.HasPrefix(input, "reject"):
+		store.Move(id, a2a.StateRejected, "rejected as requested", now)
+	default:
+		store.Move(id, a2a.StateWorking, "working", now)
+		complete(id, input, now)
+	}
+	return GetTaskStatus(id)
+}
+
+func complete(id, input string, now int64) {
+	store.SetArtifact(id, hashHex(input), "data:text/plain,"+input)
+	store.Move(id, a2a.StateCompleted, "done", now)
+}
+
+// GetTaskStatus returns the task JSON or "{}" when unknown.
+func GetTaskStatus(taskID string) string {
+	t, ok := store.Get(taskID)
+	if !ok {
+		return "{}"
+	}
+	return t.JSON()
+}
+
+// CancelTask cancels a non-terminal task; only its client may cancel. Returns
+// the task JSON or "unauthorized", "bad_state", "not_found".
+func CancelTask(cur realm, taskID string) string {
+	t, ok := store.Get(taskID)
+	if !ok {
+		return "not_found"
+	}
+	if t.Client != callerID(cur) {
+		return "unauthorized"
+	}
+	if store.Move(taskID, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
+		return "bad_state"
+	}
+	return GetTaskStatus(taskID)
+}
+
+// AgentCard returns the A2A agent card JSON.
+func AgentCard() string {
+	return a2a.Card{
+		Name:        "echo",
+		Description: "Test agent that exercises every A2A task state. Input prefixes: complete, fail, input, reject.",
+		URL:         path,
+		Version:     "1.0.0",
+		Skills: []a2a.Skill{{
+			ID: skill, Name: "Echo", Description: "Echoes the input or ends in the state named by its prefix.",
+			Tags: []string{"test"},
+		}},
+	}.JSON()
+}
