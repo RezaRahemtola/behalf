@@ -70,12 +70,12 @@ func Render(path string) string {
 	const suffix = "/registration.json"
 	if strings.HasSuffix(path, suffix) {
 		if a := get(strings.TrimSuffix(path, suffix)); a != nil {
-			return registration(a)
+			return registration(strings.TrimSuffix(path, suffix), a)
 		}
 		return "agent not found"
 	}
 	if a := get(path); a != nil {
-		return profile(a)
+		return profile(path, a)
 	}
 	return "agent not found"
 }
@@ -96,7 +96,7 @@ func renderList(page int) string {
 		}
 		shown++
 		a := v.(*agent)
-		b.WriteString("| " + cell(a.id) + " | " + cell(a.name) + " | " + strconv.Itoa(a.actions) + " | " +
+		b.WriteString("| " + cell(k) + " | " + cell(a.name) + " | " + strconv.Itoa(a.actions) + " | " +
 			strconv.FormatInt(a.volume, 10) + " | " + strconv.Itoa(a.denied) + " |\n")
 		return false
 	})
@@ -106,28 +106,28 @@ func renderList(page int) string {
 	return b.String()
 }
 
-func profile(a *agent) string {
+func profile(id string, a *agent) string {
 	var b strings.Builder
 	name := a.name
 	if name == "" {
-		name = a.id
+		name = id
 	}
 	b.WriteString("# " + cell(name) + "\n\n")
-	b.WriteString("- id: `" + a.id + "`\n")
-	if a.registered {
+	b.WriteString("- id: `" + id + "`\n")
+	if a.repo != "" {
 		b.WriteString("- repoAtSha: `" + a.repo + "`\n- card: " + cell(a.card) + "\n")
 		b.WriteString("- resets: " + strconv.Itoa(a.resets) + "\n")
 	} else {
 		b.WriteString("- unregistered\n")
 	}
-	b.WriteString("\n```json\n" + Stats(a.id) + "\n```\n")
+	b.WriteString("\n```json\n" + Stats(id) + "\n```\n")
 	return b.String()
 }
 
-func registration(a *agent) string {
+func registration(id string, a *agent) string {
 	var b strings.Builder
 	b.WriteString(`{"type":"https://eips.ethereum.org/EIPS/eip-8004#registration-v1","name":` + quote(a.name))
-	b.WriteString(`,"description":` + quote("Behalf agent "+a.id+" built from "+a.repo))
+	b.WriteString(`,"description":` + quote("Behalf agent "+id+" built from "+a.repo))
 	b.WriteString(`,"services":[`)
 	for i, s := range parseServices(a.services) {
 		if i > 0 {

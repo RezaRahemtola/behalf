@@ -20,15 +20,48 @@ var reasons = []string{
 type service struct{ name, endpoint string }
 
 type agent struct {
-	id, name, card, repo, services string
-	registered                     bool
-	resets                         int
-	actions, captured, voided      int
-	reclaimed, approved, rejected  int
-	delegated, denied              int
-	volume                         int64
-	byReason                       [11]int
-	peers                          *avl.Tree
+	name, card, repo, services    string
+	resets                        int
+	actions, captured, voided     int
+	reclaimed, approved, rejected int
+	delegated, denied             int
+	volume                        int64
+	byReason                      [11]int
+	// Distinct paid payees (captures only). The first maxInlinePeers live in
+	// peerList; beyond that peers is a set of all of them and peerList is unused.
+	peerList []string
+	peers    *avl.Tree
+}
+
+const maxInlinePeers = 8
+
+func (a *agent) addPeer(p string) {
+	if a.peers != nil {
+		a.peers.Set(p, true)
+		return
+	}
+	for _, x := range a.peerList {
+		if x == p {
+			return
+		}
+	}
+	if len(a.peerList) < maxInlinePeers {
+		a.peerList = append(a.peerList, p)
+		return
+	}
+	a.peers = avl.NewTree()
+	for _, x := range a.peerList {
+		a.peers.Set(x, true)
+	}
+	a.peers.Set(p, true)
+	a.peerList = nil
+}
+
+func (a *agent) peerCount() int {
+	if a.peers != nil {
+		return a.peers.Size()
+	}
+	return len(a.peerList)
 }
 
 var agents avl.Tree // id -> *agent
@@ -57,14 +90,13 @@ func Register(cur realm, name, cardURI, repoAtSha, services string) string {
 	parseServices(services)
 	a := get(id)
 	if a == nil {
-		a = &agent{id: id}
+		a = &agent{}
 		agents.Set(id, a)
 	}
-	if a.registered && a.repo != repoAtSha {
-		*a = agent{id: id, resets: a.resets + 1}
+	if a.repo != "" && a.repo != repoAtSha {
+		*a = agent{resets: a.resets + 1}
 	}
 	a.name, a.card, a.repo, a.services = name, cardURI, repoAtSha, services
-	a.registered = true
 	chain.Emit("AgentRegistered", "id", id, "repoAtSha", repoAtSha)
 	return id
 }
@@ -148,7 +180,9 @@ func reasonIndex(r string) int {
 	return -1
 }
 
-// Record is callable only by the behalf realm.
+// Record is callable only by the behalf realm. counterparty is used only for
+// "captured": distinctCounterparties counts distinct paid payees, so other
+// events never grow the peers tree.
 func Record(cur realm, agentID, event, counterparty string, amount int64) {
 	prev := cur.Previous()
 	if prev.IsUser() || prev.PkgPath() != BehalfPath {
@@ -170,7 +204,7 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 	}
 	a := get(agentID)
 	if a == nil {
-		a = &agent{id: agentID}
+		a = &agent{}
 		agents.Set(agentID, a)
 	}
 	a.actions++
@@ -178,6 +212,9 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 	case "captured":
 		a.captured++
 		a.volume += amount
+		if counterparty != "" {
+			a.addPeer(counterparty)
+		}
 	case "voided":
 		a.voided++
 	case "reclaimed":
@@ -192,12 +229,6 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		a.denied++
 		a.byReason[ri]++
 	}
-	if counterparty != "" {
-		if a.peers == nil {
-			a.peers = avl.NewTree()
-		}
-		a.peers.Set(counterparty, true)
-	}
 }
 
 func Stats(agentID string) string {
@@ -206,8 +237,8 @@ func Stats(agentID string) string {
 		return "{}"
 	}
 	var b strings.Builder
-	b.WriteString(`{"id":` + quote(a.id) + `,"name":` + quote(a.name))
-	b.WriteString(`,"registered":` + strconv.FormatBool(a.registered))
+	b.WriteString(`{"id":` + quote(agentID) + `,"name":` + quote(a.name))
+	b.WriteString(`,"registered":` + strconv.FormatBool(a.repo != ""))
 	b.WriteString(`,"repoAtSha":` + quote(a.repo))
 	for _, f := range []struct {
 		k string
@@ -233,10 +264,6 @@ func Stats(agentID string) string {
 		first = false
 		b.WriteString(quote(r) + ":" + strconv.Itoa(a.byReason[i]))
 	}
-	n := 0
-	if a.peers != nil {
-		n = a.peers.Size()
-	}
-	b.WriteString(`},"distinctCounterparties":` + strconv.Itoa(n) + "}")
+	b.WriteString(`},"distinctCounterparties":` + strconv.Itoa(a.peerCount()) + "}")
 	return b.String()
 }

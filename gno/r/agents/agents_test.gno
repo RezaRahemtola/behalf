@@ -120,7 +120,7 @@ func TestRecordEvents(cur realm, t *testing.T) {
 	Record(cross(cur), id, "approved", "", 0)
 	Record(cross(cur), id, "rejected", "", 0)
 	Record(cross(cur), id, "delegated", "", 0)
-	want := `{"id":"gno.land/r/ghost/v0","name":"","registered":false,"repoAtSha":"","resets":0,"actions":11,"volume":130,"captured":3,"voided":1,"reclaimed":1,"approved":1,"rejected":1,"delegated":1,"denied":3,"deniedByReason":{"budget_exceeded":2,"revoked":1},"distinctCounterparties":3}`
+	want := `{"id":"gno.land/r/ghost/v0","name":"","registered":false,"repoAtSha":"","resets":0,"actions":11,"volume":130,"captured":3,"voided":1,"reclaimed":1,"approved":1,"rejected":1,"delegated":1,"denied":3,"deniedByReason":{"budget_exceeded":2,"revoked":1},"distinctCounterparties":2}`
 	uassert.Equal(t, want, Stats(id))
 	uassert.Equal(t, "{}", Stats("nobody"))
 	uassert.AbortsWithMessage(t, cur, "agents: unknown event: nope", func() { Record(cross(cur), id, "nope", "", 0) })
@@ -138,4 +138,15 @@ func TestRegistrationJSON(cur realm, t *testing.T) {
 	uassert.Equal(t, "agent not found", Render("nope/registration.json"))
 	uassert.Equal(t, "agent not found", Render("nope"))
 	uassert.True(t, strings.Contains(Render(p), "repo@abc"))
+}
+
+func TestPeersSpillToTree(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	id := "gno.land/r/spill/v0"
+	for i := 0; i < 12; i++ {
+		Record(cross(cur), id, "captured", "g1p"+strconv.Itoa(i), 1)
+		Record(cross(cur), id, "captured", "g1p0", 1)
+	}
+	uassert.True(t, strings.Contains(Stats(id), `"distinctCounterparties":12`))
+	uassert.True(t, get(id).peers != nil)
 }

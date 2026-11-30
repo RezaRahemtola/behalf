@@ -11,6 +11,8 @@ loadpkg $BEHALF $WORK/gno/r/behalf
 adduser alice
 adduser bob
 adduser agent
+adduser agent2
+adduser agent3
 
 gnoland start
 
@@ -123,3 +125,17 @@ storagemax Authorize-pay-as2 3500
 gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/pay-as2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout '"ok"'
 gasline Capture-pay-as2
+
+# First activity of a fresh agent (report only): first capture, first denial.
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent2_user_addr -args account -args 'budget=5000000;max_per_call=1000000;payees='$bob_user_addr -args '' -args 0 -send 5000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(2 uint64\)'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $bob_user_addr -args 100000 -args pay-f1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent2
+stdout '"ok:2/pay-f1"'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 2/pay-f1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gasline Capture-first-per-agent
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent3_user_addr -args account -args 'budget=5000000;max_per_call=1000000;payees='$bob_user_addr -args '' -args 0 -send 5000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(3 uint64\)'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 3 -args $alice_user_addr -args 100000 -args pay-d1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent3
+stdout '"payee_not_allowed"'
+gasline Denied-first-per-agent
