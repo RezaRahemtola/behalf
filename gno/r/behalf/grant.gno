@@ -1,0 +1,208 @@
+package behalf
+
+import (
+	"chain"
+	"chain/banker"
+	"chain/runtime/unsafe"
+	"strconv"
+	"strings"
+	"time"
+
+	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/policy/v0"
+	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
+)
+
+// Grant is an owner's signed spending permission for an agent. Root grants
+// hold the deposit; children draw from their root's vault.
+type Grant struct {
+	ID        uint64
+	Owner     address
+	Agent     address
+	KeyType   string // session | account
+	Approver  address
+	Parent    uint64 // 0 for a root grant
+	Root      uint64 // own ID for a root grant
+	Rules     policy.Rules
+	Counters  policy.Counters
+	Deposit   int64 // root only
+	Held      int64
+	Revoked   bool
+	Children  []uint64
+	CreatedAt int64
+}
+
+func expired(g *Grant, now int64) bool {
+	return g.Rules.Expires > 0 && now >= g.Rules.Expires
+}
+
+// OpenGrant creates a root grant funded by the ugnot sent with the call.
+func OpenGrant(cur realm, agent address, keyType, constraints string, approver address, expires int64) uint64 {
+	prev := cur.Previous()
+	_, sess := isSession()
+	if !prev.IsUserCall() || sess {
+		panic("behalf: must be called directly by the owner")
+	}
+	owner := prev.Address()
+	if !agent.IsValid() {
+		panic("behalf: invalid agent")
+	}
+	if keyType != "session" && keyType != "account" {
+		panic("behalf: keyType must be session or account")
+	}
+	if approver == "" {
+		approver = owner
+	} else if !approver.IsValid() {
+		panic("behalf: invalid approver")
+	}
+	rules, err := policy.Parse(constraints)
+	if err != nil {
+		panic("behalf: " + err.Error())
+	}
+	now := time.Now().Unix()
+	if expires != 0 {
+		if expires <= now {
+			panic("behalf: expires must be in the future")
+		}
+		if rules.Expires == 0 || expires < rules.Expires {
+			rules.Expires = expires
+		}
+	}
+	send := unsafe.OriginSend()
+	for _, c := range send {
+		if c.Denom != "ugnot" {
+			panic("behalf: only ugnot accepted")
+		}
+	}
+	deposit := send.AmountOf("ugnot")
+	if deposit < rules.Budget {
+		panic("behalf: deposit below budget")
+	}
+	escrow += deposit
+	if banker.NewReadonlyBanker().GetCoin(cur.Address(), "ugnot") < escrow {
+		panic("behalf: realm balance below escrowed deposits")
+	}
+	id := nextID()
+	g := &Grant{
+		ID: id, Owner: owner, Agent: agent, KeyType: keyType, Approver: approver,
+		Root: id, Rules: rules, Deposit: deposit, CreatedAt: now,
+	}
+	putGrant(g)
+	chain.Emit("GrantOpened", "id", strconv.FormatUint(id, 10), "owner", owner.String(), "agent", agent.String())
+	return id
+}
+
+// DelegateGrant lets a grant's agent or owner derive a narrower child grant.
+func DelegateGrant(cur realm, parentID uint64, child address, constraints string) uint64 {
+	p := mustGrant(parentID)
+	if p.Revoked {
+		panic("behalf: parent revoked")
+	}
+	now := time.Now().Unix()
+	if expired(p, now) {
+		panic("behalf: parent expired")
+	}
+	if !agentMatches(cur, p) && !isMasterUser(cur, p.Owner) {
+		panic("behalf: unauthorized")
+	}
+	if !child.IsValid() {
+		panic("behalf: invalid child")
+	}
+	rules, err := policy.Parse(constraints)
+	if err != nil {
+		panic("behalf: " + err.Error())
+	}
+	if rules.Expires == 0 {
+		rules.Expires = p.Rules.Expires
+	}
+	if err := policy.Narrow(p.Rules, rules); err != nil {
+		panic("behalf: " + err.Error())
+	}
+	id := nextID()
+	g := &Grant{
+		ID: id, Owner: p.Owner, Agent: child, KeyType: "account", Approver: p.Approver,
+		Parent: parentID, Root: p.Root, Rules: rules, CreatedAt: now,
+	}
+	putGrant(g)
+	p.Children = append(p.Children, id)
+	agents.Record(cross(cur), p.Agent.String(), "delegated", child.String(), 0)
+	chain.Emit("GrantDelegated", "id", strconv.FormatUint(id, 10), "parent", strconv.FormatUint(parentID, 10))
+	return id
+}
+
+// RevokeGrant revokes a grant and all its descendants. Allowed for the owner
+// and for the parent grant's agent.
+func RevokeGrant(cur realm, id uint64) {
+	g := mustGrant(id)
+	ok := isMasterUser(cur, g.Owner)
+	if !ok && g.Parent != 0 {
+		ok = agentMatches(cur, mustGrant(g.Parent))
+	}
+	if !ok {
+		panic("behalf: unauthorized")
+	}
+	stack := []uint64{id}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		x := mustGrant(n)
+		x.Revoked = true
+		stack = append(stack, x.Children...)
+	}
+	chain.Emit("GrantRevoked", "id", strconv.FormatUint(id, 10))
+}
+
+// Withdraw returns free (unspent, unheld) deposit of a root grant to its owner.
+func Withdraw(cur realm, id uint64, amount int64) {
+	g := mustGrant(id)
+	if g.Parent != 0 {
+		panic("behalf: only root grants hold funds")
+	}
+	if !isMasterUser(cur, g.Owner) {
+		panic("behalf: unauthorized")
+	}
+	if amount <= 0 {
+		panic("behalf: amount must be positive")
+	}
+	free := g.Deposit - g.Counters.Spent - g.Held
+	if amount > free {
+		panic("behalf: amount exceeds free funds")
+	}
+	if banker.NewReadonlyBanker().GetCoin(cur.Address(), "ugnot") < amount {
+		panic("behalf: realm balance too low")
+	}
+	g.Deposit -= amount
+	escrow -= amount
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	b.SendCoins(cur.Address(), g.Owner, chain.Coins{{"ugnot", amount}})
+	chain.Emit("Withdrawn", "id", strconv.FormatUint(id, 10), "amount", strconv.FormatInt(amount, 10))
+}
+
+// GetGrant returns the public fields of a grant as JSON, or {} if unknown.
+func GetGrant(id uint64) string {
+	g := getGrant(id)
+	if g == nil {
+		return "{}"
+	}
+	u := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	i := func(v int64) string { return strconv.FormatInt(v, 10) }
+	kids := make([]string, len(g.Children))
+	for n, c := range g.Children {
+		kids[n] = u(c)
+	}
+	return `{"id":` + u(g.ID) +
+		`,"owner":"` + g.Owner.String() +
+		`","agent":"` + g.Agent.String() +
+		`","keyType":"` + g.KeyType +
+		`","approver":"` + g.Approver.String() +
+		`","parent":` + u(g.Parent) +
+		`,"root":` + u(g.Root) +
+		`,"rules":"` + g.Rules.String() +
+		`","spent":` + i(g.Counters.Spent) +
+		`,"periodSpent":` + i(g.Counters.PeriodSpent) +
+		`,"periodCount":` + strconv.Itoa(g.Counters.PeriodCount) +
+		`,"deposit":` + i(g.Deposit) +
+		`,"held":` + i(g.Held) +
+		`,"revoked":` + strconv.FormatBool(g.Revoked) +
+		`,"children":[` + strings.Join(kids, ",") + `]` +
+		`,"expires":` + i(g.Rules.Expires) + `}`
+}
