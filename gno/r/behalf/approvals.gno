@@ -105,7 +105,7 @@ func preByTask(id string) *PreApproval {
 // approvalTask renders p as the A2A task it stands for.
 func approvalTask(id string, p *PreApproval) *a2a.Task {
 	t := &a2a.Task{
-		ID: id, Client: mustGrant(p.GrantID).Agent.String(), Provider: agents.BehalfPath,
+		ID: id, ContextID: strconv.FormatUint(p.GrantID, 10), Client: mustGrant(p.GrantID).Agent.String(), Provider: agents.BehalfPath,
 		Skill: skillApproval, State: a2a.StateInputRequired, Message: "awaiting approval",
 		PaymentID: p.PaymentID, Deadline: p.Deadline,
 		History: []a2a.Event{
@@ -315,13 +315,14 @@ func CancelTask(cur realm, taskID string) string {
 	return policy.ReasonOK
 }
 
-// GetTaskStatus returns an approval task as A2A JSON, or {} if unknown.
+// GetTaskStatus returns an approval task as A2A JSON, or {} if unknown. The
+// context id is the leaf grant id; metadata.gno also carries payee and amount.
 func GetTaskStatus(taskID string) string {
 	p := preByTask(taskID)
 	if p == nil {
 		return "{}"
 	}
-	return approvalTask(taskID, p).JSON()
+	return approvalTask(taskID, p).PaymentJSON(p.Payee, p.Amount)
 }
 
 // AgentCard describes the approvals agent as an A2A agent card.

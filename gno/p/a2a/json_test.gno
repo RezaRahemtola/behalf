@@ -67,3 +67,10 @@ func TestCardJSONEmpty(t *testing.T) {
 	want := `{"name":"","description":"","version":"","supportedInterfaces":[{"url":"","protocolBinding":"JSONRPC","protocolVersion":"1.0"}],"capabilities":{"streaming":false,"pushNotifications":false},"defaultInputModes":["text/plain"],"defaultOutputModes":["text/plain"],"skills":[],"extensions":[]}`
 	uassert.Equal(t, want, Card{}.JSON())
 }
+
+func TestTaskPaymentJSON(t *testing.T) {
+	task := &Task{ID: "t-1", ContextID: "7", PaymentID: "p-1", Deadline: 9}
+	j := task.PaymentJSON(`g1"x`, 1500000)
+	uassert.True(t, strings.HasSuffix(j, `,"paymentId":"p-1","deadline":9,"payee":"g1\"x","amount":1500000}}}`), j)
+	uassert.Equal(t, task.JSON(), strings.Replace(j, `,"payee":"g1\"x","amount":1500000`, "", 1))
+}

@@ -36,13 +36,19 @@ gnokey query vm/qeval --data $BEHALF'.GetGrant(1)'
 stdout '\\"held\\":0'
 gnokey query vm/qeval --data "$BEHALF.GetTaskStatus(\"$TASK\")"
 stdout 'TASK_STATE_INPUT_REQUIRED'
+stdout '\\"contextId\\":\\"1\\"'
+stdout '\\"payee\\":\\"'$bob_user_addr'\\",\\"amount\\":2000000'
 
 # The approvals page lists the request with Approve/Reject links.
 gnokey query vm/qrender --data $BEHALF':grant/1/approvals'
-stdout '## Task '$TASK
-stdout 'Pay 2 GNOT to '$bob_user_addr
-stdout 'Payment id: pay-big'
+stdout 'Who can approve:\*\* '$alice_user_addr
+stdout '## Task `'$TASK'`'
+stdout 'Pay \*\*2 GNOT\*\* to \[g1.*\]\(/u/'$bob_user_addr'\)'
+stdout 'Payment id: `pay-big`'
 stdout '\[Approve\]\(.*func=Approve.*taskID='$TASK'.*\) · \[Reject\]'
+gnokey query vm/qrender --data $BEHALF':task/'$TASK'/view'
+stdout '\| state \| \*\*input required\*\* \|'
+stdout '\| context \| 1 \|'
 
 # Retrying before a decision returns the same task.
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
@@ -74,6 +80,9 @@ stdout '\("bad_state" string\)'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\("ok:1/pay-big" string\)'
 gasline Authorize-after-approval
+gnokey query vm/qrender --data $BEHALF':hold/1/pay-big/receipt'
+stdout '\| status \| \*\*held\*\* \|'
+stdout '\| amount \| 2 GNOT \|'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 2000000 -args pay-big -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\("already_settled" string\)'
 gnokey query vm/qeval --data $BEHALF'.GetGrant(1)'
@@ -100,7 +109,7 @@ stdout '\("amount_out_of_range" string\)'
 
 # The activity log shows the whole story.
 gnokey query vm/qrender --data $BEHALF':grant/1'
-stdout 'approval_requested'
+stdout '\| approval requested \|'
 stdout '\| approved \|'
 stdout '\| rejected \|'
-stdout 'denied \| already_settled'
+stdout 'denied \(already settled\)'

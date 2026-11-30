@@ -221,7 +221,9 @@ cat <<EOF
   $WEB$R:grant/$G
   $WEB$R:grant/$G/approvals
   $WEB$R:grant/$C
+  $WEB$R:hold/$G/pay-1/receipt
   $WEB$R:hold/$G/pay-1/receipt.json
+  $WEB$R:task/$TASK/view
   $WEB$R:task/$TASK
   $WEB$R\$help
   $WEB/r/${AGENTS#gno.land/r/}

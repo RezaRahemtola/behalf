@@ -62,7 +62,15 @@ func quoteList(items []string) string {
 }
 
 // JSON renders the task in A2A v1 shape; Behalf fields live in metadata.gno.
-func (t *Task) JSON() string {
+func (t *Task) JSON() string { return t.json("") }
+
+// PaymentJSON is JSON with the payment's payee and amount (ugnot) appended to
+// metadata.gno.
+func (t *Task) PaymentJSON(payee string, amount int64) string {
+	return t.json(`,"payee":` + quote(payee) + `,"amount":` + strconv.FormatInt(amount, 10))
+}
+
+func (t *Task) json(extraGno string) string {
 	last := Event{At: 0}
 	if n := len(t.History); n > 0 {
 		last = t.History[n-1]
@@ -96,6 +104,6 @@ func (t *Task) JSON() string {
 	b.WriteString(`,"inputHash":` + quote(t.InputHash))
 	b.WriteString(`,"inputURI":` + quote(t.InputURI))
 	b.WriteString(`,"paymentId":` + quote(t.PaymentID))
-	b.WriteString(`,"deadline":` + strconv.FormatInt(t.Deadline, 10) + `}}}`)
+	b.WriteString(`,"deadline":` + strconv.FormatInt(t.Deadline, 10) + extraGno + `}}}`)
 	return b.String()
 }

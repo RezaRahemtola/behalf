@@ -350,7 +350,7 @@ func TestApprovalTaskDerived(cur realm, t *testing.T) {
 	uassert.Equal(t, rs+".ap.d-1."+strconv.FormatUint(p.Seq, 10), task)
 	ts := time.Unix(t0, 0).UTC().Format(time.RFC3339)
 	dl := strconv.FormatInt(t0+3600, 10)
-	want := `{"id":"` + task + `","contextId":"","status":{"state":"TASK_STATE_INPUT_REQUIRED","timestamp":"` + ts + `","message":"awaiting approval"},"artifacts":[],"history":[{"state":"TASK_STATE_SUBMITTED","timestamp":"` + ts + `","note":""},{"state":"TASK_STATE_INPUT_REQUIRED","timestamp":"` + ts + `","note":"awaiting approval"}],"metadata":{"gno":{"client":"` + ag.String() + `","provider":"` + agents.BehalfPath + `","skill":"approval","inputHash":"","inputURI":"","paymentId":"ap.d-1","deadline":` + dl + `}}}`
+	want := `{"id":"` + task + `","contextId":"` + rs + `","status":{"state":"TASK_STATE_INPUT_REQUIRED","timestamp":"` + ts + `","message":"awaiting approval"},"artifacts":[],"history":[{"state":"TASK_STATE_SUBMITTED","timestamp":"` + ts + `","note":""},{"state":"TASK_STATE_INPUT_REQUIRED","timestamp":"` + ts + `","note":"awaiting approval"}],"metadata":{"gno":{"client":"` + ag.String() + `","provider":"` + agents.BehalfPath + `","skill":"approval","inputHash":"","inputURI":"","paymentId":"ap.d-1","deadline":` + dl + `,"payee":"` + payee.String() + `","amount":300}}}`
 	uassert.Equal(t, want, GetTaskStatus(task))
 	uassert.Equal(t, want, Render("task/"+task))
 	uassert.Equal(t, "ok", approve(cur, owner, task))
@@ -435,7 +435,7 @@ func TestApprovalsBehindTombstones(cur realm, t *testing.T) {
 	}
 	d := Render("grant/" + strconv.FormatUint(root, 10) + "/approvals")
 	for _, id := range tasks {
-		contains(t, d, "## Task "+id)
+		contains(t, d, "## Task `"+id+"`")
 	}
 	uassert.Equal(t, "bad_state", auth(cur, ag, root, payee.String(), 300, "z-x"))
 	// stale requests are still found and cleared at the cap

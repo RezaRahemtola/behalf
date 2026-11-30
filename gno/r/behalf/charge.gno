@@ -46,9 +46,10 @@ func nextChargeID(root *Grant) string {
 	}
 }
 
-// Charge lets a payee realm listed in the grant's charge rule take amount from
-// grant gid in one call, in a tx signed by the grant's agent. The calling
-// realm is the payee. Returns
+// Charge is called by payee realms, not by users: a realm listed in the
+// grant's charge rule calls it during a tx signed by the grant's agent to take
+// amount from grant gid in one step; the calling realm is the payee. Direct
+// calls from a user or MsgRun are refused with "unauthorized". Returns
 // "ok:<holdKey>" with funds already paid, "needs_approval:<taskID>" or a reason.
 // After approval the agent completes it with Authorize on the returned task's
 // paymentID and the realm captures.
