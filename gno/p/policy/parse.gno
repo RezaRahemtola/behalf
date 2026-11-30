@@ -58,6 +58,9 @@ func validRef(s string) bool {
 	return true
 }
 
+// ValidPayee reports whether p is a g1 address or a gno.land/r/ realm path.
+func ValidPayee(p string) bool { return validPayee(p) }
+
 func validPayee(p string) bool {
 	if strings.HasPrefix(p, realmPrefix) {
 		rest := p[len(realmPrefix):]

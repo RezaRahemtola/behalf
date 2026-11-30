@@ -24,8 +24,9 @@ type Grant struct {
 	Root      uint64 // own ID for a root grant
 	Rules     policy.Rules
 	Counters  policy.Counters
-	Deposit   int64 // root only
-	Held      int64
+	Deposit   int64 // root only: deposited minus withdrawn
+	Paid      int64 // root only: captured total
+	Held      int64 // root only: sum of open holds; Paid+Held <= Deposit
 	Revoked   bool
 	Children  []uint64
 	CreatedAt int64
@@ -187,7 +188,7 @@ func RevokeGrant(cur realm, id uint64) {
 	chain.Emit("GrantRevoked", "id", strconv.FormatUint(id, 10))
 }
 
-// Withdraw returns free (unspent, unheld) deposit of a root grant to its owner.
+// Withdraw returns free (unpaid, unheld) deposit of a root grant to its owner.
 func Withdraw(cur realm, id uint64, amount int64) {
 	g := mustGrant(id)
 	if g.Parent != 0 {
@@ -199,11 +200,11 @@ func Withdraw(cur realm, id uint64, amount int64) {
 	if amount <= 0 {
 		panic("behalf: amount must be positive")
 	}
-	free := g.Deposit - g.Counters.Spent - g.Held
+	free := freeFunds(g)
 	if amount > free {
 		panic("behalf: amount exceeds free funds")
 	}
-	if banker.NewReadonlyBanker().GetCoin(cur.Address(), "ugnot") < amount {
+	if escrow < amount || banker.NewReadonlyBanker().GetCoin(cur.Address(), "ugnot") < amount {
 		panic("behalf: realm balance too low")
 	}
 	g.Deposit -= amount
@@ -237,6 +238,7 @@ func GetGrant(id uint64) string {
 		`,"periodSpent":` + i(g.Counters.PeriodSpent) +
 		`,"periodCount":` + strconv.Itoa(g.Counters.PeriodCount) +
 		`,"deposit":` + i(g.Deposit) +
+		`,"paid":` + i(g.Paid) +
 		`,"held":` + i(g.Held) +
 		`,"revoked":` + strconv.FormatBool(effectivelyRevoked(g)) +
 		`,"children":[` + strings.Join(kids, ",") + `]` +

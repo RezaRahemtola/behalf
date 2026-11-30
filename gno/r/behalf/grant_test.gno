@@ -286,8 +286,9 @@ func TestWithdraw(cur realm, t *testing.T) {
 	root := openAs(cur, owner, "account", rules(";sub_max=500"), 1500)
 	before := bal(owner)
 	g := getGrant(root)
-	g.Counters.Spent = 300
+	g.Paid = 300
 	g.Held = 200
+	g.Counters.Spent = 900 // budget usage does not lock funds
 
 	testing.SetRealm(testing.NewUserRealm(owner))
 	Withdraw(cross(cur), root, 1000)
