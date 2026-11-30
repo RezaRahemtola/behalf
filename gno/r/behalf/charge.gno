@@ -11,8 +11,6 @@ import (
 
 const chargeWindow = 3600
 
-var lastCharge uint64
-
 // chargeSigned reports whether the tx is signed by g's agent: a session grant's
 // session key signing for the owner, or an account grant's agent itself.
 func chargeSigned(g *Grant) bool {
@@ -36,11 +34,13 @@ func inCharge(g *Grant, payee string) bool {
 	return false
 }
 
-func nextChargeID() string {
+// nextChargeID returns the next charge-<n> paymentID unused under root.
+func nextChargeID(root *Grant) string {
 	for {
-		lastCharge++
-		id := "charge-" + strconv.FormatUint(lastCharge, 10)
-		if !payments.Has(id) && !pre.Has(id) {
+		root.ChargeSeq++
+		id := "charge-" + strconv.FormatUint(root.ChargeSeq, 10)
+		pk := payKey(root.ID, id)
+		if !payments.Has(pk) && !pre.Has(pk) {
 			return id
 		}
 	}
@@ -74,7 +74,7 @@ func Charge(cur realm, gid uint64, amount int64, ref string) string {
 		panic("behalf: invalid payee")
 	}
 	now := time.Now().Unix()
-	r := placeHold(cur, leaf, payee, amount, nextChargeID(), now+chargeWindow, ref, now)
+	r := placeHold(cur, leaf, payee, amount, nextChargeID(mustGrant(leaf.Root)), now+chargeWindow, ref, now)
 	if !strings.HasPrefix(r, "ok:") {
 		return r
 	}

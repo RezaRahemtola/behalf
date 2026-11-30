@@ -77,15 +77,43 @@ func TestGnotFormat(t *testing.T) {
 	uassert.Equal(t, "`[##########] 12/10 GNOT`", bar(12000000, 10000000))
 }
 
-func TestRenderPendingExcludesExpired(cur realm, t *testing.T) {
-	// past every earlier test's deadline (holds and approvals are <= 30 days)
-	setNow(now() + 31*24*3600)
+func TestRenderPendingCounter(cur realm, t *testing.T) {
+	t0 := now()
 	ag := testutils.TestAddress("r-ag3")
 	root := openFor(cur, ag, "account", rules(";max=500;approve_above=100"), 1000)
-	contains(t, Render(""), "Pending approvals: 0\n")
-	taskOf(t, auth(cur, ag, root, payee.String(), 300, "rp-1"))
-	contains(t, Render(""), "Pending approvals: 1\n")
-	setNow(now() + 3600)
-	contains(t, Render(""), "Pending approvals: 0\n")
-	uassert.True(t, pending.Size() >= 1)
+	c := pendingCount
+	uassert.Equal(t, pending.Size(), c)
+	contains(t, Render(""), "Pending approvals: "+strconv.Itoa(c)+"\n")
+	t1 := taskOf(t, auth(cur, ag, root, payee.String(), 300, "rp-1"))
+	t2 := taskOf(t, auth(cur, ag, root, payee.String(), 300, "rp-2"))
+	t3 := taskOf(t, auth(cur, ag, root, payee.String(), 300, "rp-3"))
+	taskOf(t, auth(cur, ag, root, payee.String(), 300, "rp-4"))
+	contains(t, Render(""), "Pending approvals: "+strconv.Itoa(c+4)+"\n")
+	uassert.Equal(t, "ok", approve(cur, owner, t1))
+	uassert.Equal(t, "ok", reject(cur, owner, t2))
+	testing.SetRealm(testing.NewUserRealm(ag))
+	uassert.Equal(t, "ok", CancelTask(cross(cur), t3))
+	uassert.Equal(t, c+1, pendingCount)
+	// an expired request counts until something expires it
+	setNow(t0 + 3600)
+	contains(t, Render(""), "Pending approvals: "+strconv.Itoa(c+1)+"\n")
+	uassert.Equal(t, "expired", auth(cur, ag, root, payee.String(), 300, "rp-4"))
+	contains(t, Render(""), "Pending approvals: "+strconv.Itoa(c)+"\n")
+	uassert.Equal(t, pending.Size(), pendingCount)
+	setNow(t0)
+}
+
+func TestRenderOpenHoldsCap(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("r-ag4")
+	root := openFor(cur, ag, "account", rules(""), 1000)
+	var last uint64
+	for i := 0; i < openHoldLines+3; i++ {
+		last = hid(t, auth(cur, ag, root, payee.String(), 1, "oh-"+strconv.Itoa(i)))
+	}
+	d := Render("grant/" + strconv.FormatUint(root, 10))
+	contains(t, d, "oh-"+strconv.Itoa(openHoldLines+2), "oh-3", "… 3 more")
+	uassert.False(t, strings.Contains(d, "oh-2 "), d)
+	uassert.Equal(t, "ok", capture(cur, payee, last))
+	contains(t, Render("grant/"+strconv.FormatUint(root, 10)), "oh-2 ", "… 2 more")
+	uassert.Equal(t, openHoldLines+2, getGrant(root).OpenHolds)
 }

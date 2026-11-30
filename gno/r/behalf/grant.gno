@@ -24,9 +24,11 @@ type Grant struct {
 	Root      uint64 // own ID for a root grant
 	Rules     policy.Rules
 	Counters  policy.Counters
-	Deposit   int64 // root only: deposited minus withdrawn
-	Paid      int64 // root only: captured total
-	Held      int64 // root only: sum of open holds; Paid+Held <= Deposit
+	Deposit   int64  // root only: deposited minus withdrawn
+	Paid      int64  // root only: captured total
+	Held      int64  // root only: sum of open holds; Paid+Held <= Deposit
+	ChargeSeq uint64 // root only: last generated charge-<n> payment id
+	OpenHolds int    // held holds authorized by this grant
 	Revoked   bool
 	Children  []uint64
 	CreatedAt int64
@@ -188,7 +190,7 @@ func RevokeGrant(cur realm, id uint64) {
 		panic("behalf: unauthorized")
 	}
 	g.Revoked = true
-	chain.Emit("GrantRevoked", "id", strconv.FormatUint(id, 10))
+	chain.Emit("Revoked", "id", strconv.FormatUint(id, 10))
 }
 
 // Withdraw returns free (unpaid, unheld) deposit of a root grant to its owner.

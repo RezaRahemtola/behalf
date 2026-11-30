@@ -110,3 +110,49 @@ func TestChargeSessionGrant(cur realm, t *testing.T) {
 		uassert.Equal(t, "unauthorized", charge(cur, shop, owner, root, 100))
 	})
 }
+
+func TestChargeApprovalThenCapture(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("c-ag6")
+	root := openFor(cur, ag, "account", "budget=1000;max=500;approve_above=100;payees="+shop+";charge="+shop, 1000)
+	dest := chain.PackageAddress(shop)
+	before := bal(dest)
+	task := taskOf(t, charge(cur, shop, ag, root, 300))
+	tk, _ := tasks.Get(task)
+	uassert.True(t, strings.HasPrefix(tk.PaymentID, "charge-"), tk.PaymentID)
+	uassert.Equal(t, int64(0), getGrant(root).Held)
+	uassert.Equal(t, before, bal(dest))
+	uassert.Equal(t, "ok", approve(cur, owner, task))
+	id := hid(t, auth(cur, ag, root, shop, 300, tk.PaymentID))
+	_, _, _, pid, st, _, _ := HoldInfo(id)
+	uassert.Equal(t, tk.PaymentID, pid)
+	uassert.Equal(t, "held", st)
+	uassert.Equal(t, int64(300), getGrant(root).Held)
+	testing.SetRealm(testing.NewCodeRealm(shop))
+	uassert.Equal(t, "ok", Capture(cross(cur), id))
+	uassert.Equal(t, before+300, bal(dest))
+	g := getGrant(root)
+	uassert.Equal(t, int64(300), g.Paid)
+	uassert.Equal(t, int64(0), g.Held)
+	uassert.Equal(t, "already_settled", auth(cur, ag, root, shop, 300, tk.PaymentID))
+}
+
+func TestChargeIDsPerRoot(cur realm, t *testing.T) {
+	agA := testutils.TestAddress("c-ag7")
+	agB := testutils.TestAddress("c-ag8")
+	c := "budget=1000;payees=" + shop + ";charge=" + shop
+	rootA := openFor(cur, agA, "account", c, 1000)
+	rootB := openFor(cur, agB, "account", c, 1000)
+	// another root squatting charge-1 does not affect A
+	hid(t, auth(cur, agB, rootB, shop, 10, "charge-1"))
+	id := hid(t, charge(cur, shop, agA, rootA, 20))
+	_, _, _, pid, _, _, _ := HoldInfo(id)
+	uassert.Equal(t, "charge-1", pid)
+	// an id taken within the root is skipped
+	hid(t, auth(cur, agA, rootA, shop, 10, "charge-2"))
+	id = hid(t, charge(cur, shop, agA, rootA, 20))
+	_, _, _, pid, _, _, _ = HoldInfo(id)
+	uassert.Equal(t, "charge-3", pid)
+	id = hid(t, charge(cur, shop, agB, rootB, 20))
+	_, _, _, pid, _, _, _ = HoldInfo(id)
+	uassert.Equal(t, "charge-2", pid)
+}

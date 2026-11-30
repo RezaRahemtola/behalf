@@ -149,7 +149,7 @@ func TestHoldChildDebitsAncestors(cur realm, t *testing.T) {
 	id2 := hid(t, auth(cur, k1, c1, payee.String(), 100, "pay-c1"))
 	uassert.Equal(t, int64(130), spent(c1))
 	uassert.Equal(t, int64(800), spent(root))
-	testing.SetRealm(testing.NewUserRealm(owner))
+	testing.SetRealm(testing.NewUserRealm(payee))
 	uassert.Equal(t, "ok", Void(cross(cur), id2))
 	uassert.Equal(t, int64(30), spent(c1))
 	uassert.Equal(t, int64(700), spent(root))
@@ -218,7 +218,7 @@ func TestHoldVoidRestoresOnce(cur realm, t *testing.T) {
 	id2 := hid(t, auth(cur, ag, root, payee.String(), 200, "pay-v2"))
 	uassert.Equal(t, int64(300), g.Counters.Spent)
 
-	for _, who := range []address{ag, other} {
+	for _, who := range []address{ag, other, owner} {
 		testing.SetRealm(testing.NewUserRealm(who))
 		uassert.Equal(t, "unauthorized", Void(cross(cur), id))
 	}
@@ -237,7 +237,7 @@ func TestHoldVoidRestoresOnce(cur realm, t *testing.T) {
 	uassert.Equal(t, int64(200), g.Counters.Spent)
 	uassert.Equal(t, 1, g.Counters.PeriodCount)
 
-	testing.SetRealm(testing.NewUserRealm(owner))
+	testing.SetRealm(testing.NewUserRealm(payee))
 	uassert.Equal(t, "ok", Void(cross(cur), id2))
 	uassert.Equal(t, int64(0), g.Counters.Spent)
 	uassert.Equal(t, int64(0), g.Counters.PeriodSpent)
@@ -245,8 +245,24 @@ func TestHoldVoidRestoresOnce(cur realm, t *testing.T) {
 	uassert.Equal(t, int64(0), g.Held)
 	uassert.True(t, strings.Contains(GetHold(id2), `"state":"voided"`))
 	uassert.True(t, strings.Contains(agents.Stats(ag.String()), `"voided":2`))
-	testing.SetRealm(testing.NewUserRealm(owner))
 	uassert.Equal(t, "not_found", Void(cross(cur), 999999))
+}
+
+func TestHoldOwnerReclaims(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("h-ag16")
+	root := openFor(cur, ag, "account", rules(""), 1000)
+	g := getGrant(root)
+	t0 := now()
+	id := hid(t, auth(cur, ag, root, payee.String(), 100, "pay-or"))
+	testing.SetRealm(testing.NewUserRealm(owner))
+	uassert.Equal(t, "unauthorized", Void(cross(cur), id))
+	uassert.Equal(t, "bad_state", Reclaim(cross(cur), id))
+	setNow(t0 + 3600)
+	testing.SetRealm(testing.NewUserRealm(owner))
+	uassert.Equal(t, "ok", Reclaim(cross(cur), id))
+	uassert.Equal(t, int64(0), g.Held)
+	uassert.Equal(t, int64(1000), freeFunds(g))
+	setNow(t0)
 }
 
 func TestHoldReclaim(cur realm, t *testing.T) {
@@ -283,18 +299,25 @@ func TestHoldReclaim(cur realm, t *testing.T) {
 func TestHoldPaymentIDReuse(cur realm, t *testing.T) {
 	ag := testutils.TestAddress("h-ag10")
 	ag2 := testutils.TestAddress("h-ag11")
-	root := openFor(cur, ag, "account", rules(""), 1000)
+	k := testutils.TestAddress("h-k11")
+	root := openFor(cur, ag, "account", rules(";sub_max=500"), 1000)
 	root2 := openFor(cur, ag2, "account", rules(""), 1000)
+	c := delegate(cur, ag, root, k, "budget=500;payees="+payee.String())
 	id := hid(t, auth(cur, ag, root, payee.String(), 100, "pay-dup"))
 	uassert.Equal(t, "already_settled", auth(cur, ag, root, payee.String(), 100, "pay-dup"))
+	// paymentIDs are scoped per root: a child shares its root's set
+	uassert.Equal(t, "already_settled", auth(cur, k, c, payee.String(), 100, "pay-dup"))
 	testing.SetRealm(testing.NewUserRealm(payee))
 	Void(cross(cur), id)
 	uassert.Equal(t, "already_settled", auth(cur, ag, root, payee.String(), 100, "pay-dup"))
-	uassert.Equal(t, "already_settled", auth(cur, ag2, root2, payee.String(), 100, "pay-dup"))
 	uassert.Equal(t, int64(0), getGrant(root).Held)
-	uassert.Equal(t, int64(0), getGrant(root2).Counters.Spent)
 	uassert.True(t, strings.Contains(agents.Stats(ag.String()), `"already_settled":2`))
-	uassert.True(t, strings.Contains(agents.Stats(ag2.String()), `"already_settled":1`))
+	// another root may use the same paymentID
+	id2 := hid(t, auth(cur, ag2, root2, payee.String(), 100, "pay-dup"))
+	_, _, _, pid, _, _, _ := HoldInfo(id2)
+	uassert.Equal(t, "pay-dup", pid)
+	uassert.Equal(t, "ok", capture(cur, payee, id2))
+	uassert.Equal(t, "already_settled", auth(cur, ag2, root2, payee.String(), 100, "pay-dup"))
 }
 
 func TestHoldWithdrawAndEscrow(cur realm, t *testing.T) {
@@ -380,13 +403,13 @@ func TestHoldBadInput(cur realm, t *testing.T) {
 	uassert.AbortsContains(t, cur, "paymentID", call(p, "a b", ok, ""))
 	uassert.AbortsContains(t, cur, "paymentID", call(p, "a\"b", ok, ""))
 	uassert.AbortsContains(t, cur, "deadline", call(p, "x", now(), ""))
-	uassert.AbortsContains(t, cur, "deadline", call(p, "x", now()+30*86400+1, ""))
+	uassert.AbortsContains(t, cur, "deadline", call(p, "x", now()+86400+1, ""))
 	uassert.AbortsContains(t, cur, "payee", call("nope", "x", ok, ""))
 	uassert.AbortsContains(t, cur, "payee", call("gno.land/r/a\"b", "x", ok, ""))
 	uassert.AbortsContains(t, cur, "ref", call(p, "x", ok, strings.Repeat("r", 65)))
 	uassert.AbortsContains(t, cur, "ref", call(p, "x", ok, "a\\b"))
 	// boundary values accepted
-	hid(t, Authorize(cross(cur), root, p, 10, strings.Repeat("A", 64), now()+30*86400, "Az09_.:-"))
+	hid(t, Authorize(cross(cur), root, p, 10, strings.Repeat("A", 64), now()+86400, "Az09_.:-"))
 	hid(t, Authorize(cross(cur), root, p, 10, "aZ0_.:-", now()+1, ""))
 }
 

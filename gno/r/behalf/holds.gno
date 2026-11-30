@@ -28,7 +28,7 @@ type Hold struct {
 
 const (
 	stateHeld      = "held"
-	maxHoldWindow  = 30 * 24 * 3600
+	maxHoldWindow  = 24 * 3600
 	maxIDLen       = 64
 	maxPayeeLen    = 256
 	reasonUnauth   = "unauthorized"
@@ -41,14 +41,18 @@ const (
 var (
 	holds      avl.Tree // idKey(id) -> *Hold
 	lastHoldID uint64
-	// payments holds every paymentID ever authorized or rejected; entries are
+	// payments holds every payKey ever authorized or rejected; entries are
 	// never removed.
-	payments avl.Tree // paymentID -> hold id, or "rejected"
+	payments avl.Tree // payKey -> hold id, or "rejected"
 	// openHolds indexes held holds by leaf grant; entries leave on capture/release.
 	openHolds avl.Tree // idKey(grant)+idKey(hold) -> true
 )
 
 func openKey(h *Hold) string { return idKey(h.GrantID) + idKey(h.ID) }
+
+// payKey scopes a paymentID to its root grant: paymentIDs are unique per
+// payer, not chain-wide.
+func payKey(root uint64, paymentID string) string { return idKey(root) + "/" + paymentID }
 
 func getHold(id uint64) *Hold {
 	v := holds.Get(idKey(id))
@@ -148,7 +152,7 @@ func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID stri
 	}
 	now := time.Now().Unix()
 	if deadline <= now || deadline-now > maxHoldWindow {
-		panic("behalf: deadline must be within 30 days")
+		panic("behalf: deadline must be within 24 hours")
 	}
 	return placeHold(cur, leaf, payee, amount, paymentID, deadline, ref, now)
 }
@@ -162,10 +166,11 @@ func checkRef(ref string) {
 // placeHold runs the payment evaluation for an already authenticated agent of
 // leaf and, on success, reserves the funds. Inputs must already be validated.
 func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID string, deadline int64, ref string, now int64) string {
-	if payments.Has(paymentID) {
+	pk := payKey(leaf.Root, paymentID)
+	if payments.Has(pk) {
 		return deny(cur, leaf, payee, amount, paymentID, reasonSettled)
 	}
-	pa := getPre(paymentID)
+	pa := getPre(pk)
 	if pa != nil && pa.live() {
 		if now >= pa.Deadline {
 			expirePre(pa, now)
@@ -227,7 +232,8 @@ func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID str
 	}
 	holds.Set(idKey(h.ID), h)
 	openHolds.Set(openKey(h), true)
-	payments.Set(paymentID, strconv.FormatUint(h.ID, 10))
+	leaf.OpenHolds++
+	payments.Set(pk, strconv.FormatUint(h.ID, 10))
 	chain.Emit("HoldAuthorized", holdAttrs(h, leaf)...)
 	appendLog(leaf.ID, "authorized", "", payee, amount, paymentID)
 	return "ok:" + strconv.FormatUint(h.ID, 10)
@@ -269,6 +275,7 @@ func payOut(cur realm, h *Hold) {
 	}
 	h.State = "captured"
 	openHolds.Remove(openKey(h))
+	leaf.OpenHolds--
 	root.Held -= h.Amount
 	root.Paid += h.Amount
 	escrow -= h.Amount
@@ -286,6 +293,7 @@ func release(cur realm, h *Hold, state, eventType string) {
 	leaf := mustGrant(h.GrantID)
 	h.State = state
 	openHolds.Remove(openKey(h))
+	leaf.OpenHolds--
 	leaf.Counters = policy.Release(leaf.Counters, h.Amount, h.At, leaf.Rules)
 	for _, a := range ancestors(leaf) {
 		a.Counters = policy.Release(a.Counters, h.Amount, h.At, a.Rules)
@@ -297,13 +305,14 @@ func release(cur realm, h *Hold, state, eventType string) {
 	appendLog(leaf.ID, state, "", h.Payee, h.Amount, h.PaymentID)
 }
 
-// Void cancels a held payment. Callable by the payee or the grant owner.
+// Void cancels a held payment. Payee only: a hold is the payee's escrow until
+// its deadline; the owner recovers funds with Reclaim after it.
 func Void(cur realm, holdID uint64) string {
 	h := getHold(holdID)
 	if h == nil {
 		return reasonNotFound
 	}
-	if !isPayee(cur, h.Payee) && !isMasterUser(cur, mustGrant(h.GrantID).Owner) {
+	if !isPayee(cur, h.Payee) {
 		return reasonUnauth
 	}
 	if h.State != stateHeld {

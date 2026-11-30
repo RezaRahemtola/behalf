@@ -9,7 +9,10 @@ import (
 	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
 )
 
-const logLines = 20
+const (
+	logLines      = 20
+	openHoldLines = 20 // newest open holds shown per grant
+)
 
 func Render(path string) string {
 	parts := strings.Split(path, "/")
@@ -104,21 +107,8 @@ func renderOverview() string {
 	b.WriteString("Payments above the approval threshold wait for a human approver.\n\n")
 	b.WriteString("- Grants: " + u64(lastID) + "\n")
 	b.WriteString("- Holds: " + u64(lastHoldID) + "\n")
-	b.WriteString("- Pending approvals: " + strconv.Itoa(livePending()) + "\n")
+	b.WriteString("- Pending approvals: " + strconv.Itoa(pendingCount) + "\n")
 	return b.String()
-}
-
-// livePending counts pending approvals whose deadline has not passed.
-func livePending() int {
-	now := time.Now().Unix()
-	n := 0
-	pending.Iterate("", "", func(_ string, v any) bool {
-		if now < getPre(v.(string)).Deadline {
-			n++
-		}
-		return false
-	})
-	return n
 }
 
 func renderGrant(g *Grant) string {
@@ -156,7 +146,7 @@ func renderGrant(g *Grant) string {
 
 	b.WriteString("\n## Open holds\n\n")
 	n := 0
-	openHolds.Iterate(idKey(g.ID), idKey(g.ID+1), func(k string, _ any) bool {
+	openHolds.ReverseIterate(idKey(g.ID), idKey(g.ID+1), func(k string, _ any) bool {
 		id, _ := strconv.ParseUint(k[20:], 10, 64)
 		h := getHold(id)
 		if n == 0 {
@@ -165,10 +155,12 @@ func renderGrant(g *Grant) string {
 		n++
 		b.WriteString("| [" + u64(h.ID) + "](" + realmLink("hold/"+u64(h.ID)+"/receipt.json") + ") | " +
 			cell(h.Payee) + " | " + gnot(h.Amount) + " | " + cell(h.PaymentID) + " | " + when(h.Deadline) + " |\n")
-		return false
+		return n >= openHoldLines
 	})
 	if n == 0 {
 		b.WriteString("None.\n")
+	} else if more := g.OpenHolds - n; more > 0 {
+		b.WriteString("\n… " + strconv.Itoa(more) + " more\n")
 	}
 
 	b.WriteString("\n## Activity\n\n")

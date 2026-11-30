@@ -33,13 +33,20 @@ const (
 	preExpired    = "expired"
 	preCancelled  = "cancelled"
 	skillApproval = "approval"
+	// maxPending caps pending approvals per leaf grant.
+	maxPending = 16
 )
 
 var (
 	tasks = a2a.NewStore()
-	pre   avl.Tree // paymentID -> *PreApproval
+	pre   avl.Tree // payKey -> *PreApproval
+	// preTasks finds a pre-approval by its task.
+	preTasks avl.Tree // taskID -> *PreApproval
 	// pending indexes pending pre-approvals; entries leave on any resolution.
-	pending avl.Tree // idKey(grant)+"/"+taskID -> paymentID
+	pending avl.Tree // idKey(grant)+"/"+taskID -> payKey
+	// pendingCount is pending.Size(); it includes requests past their deadline
+	// until something expires them.
+	pendingCount int
 )
 
 // live reports a pre-approval that still governs its paymentID.
@@ -47,8 +54,8 @@ func (p *PreApproval) live() bool { return p.State == prePending || p.State == p
 
 func pendingKey(p *PreApproval) string { return idKey(p.GrantID) + "/" + p.TaskID }
 
-func getPre(paymentID string) *PreApproval {
-	v := pre.Get(paymentID)
+func getPre(pk string) *PreApproval {
+	v := pre.Get(pk)
 	if v == nil {
 		return nil
 	}
@@ -56,15 +63,31 @@ func getPre(paymentID string) *PreApproval {
 }
 
 func preByTask(taskID string) *PreApproval {
-	t, ok := tasks.Get(taskID)
-	if !ok || t.Skill != skillApproval {
+	v := preTasks.Get(taskID)
+	if v == nil {
 		return nil
 	}
-	p := getPre(t.PaymentID)
-	if p == nil || p.TaskID != taskID {
-		return nil
+	return v.(*PreApproval)
+}
+
+// pendingOf counts leaf's pending pre-approvals, expiring those past their
+// deadline. Stops counting at maxPending live entries.
+func pendingOf(gid uint64, now int64) int {
+	var stale []*PreApproval
+	n := 0
+	pending.Iterate(idKey(gid)+"/", idKey(gid)+"0", func(_ string, v any) bool {
+		p := getPre(v.(string))
+		if now >= p.Deadline {
+			stale = append(stale, p)
+			return false
+		}
+		n++
+		return n >= maxPending
+	})
+	for _, p := range stale {
+		expirePre(p, now)
 	}
-	return p
+	return n
 }
 
 func approvalsURL(gid uint64) string {
@@ -72,6 +95,10 @@ func approvalsURL(gid uint64) string {
 }
 
 func requestApproval(leaf, root *Grant, payee string, amount int64, paymentID string, deadline, now int64) string {
+	if pendingOf(leaf.ID, now) >= maxPending {
+		appendLog(leaf.ID, "denied", reasonBadState, payee, amount, paymentID)
+		return reasonBadState
+	}
 	t, err := tasks.Submit("", leaf.Agent.String(), agents.BehalfPath, skillApproval, "", "", "", deadline, now)
 	if err != nil {
 		panic("behalf: " + err.Error())
@@ -86,8 +113,11 @@ func requestApproval(leaf, root *Grant, payee string, amount int64, paymentID st
 		PaymentID: paymentID, GrantID: leaf.ID, Payee: payee, Amount: amount,
 		Deadline: deadline, TaskID: t.ID, State: prePending,
 	}
-	pre.Set(paymentID, p)
-	pending.Set(pendingKey(p), paymentID)
+	pk := payKey(root.ID, paymentID)
+	pre.Set(pk, p)
+	preTasks.Set(t.ID, p)
+	pending.Set(pendingKey(p), pk)
+	pendingCount++
 	chain.Emit("ApprovalRequested",
 		"task", t.ID,
 		"grant", strconv.FormatUint(leaf.ID, 10),
@@ -110,6 +140,7 @@ func closePre(p *PreApproval, state string, taskState a2a.State, note string, no
 			panic("behalf: " + err.Error())
 		}
 		pending.Remove(pendingKey(p))
+		pendingCount--
 	}
 	p.State = state
 }
@@ -177,7 +208,7 @@ func Reject(cur realm, taskID string) string {
 		return r
 	}
 	closePre(p, preRejected, a2a.StateRejected, "rejected", time.Now().Unix())
-	payments.Set(p.PaymentID, "rejected")
+	payments.Set(payKey(leaf.Root, p.PaymentID), "rejected")
 	chain.Emit("ApprovalRejected", "task", taskID, "grant", strconv.FormatUint(p.GrantID, 10), "paymentId", p.PaymentID)
 	agents.Record(cross(cur), leaf.Agent.String(), "rejected", p.Payee, p.Amount)
 	appendLog(p.GrantID, "rejected", "", p.Payee, p.Amount, p.PaymentID)

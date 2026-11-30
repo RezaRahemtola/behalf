@@ -132,8 +132,43 @@ func TestApprovalIdempotent(cur realm, t *testing.T) {
 	uassert.Equal(t, r, auth(cur, ag, root, payee.String(), 300, "ap-i"))
 	uassert.Equal(t, 1, pendingFor(root))
 	uassert.Equal(t, "bad_state", auth(cur, ag, root, payee.String(), 301, "ap-i"))
+	// a pending request under one root does not pin the paymentID in another
 	other2 := openFor(cur, ag, "account", rules(approvalRules), 1000)
-	uassert.Equal(t, "bad_state", auth(cur, ag, other2, payee.String(), 300, "ap-i"))
+	r2 := auth(cur, ag, other2, payee.String(), 299, "ap-i")
+	uassert.NotEqual(t, r, r2)
+	task2 := taskOf(t, r2)
+	uassert.Equal(t, "ok", approve(cur, owner, task2))
+	hid(t, auth(cur, ag, other2, payee.String(), 299, "ap-i"))
+	uassert.Equal(t, r, auth(cur, ag, root, payee.String(), 300, "ap-i"))
+	uassert.Equal(t, "TASK_STATE_INPUT_REQUIRED", taskState(r[len("needs_approval:"):]))
+}
+
+func TestApprovalPendingCap(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("a-ag13")
+	root := openFor(cur, ag, "account", rules(approvalRules), 1000)
+	t0 := now()
+	var first string
+	for i := 0; i < maxPending; i++ {
+		task := taskOf(t, auth(cur, ag, root, payee.String(), 300, "cap-"+strconv.Itoa(i)))
+		if i == 0 {
+			first = task
+		}
+	}
+	c := pendingCount
+	uassert.Equal(t, "bad_state", auth(cur, ag, root, payee.String(), 300, "cap-x"))
+	uassert.Equal(t, c, pendingCount)
+	uassert.Equal(t, maxPending, pendingFor(root))
+	// resolving one frees a slot
+	testing.SetRealm(testing.NewUserRealm(ag))
+	uassert.Equal(t, "ok", CancelTask(cross(cur), first))
+	taskOf(t, auth(cur, ag, root, payee.String(), 300, "cap-x"))
+	uassert.Equal(t, "bad_state", auth(cur, ag, root, payee.String(), 300, "cap-y"))
+	// stale requests past their deadline are expired to make room
+	setNow(t0 + 3600)
+	taskOf(t, auth(cur, ag, root, payee.String(), 300, "cap-y"))
+	uassert.Equal(t, 1, pendingFor(root))
+	uassert.Equal(t, c-maxPending+1, pendingCount)
+	setNow(t0)
 }
 
 func TestApprovalApproverAuth(cur realm, t *testing.T) {
