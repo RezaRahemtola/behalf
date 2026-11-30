@@ -66,10 +66,10 @@ func TestScripts(t *testing.T) {
 	testscript.Run(t, p)
 }
 
-// copyPackages copies src/{p,r} without test files: their imports are not
+// copyPackages copies src/{p,r,deps} without test files: their imports are not
 // deployable and loadpkg would try to resolve them.
 func copyPackages(src, dst string) error {
-	for _, top := range []string{"p", "r"} {
+	for _, top := range []string{"p", "r", "deps"} {
 		base := filepath.Join(src, top)
 		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
