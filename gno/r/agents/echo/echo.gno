@@ -2,6 +2,7 @@
 package echo
 
 import (
+	"chain/runtime"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -24,10 +25,17 @@ func init(cur realm) {
 	agents.Register(cross(cur), "echo", "", "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
 }
 
-// callerID is the address for users and the package path for realms.
+// sessionInfo is replaced by tests.
+var sessionInfo = runtime.GetSessionInfo
+
+// callerID is the session key for session-signed txs, the address for other
+// users and the package path for realms.
 func callerID(cur realm) string {
 	prev := cur.Previous()
 	if prev.IsUser() {
+		if key, _, _, isSession := sessionInfo(); isSession {
+			return key.String()
+		}
 		return prev.Address().String()
 	}
 	return prev.PkgPath()

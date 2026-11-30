@@ -27,7 +27,10 @@ now DL 3600
 gnokey maketx call -pkgpath $INFER -func SubmitTask -args task-1 -args infer -args ctx-1 -args hello -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout 'TASK_STATE_INPUT_REQUIRED'
 stdout 'payment required: 100000 ugnot'
-stdout '\\"client\\":\\"'$alice_user_addr
+stdout '\\"client\\":\\"'$agent_user_addr
+# The owner (direct, no session) is not the task's client.
+gnokey maketx call -pkgpath $INFER -func CancelTask -args task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("unauthorized" string\)'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args task-1 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\("ok:1" string\)'
 gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob

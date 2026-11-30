@@ -233,3 +233,16 @@ func TestSettlement(cur realm, t *testing.T) {
 	scenarioMarkPaidRejections(cur, t)
 	scenarioCompleteCaptureRefused(cur, t)
 }
+
+func TestSessionClient(cur realm, t *testing.T) {
+	sess := testutils.TestAddress("inf-session")
+	old := sessionInfo
+	defer func() { sessionInfo = old }()
+	sessionInfo = func() (address, int64, []string, bool) { return sess, 0, nil, true }
+	submit(cur, "ss1")
+	has(t, GetTaskStatus("ss1"), `"client":"`+sess.String()+`"`)
+	sessionInfo = old
+	uassert.Equal(t, "unauthorized", CancelTask(cross(cur), "ss1"))
+	sessionInfo = func() (address, int64, []string, bool) { return sess, 0, nil, true }
+	has(t, CancelTask(cross(cur), "ss1"), "TASK_STATE_CANCELED")
+}

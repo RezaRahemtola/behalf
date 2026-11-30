@@ -64,3 +64,17 @@ func TestCardAndRegistration(cur realm, t *testing.T) {
 	has(t, AgentCard(), `"id":"echo"`)
 	has(t, agents.Stats(path), `"registered":true`)
 }
+
+func TestSessionClient(cur realm, t *testing.T) {
+	sess := testutils.TestAddress("echo-session")
+	old := sessionInfo
+	defer func() { sessionInfo = old }()
+	sessionInfo = func() (address, int64, []string, bool) { return sess, 0, nil, true }
+	testing.SetRealm(testing.NewUserRealm(alice))
+	SubmitTask(cross(cur), "s1", "echo", "", "input")
+	has(t, GetTaskStatus("s1"), `"client":"`+sess.String()+`"`)
+	sessionInfo = old
+	uassert.Equal(t, "unauthorized", CancelTask(cross(cur), "s1"))
+	sessionInfo = func() (address, int64, []string, bool) { return sess, 0, nil, true }
+	has(t, CancelTask(cross(cur), "s1"), "TASK_STATE_CANCELED")
+}
