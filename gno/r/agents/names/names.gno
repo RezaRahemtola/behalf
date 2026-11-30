@@ -1,0 +1,153 @@
+// Package names is an A2A lookup agent over the chain's username registry.
+package names
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+
+	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/a2a/v0"
+	"gno.land/p/moul/txlink/v0"
+	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
+	namereg "gno.land/r/sys/namereg/v0"
+	susers "gno.land/r/sys/users"
+)
+
+const (
+	path        = "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/names/v0"
+	nameregPath = "gno.land/r/sys/namereg/v0"
+	maxInput    = 1024
+	maxID       = 64
+)
+
+var store = a2a.NewStore()
+
+func init(cur realm) {
+	agents.Register(cross(cur), "names", "", "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
+}
+
+// callerID is the address for users and the package path for realms.
+func callerID(cur realm) string {
+	prev := cur.Previous()
+	if prev.IsUser() {
+		return prev.Address().String()
+	}
+	return prev.PkgPath()
+}
+
+func validID(id string) bool {
+	if len(id) > maxID {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] <= 0x20 || id[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func hashHex(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+// SubmitTask runs a skill (lookup or available) to completion and returns the
+// task JSON, or "bad_request".
+func SubmitTask(cur realm, taskID, skill, contextID, input string) string {
+	if (skill != "lookup" && skill != "available") || len(input) > maxInput ||
+		!validID(taskID) || !validID(contextID) {
+		return "bad_request"
+	}
+	now := time.Now().Unix()
+	t, err := store.Submit(taskID, callerID(cur), path, skill, contextID, hashHex(input), "", 0, now)
+	if err != nil {
+		return "bad_request"
+	}
+	id := t.ID
+	store.Move(id, a2a.StateWorking, "working", now)
+	var text, failure string
+	switch skill {
+	case "lookup":
+		text, failure = lookup(input)
+	default:
+		text, failure = available(input)
+	}
+	if failure != "" {
+		store.Move(id, a2a.StateFailed, failure, now)
+		return GetTaskStatus(id)
+	}
+	artifact := text
+	note := "done"
+	if skill == "available" && text == "available" {
+		artifact = "available"
+		note = "available; register: " + txlink.Realm(nameregPath).NewLink("Register").AddArgs("username", input).URL()
+	}
+	store.SetArtifact(id, hashHex(artifact), "data:text/plain,"+artifact)
+	store.Move(id, a2a.StateCompleted, note, now)
+	return GetTaskStatus(id)
+}
+
+func lookup(input string) (text, failure string) {
+	data, _ := susers.ResolveAny(input)
+	if data == nil {
+		return "", "not found"
+	}
+	return data.Name() + " -> " + data.Addr().String(), ""
+}
+
+func available(name string) (text, failure string) {
+	if err := namereg.ValidateNymFormat(name); err != nil {
+		return "", err.Error()
+	}
+	// ValidateNymFormat guarantees nym-<stem><3 digits>.
+	if namereg.IsReserved(name[4 : len(name)-3]) {
+		return "", "reserved name"
+	}
+	if susers.IsNameTaken(name) {
+		return "taken", ""
+	}
+	if _, taken := susers.IsCanonicalTaken(name); taken {
+		return "taken", ""
+	}
+	return "available", ""
+}
+
+// GetTaskStatus returns the task JSON or "{}" when unknown.
+func GetTaskStatus(taskID string) string {
+	t, ok := store.Get(taskID)
+	if !ok {
+		return "{}"
+	}
+	return t.JSON()
+}
+
+// CancelTask cancels a non-terminal task; only its client may cancel. Returns
+// the task JSON or "unauthorized", "bad_state", "not_found".
+func CancelTask(cur realm, taskID string) string {
+	t, ok := store.Get(taskID)
+	if !ok {
+		return "not_found"
+	}
+	if t.Client != callerID(cur) {
+		return "unauthorized"
+	}
+	if store.Move(taskID, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
+		return "bad_state"
+	}
+	return GetTaskStatus(taskID)
+}
+
+// AgentCard returns the A2A agent card JSON.
+func AgentCard() string {
+	return a2a.Card{
+		Name:        "names",
+		Description: "Username registry lookups for gno.land.",
+		URL:         path,
+		Version:     "1.0.0",
+		Skills: []a2a.Skill{
+			{ID: "lookup", Name: "Lookup", Description: "Resolves a username or address; input is the name or address.", Tags: []string{"names"}},
+			{ID: "available", Name: "Available", Description: "Checks whether a username can be registered; input is the candidate name.", Tags: []string{"names"}},
+		},
+	}.JSON()
+}
