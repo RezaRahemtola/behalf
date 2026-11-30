@@ -76,3 +76,16 @@ func TestGnotFormat(t *testing.T) {
 	uassert.Equal(t, "`[######----] 6/10 GNOT`", bar(6000000, 10000000))
 	uassert.Equal(t, "`[##########] 12/10 GNOT`", bar(12000000, 10000000))
 }
+
+func TestRenderPendingExcludesExpired(cur realm, t *testing.T) {
+	// past every earlier test's deadline (holds and approvals are <= 30 days)
+	setNow(now() + 31*24*3600)
+	ag := testutils.TestAddress("r-ag3")
+	root := openFor(cur, ag, "account", rules(";max=500;approve_above=100"), 1000)
+	contains(t, Render(""), "Pending approvals: 0\n")
+	taskOf(t, auth(cur, ag, root, payee.String(), 300, "rp-1"))
+	contains(t, Render(""), "Pending approvals: 1\n")
+	setNow(now() + 3600)
+	contains(t, Render(""), "Pending approvals: 0\n")
+	uassert.True(t, pending.Size() >= 1)
+}

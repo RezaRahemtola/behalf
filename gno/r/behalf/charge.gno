@@ -24,6 +24,18 @@ func chargeSigned(g *Grant) bool {
 	return !sess && origin == g.Agent
 }
 
+// inCharge reports whether g's rules let payee pull via Charge. Narrow keeps
+// every child's charge list within its parent's, so the leaf check covers
+// ancestors.
+func inCharge(g *Grant, payee string) bool {
+	for _, p := range g.Rules.Charge {
+		if p == payee {
+			return true
+		}
+	}
+	return false
+}
+
 func nextChargeID() string {
 	for {
 		lastCharge++
@@ -34,8 +46,9 @@ func nextChargeID() string {
 	}
 }
 
-// Charge lets a payee realm take amount from grant gid in one call, in a tx
-// signed by the grant's agent. The calling realm is the payee. Returns
+// Charge lets a payee realm listed in the grant's charge rule take amount from
+// grant gid in one call, in a tx signed by the grant's agent. The calling
+// realm is the payee. Returns
 // "ok:<holdID>" with funds already paid, "needs_approval:<taskID>" or a reason.
 // After approval the agent completes it with Authorize on the returned task's
 // paymentID and the realm captures.
@@ -50,6 +63,10 @@ func Charge(cur realm, gid uint64, amount int64, ref string) string {
 		return reasonNotFound
 	}
 	if !chargeSigned(leaf) {
+		return reasonUnauth
+	}
+	if !inCharge(leaf, payee) {
+		appendLog(leaf.ID, "denied", reasonUnauth, payee, amount, "")
 		return reasonUnauth
 	}
 	checkRef(ref)

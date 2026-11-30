@@ -104,8 +104,21 @@ func renderOverview() string {
 	b.WriteString("Payments above the approval threshold wait for a human approver.\n\n")
 	b.WriteString("- Grants: " + u64(lastID) + "\n")
 	b.WriteString("- Holds: " + u64(lastHoldID) + "\n")
-	b.WriteString("- Pending approvals: " + strconv.Itoa(pending.Size()) + "\n")
+	b.WriteString("- Pending approvals: " + strconv.Itoa(livePending()) + "\n")
 	return b.String()
+}
+
+// livePending counts pending approvals whose deadline has not passed.
+func livePending() int {
+	now := time.Now().Unix()
+	n := 0
+	pending.Iterate("", "", func(_ string, v any) bool {
+		if now < getPre(v.(string)).Deadline {
+			n++
+		}
+		return false
+	})
+	return n
 }
 
 func renderGrant(g *Grant) string {

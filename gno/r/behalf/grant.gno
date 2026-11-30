@@ -75,6 +75,9 @@ func OpenGrant(cur realm, agent address, keyType, constraints string, approver a
 	} else if !approver.IsValid() {
 		panic("behalf: invalid approver")
 	}
+	if approver == agent {
+		panic("behalf: approver must differ from agent")
+	}
 	rules, err := policy.Parse(constraints)
 	if err != nil {
 		panic("behalf: " + err.Error())
@@ -134,7 +137,7 @@ func DelegateGrant(cur realm, parentID uint64, child address, constraints string
 	}
 	// A child is bounded by its own rules, every ancestor's rules and
 	// RevokeGrant on any ancestor, not by the parent's session.
-	if child == p.Agent || child == p.Owner {
+	if child == p.Agent || child == p.Owner || child == p.Approver {
 		panic("behalf: invalid child agent")
 	}
 	if len(p.Children) >= maxChildren {

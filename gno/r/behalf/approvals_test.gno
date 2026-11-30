@@ -164,10 +164,40 @@ func TestApprovalAgentAsApprover(cur realm, t *testing.T) {
 	ag := testutils.TestAddress("a-ag6")
 	testing.SetRealm(testing.NewUserRealm(owner))
 	fund(cur, 1000)
-	root := OpenGrant(cross(cur), ag, "account", rules(approvalRules), ag, 0)
-	task := taskOf(t, auth(cur, ag, root, payee.String(), 300, "ap-aa"))
+	uassert.AbortsContains(t, cur, "approver must differ from agent", func() {
+		OpenGrant(cross(cur), ag, "account", rules(approvalRules), ag, 0)
+	})
+	// default approver is the owner, so the owner cannot be the agent either
+	fund(cur, 1000)
+	uassert.AbortsContains(t, cur, "approver must differ from agent", func() {
+		OpenGrant(cross(cur), owner, "account", rules(approvalRules), "", 0)
+	})
+}
+
+func TestApprovalDelegationBypass(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("a-ag12")
+	k := testutils.TestAddress("a-k12")
+	appr := testutils.TestAddress("a-appr12")
+	testing.SetRealm(testing.NewUserRealm(owner))
+	fund(cur, 1000)
+	root := OpenGrant(cross(cur), ag, "account", rules(approvalRules+";sub_max=500"), appr, 0)
+	// the approver cannot be made a child agent
+	testing.SetRealm(testing.NewUserRealm(ag))
+	uassert.AbortsContains(t, cur, "invalid child agent", func() {
+		DelegateGrant(cross(cur), root, appr, "budget=500;max=500;payees="+payee.String())
+	})
+	c := delegate(cur, ag, root, k, "budget=500;max=500;payees="+payee.String())
+	task := taskOf(t, auth(cur, k, c, payee.String(), 300, "ap-db"))
 	uassert.Equal(t, "unauthorized", approve(cur, ag, task))
-	uassert.Equal(t, "unauthorized", approve(cur, owner, task))
+	uassert.Equal(t, "unauthorized", approve(cur, k, task))
+	// even if an ancestor's agent were the approver, it may not decide
+	g := getGrant(root)
+	g.Approver = ag
+	uassert.Equal(t, "unauthorized", approve(cur, ag, task))
+	uassert.Equal(t, "unauthorized", reject(cur, ag, task))
+	g.Approver = appr
+	uassert.Equal(t, "TASK_STATE_INPUT_REQUIRED", taskState(task))
+	uassert.Equal(t, "ok", approve(cur, appr, task))
 }
 
 func TestApprovalCancelTask(cur realm, t *testing.T) {

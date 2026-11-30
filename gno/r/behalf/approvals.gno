@@ -120,6 +120,20 @@ func expirePre(p *PreApproval, now int64) {
 	appendLog(p.GrantID, "cancelled", policy.ReasonExpired, p.Payee, p.Amount, p.PaymentID)
 }
 
+// isGrantAgent reports whether addr is the agent of g or of any ancestor; no
+// agent may approve spending in its own delegation chain.
+func isGrantAgent(g *Grant, addr address) bool {
+	if g.Agent == addr {
+		return true
+	}
+	for _, a := range ancestors(g) {
+		if a.Agent == addr {
+			return true
+		}
+	}
+	return false
+}
+
 // decide checks that the caller may approve or reject taskID now.
 func decide(cur realm, taskID string) (*PreApproval, *Grant, string) {
 	p := preByTask(taskID)
@@ -128,8 +142,7 @@ func decide(cur realm, taskID string) (*PreApproval, *Grant, string) {
 	}
 	leaf := mustGrant(p.GrantID)
 	root := mustGrant(leaf.Root)
-	// The agent never approves its own spending, even if named approver.
-	if !isMasterUser(cur, root.Approver) || cur.Previous().Address() == leaf.Agent {
+	if !isMasterUser(cur, root.Approver) || isGrantAgent(leaf, cur.Previous().Address()) {
 		return nil, nil, reasonUnauth
 	}
 	if p.State != prePending {
