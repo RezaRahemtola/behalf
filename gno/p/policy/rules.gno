@@ -21,7 +21,6 @@ type Rules struct {
 	Charge       []string // input order; realm payees allowed to pull via Charge; subset of Payees
 	NotBefore    int64
 	Expires      int64
-	Ref          string
 }
 
 // PeriodSeconds returns the window length in seconds, 0 for an unknown period.
@@ -61,9 +60,6 @@ func (m Rules) String() string {
 	add("period", m.Period)
 	addInt("period_budget", m.PeriodBudget)
 	addInt("recurrence", int64(m.Recurrence))
-	if m.Ref != "" {
-		add("ref", m.Ref)
-	}
 	addInt("sub_max", m.SubMax)
 	return strings.Join(parts, ";")
 }

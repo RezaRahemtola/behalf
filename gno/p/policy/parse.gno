@@ -11,7 +11,7 @@ const realmPrefix = "gno.land/r/"
 var knownKeys = map[string]bool{
 	"budget": true, "period": true, "period_budget": true, "recurrence": true,
 	"min": true, "max": true, "max_per_call": true, "payees": true,
-	"approve_above": true, "sub_max": true, "not_before": true, "expires": true, "ref": true,
+	"approve_above": true, "sub_max": true, "not_before": true, "expires": true,
 	"charge": true,
 }
 
@@ -43,20 +43,6 @@ func parseInt(key, v string) (int64, error) {
 		return 0, perr(key, "invalid integer")
 	}
 	return n, nil
-}
-
-func validRef(s string) bool {
-	if len(s) < 1 || len(s) > 64 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
-		if !ok {
-			return false
-		}
-	}
-	return true
 }
 
 // ValidPayee reports whether p is a g1 address or a gno.land/r/ realm path.
@@ -183,13 +169,6 @@ func Parse(s string) (Rules, error) {
 	r.Expires = ints["expires"]
 	if r.NotBefore != 0 && r.Expires != 0 && r.Expires <= r.NotBefore {
 		return r, perr("expires", "must be > not_before")
-	}
-
-	if v, ok := raw["ref"]; ok {
-		if !validRef(v) {
-			return r, perr("ref", "invalid")
-		}
-		r.Ref = v
 	}
 
 	pv, ok := raw["payees"]

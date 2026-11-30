@@ -30,9 +30,10 @@ type Request struct {
 }
 
 // Roll returns c moved to the fixed window containing now, resetting the
-// period counters when the window changed.
+// period counters when the window changed. An unknown period is one window
+// spanning all time, so period limits never reset.
 func (c Counters) Roll(m Rules, now int64) Counters {
-	start := now
+	var start int64
 	if n := PeriodSeconds(m.Period); n > 0 {
 		start = now - now%n
 	}
@@ -107,7 +108,8 @@ func Apply(m Rules, c Counters, amount, now int64) Counters {
 // touched only if at lies in the current window.
 func Release(c Counters, amount, at int64, m Rules) Counters {
 	c.Spent = floor0(c.Spent - amount)
-	if at >= c.PeriodStart && at < c.PeriodStart+PeriodSeconds(m.Period) {
+	n := PeriodSeconds(m.Period)
+	if at >= c.PeriodStart && (n == 0 || at < c.PeriodStart+n) {
 		c.PeriodSpent = floor0(c.PeriodSpent - amount)
 		if c.PeriodCount > 0 {
 			c.PeriodCount--

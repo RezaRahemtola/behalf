@@ -92,6 +92,21 @@ func TestRollAcrossDayBoundary(t *testing.T) {
 	uassert.True(t, s == c)
 }
 
+func TestUnknownPeriodFailsClosed(t *testing.T) {
+	m := Rules{Budget: 1000, PeriodBudget: 100, Recurrence: 2, Period: "", Payees: []string{addr1}}
+	var c Counters
+	c = Apply(m, c, 60, 5)
+	uassert.Equal(t, int64(0), c.PeriodStart)
+	// far later is still the same window: limits never reset
+	uassert.Equal(t, ReasonRecurrenceExceeded, Evaluate(m, c, Request{addr1, 50, 1000 * day}, false))
+	c = Apply(m, c, 10, 1000*day)
+	uassert.Equal(t, 2, c.PeriodCount)
+	uassert.Equal(t, ReasonRecurrenceExceeded, Evaluate(m, c, Request{addr1, 1, 2000 * day}, false))
+	c = Release(c, 10, 1000*day, m)
+	uassert.Equal(t, int64(60), c.PeriodSpent)
+	uassert.Equal(t, 1, c.PeriodCount)
+}
+
 func TestApply(t *testing.T) {
 	m := baseRules(t)
 	c := Apply(m, Counters{}, 1000, 10*day+7)
