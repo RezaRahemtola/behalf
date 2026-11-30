@@ -63,6 +63,7 @@ func TestMove(t *testing.T) {
 
 	err := s.Move("a", StateWorking, "again", 13)
 	uassert.Error(t, err)
+	task, _ = s.Get("a")
 	uassert.Equal(t, string(StateCompleted), string(task.State))
 	uassert.Equal(t, 3, len(task.History))
 
@@ -99,4 +100,43 @@ func TestListInsertionOrder(t *testing.T) {
 	uassert.Equal(t, 0, len(s.List(10, 5)))
 	uassert.Equal(t, 0, len(s.List(0, 0)))
 	uassert.Equal(t, 0, len(s.List(-1, 5)))
+}
+
+func TestSetArtifactTerminal(t *testing.T) {
+	s := NewStore()
+	s.Submit("a", "c", "p", "s", "", "", "", 0, 10)
+	urequire.NoError(t, s.Move("a", StateCompleted, "", 11))
+	uassert.Error(t, s.SetArtifact("a", "h", "u"))
+	task, _ := s.Get("a")
+	uassert.Equal(t, "", task.ArtifactHash)
+}
+
+func TestSetPayment(t *testing.T) {
+	s := NewStore()
+	s.Submit("a", "c", "p", "s", "", "", "", 0, 10)
+	urequire.NoError(t, s.SetPayment("a", "pay"))
+	task, _ := s.Get("a")
+	uassert.Equal(t, "pay", task.PaymentID)
+	uassert.Error(t, s.SetPayment("zz", "pay"))
+}
+
+func TestReturnedTasksAreCopies(t *testing.T) {
+	s := NewStore()
+	sub, _ := s.Submit("a", "c", "p", "s", "", "", "", 0, 10)
+	sub.State = StateCompleted
+	sub.History[0].Note = "x"
+	got, _ := s.Get("a")
+	uassert.Equal(t, string(StateSubmitted), string(got.State))
+	uassert.Equal(t, "", got.History[0].Note)
+	got.State = StateFailed
+	got.History = append(got.History, Event{State: StateFailed})
+	got.History[0].Note = "y"
+	l := s.List(0, 1)
+	l[0].State = StateFailed
+	l[0].History[0].Note = "z"
+	again, _ := s.Get("a")
+	uassert.Equal(t, string(StateSubmitted), string(again.State))
+	uassert.Equal(t, 1, len(again.History))
+	uassert.Equal(t, "", again.History[0].Note)
+	urequire.NoError(t, s.Move("a", StateWorking, "", 11))
 }

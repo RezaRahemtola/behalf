@@ -41,18 +41,33 @@ func (s *Store) Submit(id, client, provider, skill, contextID, inputHash, inputU
 	}
 	s.byID.Set(id, t)
 	s.order.Set(s.seq.Next().String(), id)
-	return t, nil
+	return t.clone(), nil
 }
 
+// Get returns a copy; mutating it never affects the store.
 func (s *Store) Get(id string) (*Task, bool) {
+	t, ok := s.get(id)
+	if !ok {
+		return nil, false
+	}
+	return t.clone(), true
+}
+
+func (s *Store) get(id string) (*Task, bool) {
 	t, ok := s.byID.Get(id).(*Task)
 	return t, ok
+}
+
+func (t *Task) clone() *Task {
+	c := *t
+	c.History = append([]Event(nil), t.History...)
+	return &c
 }
 
 // Move applies a legal transition, records the note as status message and
 // history entry. On error the task is unchanged.
 func (s *Store) Move(id string, to State, note string, now int64) error {
-	t, ok := s.Get(id)
+	t, ok := s.get(id)
 	if !ok {
 		return errors.New("task not found: " + id)
 	}
@@ -65,25 +80,38 @@ func (s *Store) Move(id string, to State, note string, now int64) error {
 	return nil
 }
 
+// SetArtifact fails once the task is terminal.
 func (s *Store) SetArtifact(id, hash, uri string) error {
-	t, ok := s.Get(id)
+	t, ok := s.get(id)
 	if !ok {
 		return errors.New("task not found: " + id)
+	}
+	if t.State.Terminal() {
+		return errors.New("task is terminal: " + id)
 	}
 	t.ArtifactHash = hash
 	t.ArtifactURI = uri
 	return nil
 }
 
-// List returns up to limit tasks in insertion order starting at offset.
+func (s *Store) SetPayment(id, paymentID string) error {
+	t, ok := s.get(id)
+	if !ok {
+		return errors.New("task not found: " + id)
+	}
+	t.PaymentID = paymentID
+	return nil
+}
+
+// List returns copies up to limit tasks in insertion order starting at offset.
 func (s *Store) List(offset, limit int) []*Task {
 	out := []*Task{}
 	if offset < 0 || limit <= 0 {
 		return out
 	}
 	s.order.IterateByOffset(offset, limit, func(_ string, v any) bool {
-		if t, ok := s.Get(v.(string)); ok {
-			out = append(out, t)
+		if t, ok := s.get(v.(string)); ok {
+			out = append(out, t.clone())
 		}
 		return false
 	})

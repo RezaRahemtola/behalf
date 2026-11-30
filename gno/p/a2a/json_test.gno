@@ -1,6 +1,7 @@
 package a2a
 
 import (
+	"strings"
 	"testing"
 
 	"gno.land/p/nt/uassert/v0"
@@ -19,10 +20,10 @@ func TestTaskJSONGolden(t *testing.T) {
 func TestTaskJSONCompleted(t *testing.T) {
 	s := NewStore()
 	s.Submit("t-1", "g1c", "g1p", "echo", "ctx1", "hash1", "ipfs://in", 5, 1234567890)
-	urequire.NoError(t, s.Move("t-1", StateCompleted, "done", 1234567891))
 	urequire.NoError(t, s.SetArtifact("t-1", "ah", "ipfs://out"))
+	urequire.NoError(t, s.Move("t-1", StateCompleted, "done", 1234567891))
+	urequire.NoError(t, s.SetPayment("t-1", "pay-1"))
 	task, _ := s.Get("t-1")
-	task.PaymentID = "pay-1"
 	want := `{"id":"t-1","contextId":"ctx1","status":{"state":"TASK_STATE_COMPLETED","timestamp":"2009-02-13T23:31:31Z","message":"done"},"artifacts":[{"artifactId":"t-1-artifact","parts":[{"kind":"text","text":"ipfs://out"}],"metadata":{"hash":"ah"}}],"history":[{"state":"TASK_STATE_SUBMITTED","timestamp":"2009-02-13T23:31:30Z","note":""},{"state":"TASK_STATE_COMPLETED","timestamp":"2009-02-13T23:31:31Z","note":"done"}],"metadata":{"gno":{"client":"g1c","provider":"g1p","skill":"echo","inputHash":"hash1","inputURI":"ipfs://in","paymentId":"pay-1","deadline":5}}}`
 	uassert.Equal(t, want, task.JSON())
 }
@@ -30,6 +31,8 @@ func TestTaskJSONCompleted(t *testing.T) {
 func TestEscape(t *testing.T) {
 	uassert.Equal(t, `"a\"b\\c\nd\re\tf\u0001"`, quote("a\"b\\c\nd\re\tf\x01"))
 	uassert.Equal(t, `""`, quote(""))
+	uassert.Equal(t, `"\u0008\u000c\u001f"`, quote("\b\f\x1f"))
+	uassert.Equal(t, "\"h\u00e9llo \u4e16\u754c\"", quote("h\u00e9llo \u4e16\u754c"))
 }
 
 func TestTaskJSONEscapes(t *testing.T) {
@@ -37,17 +40,8 @@ func TestTaskJSONEscapes(t *testing.T) {
 	s.Submit("t-1", "c", "p", "s", "x\"y", "", "line1\nline2", 0, 0)
 	task, _ := s.Get("t-1")
 	j := task.JSON()
-	uassert.True(t, contains(j, `"contextId":"x\"y"`))
-	uassert.True(t, contains(j, `"inputURI":"line1\nline2"`))
-}
-
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
+	uassert.True(t, strings.Contains(j, `"contextId":"x\"y"`))
+	uassert.True(t, strings.Contains(j, `"inputURI":"line1\nline2"`))
 }
 
 func TestCardJSONGolden(t *testing.T) {
