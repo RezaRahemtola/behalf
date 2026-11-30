@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,11 +14,11 @@ const myPath = "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/bot/v0"
 func TestRegisterUserAndRealm(cur realm, t *testing.T) {
 	alice := testutils.TestAddress("alice")
 	testing.SetRealm(testing.NewUserRealm(alice))
-	id := Register(cross(cur), "Alice", "ipfs://c", "repo@sha1", "a2a=https://x/a,mcp=https://x/m")
+	id := Register(cross(cur), "Alice", "https://c", "repo@sha1", "a2a=https://x/a,mcp=https://x/m")
 	uassert.Equal(t, alice.String(), id)
 
 	testing.SetRealm(testing.NewCodeRealm(myPath))
-	id = Register(cross(cur), "Bot", "ipfs://c", "repo@sha1", "a2a=https://b/a?x=1")
+	id = Register(cross(cur), "Bot", "https://c", "repo@sha1", "a2a=https://b/a?x=1")
 	uassert.Equal(t, myPath, id)
 	uassert.True(t, strings.Contains(Stats(myPath), `"registered":true`))
 	uassert.True(t, strings.Contains(Render(""), "Bot"))
@@ -26,13 +27,13 @@ func TestRegisterUserAndRealm(cur realm, t *testing.T) {
 func TestResetOnNewSha(cur realm, t *testing.T) {
 	p := "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/reset/v0"
 	testing.SetRealm(testing.NewCodeRealm(p))
-	Register(cross(cur), "R", "c", "s1", "")
+	Register(cross(cur), "R", "https://c", "s1", "")
 	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
 	Record(cross(cur), p, "captured", "g1x", 50)
 	testing.SetRealm(testing.NewCodeRealm(p))
-	Register(cross(cur), "R2", "c", "s1", "")
+	Register(cross(cur), "R2", "https://c", "s1", "")
 	uassert.True(t, strings.Contains(Stats(p), `"volume":50`))
-	Register(cross(cur), "R2", "c", "s2", "")
+	Register(cross(cur), "R2", "https://c", "s2", "")
 	s := Stats(p)
 	uassert.True(t, strings.Contains(s, `"volume":0`))
 	uassert.True(t, strings.Contains(s, `"resets":1`))
@@ -42,8 +43,60 @@ func TestResetOnNewSha(cur realm, t *testing.T) {
 func TestBadServices(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewCodeRealm(myPath))
 	for _, bad := range []string{"a", "a=", "=b", "a=b,", "a=b,a=c", "a= b", "a=b, c=d"} {
-		uassert.AbortsContains(t, cur, "agents: ", func() { Register(cross(cur), "n", "c", "s", bad) })
+		uassert.AbortsContains(t, cur, "agents: ", func() { Register(cross(cur), "n", "https://c", "s", bad) })
 	}
+}
+
+func TestInvalidInputs(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewCodeRealm(myPath))
+	long := strings.Repeat("a", 300)
+	cases := []struct{ name, card, repo, svc, msg string }{
+		{"", "", "r", "", "agents: invalid name"},
+		{"n\nx", "", "r", "", "agents: invalid name"},
+		{strings.Repeat("n", 65), "", "r", "", "agents: invalid name"},
+		{"n", "", "", "", "agents: invalid repoAtSha"},
+		{"n", "", "r`x", "", "agents: invalid repoAtSha"},
+		{"n", "", "r x", "", "agents: invalid repoAtSha"},
+		{"n", "", "r\n#h", "", "agents: invalid repoAtSha"},
+		{"n", "javascript:alert(1)", "r", "", "agents: invalid cardURI"},
+		{"n", "https://a b", "r", "", "agents: invalid cardURI"},
+		{"n", "https://" + long, "r", "", "agents: invalid cardURI"},
+		{"n", "", "r", "A=https://x", "agents: invalid service name"},
+		{"n", "", "r", "a=ftp://x", "agents: invalid service endpoint"},
+		{"n", "", "r", "a=https://x\ny", "agents: invalid service endpoint"},
+		{"n", "", "r", "a=https://x,", "agents: invalid services"},
+		{"n", "", "r", "a=https://x,a=https://y", "agents: duplicate service: a"},
+		{"n", "", "r", "a1=gno.land/r/x,a2=gno.land/r/x,a3=gno.land/r/x,a4=gno.land/r/x,a5=gno.land/r/x,a6=gno.land/r/x,a7=gno.land/r/x,a8=gno.land/r/x,a9=gno.land/r/x", "agents: invalid services"},
+	}
+	for _, c := range cases {
+		uassert.AbortsWithMessage(t, cur, c.msg, func() { Register(cross(cur), c.name, c.card, c.repo, c.svc) })
+	}
+	Register(cross(cur), "Fine Name", "gno.land/r/x", "a/b@c.d:e_f-1", "a-1=gno.land/r/x")
+}
+
+func TestCellEscape(cur realm, t *testing.T) {
+	uassert.Equal(t, "\\[a\\]\\(b\\)\\<c\\>\\`d\\|e f", cell("[a](b)<c>`d|e\nf"))
+}
+
+func TestPagination(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	for i := 0; i < 45; i++ {
+		Record(cross(cur), "gno.land/r/pg/a"+strconv.Itoa(1000+i), "voided", "", 0)
+	}
+	total := agents.Size()
+	rows := func(s string) int { return strings.Count(s, "\n| ") - 1 }
+	p1, p2, p3 := Render(""), Render("?page=2"), Render("?page=3")
+	uassert.Equal(t, 20, rows(p1))
+	uassert.True(t, strings.Contains(p1, "[next page](?page=2)"))
+	uassert.Equal(t, 20, rows(p2))
+	uassert.True(t, strings.Contains(p2, "(?page=3)"))
+	want := total - 40
+	if want > 20 {
+		want = 20
+	}
+	uassert.Equal(t, want, rows(p3))
+	uassert.Equal(t, rows(Render("?page=1")), 20)
+	uassert.Equal(t, 0, rows(Render("?page=99")))
 }
 
 func TestRecordUnauthorized(cur realm, t *testing.T) {
@@ -71,13 +124,14 @@ func TestRecordEvents(cur realm, t *testing.T) {
 	uassert.Equal(t, want, Stats(id))
 	uassert.Equal(t, "{}", Stats("nobody"))
 	uassert.AbortsWithMessage(t, cur, "agents: unknown event: nope", func() { Record(cross(cur), id, "nope", "", 0) })
+	uassert.AbortsWithMessage(t, cur, "agents: unknown event: denied", func() { Record(cross(cur), id, "denied", "", 0) })
 	uassert.AbortsWithMessage(t, cur, "agents: unknown denial reason: denied:bogus", func() { Record(cross(cur), id, "denied:bogus", "", 0) })
 }
 
 func TestRegistrationJSON(cur realm, t *testing.T) {
 	p := "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/reg/v0"
 	testing.SetRealm(testing.NewCodeRealm(p))
-	Register(cross(cur), `Q"uote`, "c", "repo@abc", "a2a=https://h/a,mcp=https://h/m")
+	Register(cross(cur), `Q"uote`, "https://c", "repo@abc", "a2a=https://h/a,mcp=https://h/m")
 	want := `{"type":"https://eips.ethereum.org/EIPS/eip-8004#registration-v1","name":"Q\"uote","description":"Behalf agent ` + p + ` built from repo@abc","services":[{"name":"a2a","endpoint":"https://h/a"},{"name":"mcp","endpoint":"https://h/m"}],"x402Support":true,"active":true,"registrations":[]}`
 	uassert.Equal(t, want, Render(p+"/registration.json"))
 	uassert.Equal(t, "agent not found", Render("nope/registration.json"))

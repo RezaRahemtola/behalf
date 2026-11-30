@@ -36,14 +36,36 @@ func quote(s string) string {
 }
 
 func cell(s string) string {
-	s = strings.ReplaceAll(s, "|", "\\|")
-	s = strings.ReplaceAll(s, "\n", " ")
-	return strings.ReplaceAll(s, "\r", " ")
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '|', '[', ']', '(', ')', '<', '>', '`', '\\':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case '\n', '\r':
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
+const pageSize = 20
+
 func Render(path string) string {
+	page := 1
+	if i := strings.Index(path, "?"); i >= 0 {
+		q := path[i+1:]
+		path = path[:i]
+		if strings.HasPrefix(q, "page=") {
+			if n, err := strconv.Atoi(q[5:]); err == nil && n > 1 {
+				page = n
+			}
+		}
+	}
 	if path == "" {
-		return renderList()
+		return renderList(page)
 	}
 	const suffix = "/registration.json"
 	if strings.HasSuffix(path, suffix) {
@@ -58,16 +80,29 @@ func Render(path string) string {
 	return "agent not found"
 }
 
-func renderList() string {
+func renderList(page int) string {
 	var b strings.Builder
 	b.WriteString("# Agents\n\n| id | name | actions | volume (ugnot) | refusals |\n|---|---|---|---|---|\n")
+	skip := (page - 1) * pageSize
+	shown, more := 0, false
 	agents.Iterate("", "", func(k string, v any) bool {
+		if skip > 0 {
+			skip--
+			return false
+		}
+		if shown == pageSize {
+			more = true
+			return true
+		}
+		shown++
 		a := v.(*agent)
-		b.WriteString("| [" + cell(a.id) + "](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0:" + a.id + ") | " +
-			cell(a.name) + " | " + strconv.Itoa(a.actions) + " | " +
+		b.WriteString("| " + cell(a.id) + " | " + cell(a.name) + " | " + strconv.Itoa(a.actions) + " | " +
 			strconv.FormatInt(a.volume, 10) + " | " + strconv.Itoa(a.denied) + " |\n")
 		return false
 	})
+	if more {
+		b.WriteString("\n[next page](?page=" + strconv.Itoa(page+1) + ")\n")
+	}
 	return b.String()
 }
 

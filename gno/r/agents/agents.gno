@@ -49,6 +49,11 @@ func Register(cur realm, name, cardURI, repoAtSha, services string) string {
 	if prev.IsUser() {
 		id = prev.Address().String()
 	}
+	checkText(name, 1, 64, "name")
+	checkRepo(repoAtSha)
+	if cardURI != "" {
+		checkURI(cardURI, "cardURI")
+	}
 	parseServices(services)
 	a := get(id)
 	if a == nil {
@@ -64,6 +69,47 @@ func Register(cur realm, name, cardURI, repoAtSha, services string) string {
 	return id
 }
 
+const maxServices = 8
+
+func hasControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func checkText(s string, min, max int, field string) {
+	if len(s) < min || len(s) > max || hasControl(s) {
+		panic("agents: invalid " + field)
+	}
+}
+
+func inSet(s, extra string, upper bool) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (upper && c >= 'A' && c <= 'Z') || strings.IndexByte(extra, c) >= 0 {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func checkRepo(s string) {
+	if len(s) < 1 || len(s) > 128 || !inSet(s, "._:/@-", true) {
+		panic("agents: invalid repoAtSha")
+	}
+}
+
+func checkURI(s, field string) {
+	if len(s) < 1 || len(s) > 256 || strings.ContainsAny(s, " \x7f") || hasControl(s) ||
+		!(strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "gno.land/")) {
+		panic("agents: invalid " + field)
+	}
+}
+
 // parseServices panics on malformed input; empty string means no services.
 func parseServices(s string) []service {
 	if s == "" {
@@ -73,15 +119,22 @@ func parseServices(s string) []service {
 	seen := map[string]bool{}
 	for _, p := range strings.Split(s, ",") {
 		i := strings.Index(p, "=")
-		if i <= 0 || i == len(p)-1 || strings.ContainsAny(p, " \t\r\n") {
-			panic("agents: bad services entry: " + p)
+		if i <= 0 || i == len(p)-1 {
+			panic("agents: invalid services")
 		}
-		n := p[:i]
+		n, e := p[:i], p[i+1:]
+		if len(n) > 32 || !inSet(n, "_-", false) {
+			panic("agents: invalid service name")
+		}
+		checkURI(e, "service endpoint")
 		if seen[n] {
 			panic("agents: duplicate service: " + n)
 		}
 		seen[n] = true
-		out = append(out, service{n, p[i+1:]})
+		out = append(out, service{n, e})
+		if len(out) > maxServices {
+			panic("agents: invalid services")
+		}
 	}
 	return out
 }
@@ -107,10 +160,10 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		if ri < 0 {
 			panic("agents: unknown denial reason: " + event)
 		}
-		event = "denied"
+		event = "deny"
 	}
 	switch event {
-	case "captured", "voided", "reclaimed", "denied", "approved", "rejected", "delegated":
+	case "captured", "voided", "reclaimed", "deny", "approved", "rejected", "delegated":
 	default:
 		panic("agents: unknown event: " + event)
 	}
@@ -134,7 +187,7 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		a.rejected++
 	case "delegated":
 		a.delegated++
-	case "denied":
+	case "deny":
 		a.denied++
 		a.byReason[ri]++
 	}
