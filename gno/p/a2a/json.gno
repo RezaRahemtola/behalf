@@ -1,0 +1,89 @@
+package a2a
+
+import (
+	"strconv"
+	"strings"
+	"time"
+)
+
+const hexDigits = "0123456789abcdef"
+
+// quote returns s as a JSON string literal.
+func quote(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '"':
+			b.WriteString(`\"`)
+		case c == '\\':
+			b.WriteString(`\\`)
+		case c == '\n':
+			b.WriteString(`\n`)
+		case c == '\r':
+			b.WriteString(`\r`)
+		case c == '\t':
+			b.WriteString(`\t`)
+		case c < 0x20:
+			b.WriteString(`\u00`)
+			b.WriteByte(hexDigits[c>>4])
+			b.WriteByte(hexDigits[c&0xf])
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func rfc3339(unix int64) string {
+	return time.Unix(unix, 0).UTC().Format(time.RFC3339)
+}
+
+func quoteList(items []string) string {
+	parts := make([]string, len(items))
+	for i, it := range items {
+		parts[i] = quote(it)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// JSON renders the task in A2A v1 shape; Behalf fields live in metadata.gno.
+func (t *Task) JSON() string {
+	last := Event{At: 0}
+	if n := len(t.History); n > 0 {
+		last = t.History[n-1]
+	}
+	var b strings.Builder
+	b.WriteString(`{"id":` + quote(t.ID))
+	b.WriteString(`,"contextId":` + quote(t.ContextID))
+	b.WriteString(`,"status":{"state":` + quote(string(t.State)))
+	b.WriteString(`,"timestamp":` + quote(rfc3339(last.At)))
+	if t.Message != "" {
+		b.WriteString(`,"message":` + quote(t.Message))
+	}
+	b.WriteString(`},"artifacts":[`)
+	if t.ArtifactURI != "" || t.ArtifactHash != "" {
+		b.WriteString(`{"artifactId":` + quote(t.ID+"-artifact"))
+		b.WriteString(`,"parts":[{"kind":"text","text":` + quote(t.ArtifactURI) + `}]`)
+		b.WriteString(`,"metadata":{"hash":` + quote(t.ArtifactHash) + `}}`)
+	}
+	b.WriteString(`],"history":[`)
+	for i, e := range t.History {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{"state":` + quote(string(e.State)))
+		b.WriteString(`,"timestamp":` + quote(rfc3339(e.At)))
+		b.WriteString(`,"note":` + quote(e.Note) + `}`)
+	}
+	b.WriteString(`],"metadata":{"gno":{"client":` + quote(t.Client))
+	b.WriteString(`,"provider":` + quote(t.Provider))
+	b.WriteString(`,"skill":` + quote(t.Skill))
+	b.WriteString(`,"inputHash":` + quote(t.InputHash))
+	b.WriteString(`,"inputURI":` + quote(t.InputURI))
+	b.WriteString(`,"paymentId":` + quote(t.PaymentID))
+	b.WriteString(`,"deadline":` + strconv.FormatInt(t.Deadline, 10) + `}}}`)
+	return b.String()
+}
