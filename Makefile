@@ -1,0 +1,22 @@
+ROOT := $(abspath .)
+GNO_SRC := $(ROOT)/.cache/gno
+GNO := $(ROOT)/.cache/bin/gno
+EX := $(GNO_SRC)/examples/gno.land
+NT_DEPS := avl seqid ufmt uassert urequire testutils cford32 bptree
+
+# gno workspace discovery does not follow directory symlinks; deps are copied.
+.PHONY: deps test
+deps:
+	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
+	@test -x $(GNO) || (cd .cache/gno && GOTOOLCHAIN=auto GOBIN=$(ROOT)/.cache/bin go install ./gnovm/cmd/gno)
+	@rm -rf gno/deps && mkdir -p gno/deps/p/nt gno/deps/p/moul gno/deps/p/onbloc gno/deps/r/sys gno/deps/r/gov
+	@for p in $(NT_DEPS); do cp -R $(EX)/p/nt/$$p gno/deps/p/nt/$$p; done
+	@cp -R $(EX)/p/onbloc/diff gno/deps/p/onbloc/diff
+	@cp -R $(EX)/p/moul/addrset gno/deps/p/moul/addrset
+	@cp -R $(EX)/r/gov/dao gno/deps/r/gov/dao
+	@cp -R $(EX)/p/moul/txlink gno/deps/p/moul/txlink
+	@cp -R $(EX)/r/sys/users gno/deps/r/sys/users
+	@cp -R $(EX)/r/sys/namereg gno/deps/r/sys/namereg
+
+test:
+	cd gno && GNOHOME=$(ROOT)/.cache/gnohome $(GNO) test ./p/... ./r/...

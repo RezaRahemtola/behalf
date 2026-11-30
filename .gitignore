@@ -1,0 +1,5 @@
+.cache/
+.superpowers/
+docs/
+.playwright-mcp/
+gno/deps/
