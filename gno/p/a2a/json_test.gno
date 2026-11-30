@@ -35,6 +35,14 @@ func TestEscape(t *testing.T) {
 	uassert.Equal(t, "\"h\u00e9llo \u4e16\u754c\"", quote("h\u00e9llo \u4e16\u754c"))
 }
 
+func TestEscapeInvalidUTF8(t *testing.T) {
+	uassert.Equal(t, "\"a\ufffdb\"", quote("a\xffb"))
+	uassert.Equal(t, "\"\ufffd\ufffd(\"", quote("\x80\xc3("))
+	// truncated multi-byte sequence followed by a valid rune
+	uassert.Equal(t, "\"\ufffd\u00e9\"", quote("\xe4\u00e9"))
+	uassert.Equal(t, "\"\u4e16\"", quote("\u4e16"))
+}
+
 func TestTaskJSONEscapes(t *testing.T) {
 	s := NewStore()
 	s.Submit("t-1", "c", "p", "s", "x\"y", "", "line1\nline2", 0, 0)

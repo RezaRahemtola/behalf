@@ -4,16 +4,27 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const hexDigits = "0123456789abcdef"
 
-// quote returns s as a JSON string literal.
+// quote returns s as a JSON string literal; invalid UTF-8 becomes U+FFFD.
 func quote(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(s); {
 		c := s[i]
+		if c >= utf8.RuneSelf {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size == 1 {
+				b.WriteString("\ufffd")
+			} else {
+				b.WriteString(s[i : i+size])
+			}
+			i += size
+			continue
+		}
 		switch {
 		case c == '"':
 			b.WriteString(`\"`)
@@ -32,6 +43,7 @@ func quote(s string) string {
 		default:
 			b.WriteByte(c)
 		}
+		i++
 	}
 	b.WriteByte('"')
 	return b.String()
