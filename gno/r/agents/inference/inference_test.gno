@@ -210,6 +210,21 @@ func TestSetOperator(cur realm, t *testing.T) {
 	uassert.Equal(t, opAddr, operator)
 }
 
+func TestSetOperatorRejectsSession(cur realm, t *testing.T) {
+	op2 := testutils.TestAddress("inf-op2")
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	old := sessionInfo
+	sessionInfo = func() (address, int64, []string, bool) { return client, 0, nil, true }
+	defer func() { sessionInfo = old }()
+	uassert.Equal(t, "unauthorized", SetOperator(cross(cur), op2))
+	uassert.Equal(t, opAddr, operator)
+	sessionInfo = old
+	uassert.Equal(t, "ok", SetOperator(cross(cur), op2))
+	uassert.Equal(t, op2, operator)
+	operator = opAddr
+}
+
 // Balances reset between tests while r/behalf's escrow persists, so every
 // scenario that opens a grant runs inside one test.
 func TestSettlement(cur realm, t *testing.T) {

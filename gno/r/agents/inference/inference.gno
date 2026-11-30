@@ -6,6 +6,7 @@ package inference
 import (
 	"chain"
 	"chain/banker"
+	"chain/runtime"
 	"chain/runtime/unsafe"
 	"strconv"
 	"time"
@@ -35,6 +36,9 @@ var (
 	taskHold avl.Tree // task id -> hold id (uint64)
 )
 
+// sessionInfo is replaced by tests.
+var sessionInfo = runtime.GetSessionInfo
+
 func init(cur realm) {
 	operator = unsafe.OriginCaller()
 	agents.Register(cross(cur), "inference", "", "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
@@ -50,9 +54,10 @@ func callerID(cur realm) string {
 }
 
 // SetOperator hands the operator role to addr. Current operator only, by a
-// direct call.
+// direct non-session call: a session key must not be able to transfer the role.
 func SetOperator(cur realm, addr address) string {
-	if !isOperator(cur) {
+	_, _, _, isSession := sessionInfo()
+	if isSession || !isOperator(cur) {
 		return "unauthorized"
 	}
 	if !addr.IsValid() {
