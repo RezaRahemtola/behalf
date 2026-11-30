@@ -1,11 +1,13 @@
 ROOT := $(abspath .)
 GNO_SRC := $(ROOT)/.cache/gno
 GNO := $(ROOT)/.cache/bin/gno
+GNODEV := $(ROOT)/.cache/bin/gnodev
+GNOKEY := $(ROOT)/.cache/bin/gnokey
 EX := $(GNO_SRC)/examples/gno.land
 NT_DEPS := avl seqid ufmt uassert urequire testutils cford32 bptree
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
-.PHONY: deps test itest
+.PHONY: deps test itest tools dev
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
 	@test -x $(GNO) || (cd .cache/gno && GOTOOLCHAIN=auto GOBIN=$(ROOT)/.cache/bin go install ./gnovm/cmd/gno)
@@ -27,3 +29,16 @@ test: deps
 
 itest: deps
 	cd tests/integration && GOTOOLCHAIN=auto go test -count=1 ./...
+
+tools: deps
+	@test -x $(GNOKEY) || (cd .cache/gno && GOTOOLCHAIN=auto GOBIN=$(ROOT)/.cache/bin go install ./gno.land/cmd/gnokey)
+	@test -x $(GNODEV) || (cd .cache/gno/contribs/gnodev && GOTOOLCHAIN=auto GOBIN=$(ROOT)/.cache/bin go install .)
+
+# gnodev premines every key in -home: scripts/dev-seed.sh keeps its keys in
+# another keybase so session keys stay account-less addresses. Without empty
+# blocks, a tx after an idle period gets the previous block's time, which
+# skews deadline and expiry checks.
+dev: tools
+	@mkdir -p .cache/gnodev-home
+	cd gno && GNOROOT=$(GNO_SRC) $(GNODEV) local -home $(ROOT)/.cache/gnodev-home \
+		-chain-id dev -empty-blocks -node-rpc-listener 127.0.0.1:26657 -web-listener 127.0.0.1:8888
