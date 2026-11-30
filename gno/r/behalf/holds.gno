@@ -345,3 +345,13 @@ func GetHold(id uint64) string {
 		`","state":"` + h.State +
 		`","at":` + i(h.At) + `}`
 }
+
+// HoldInfo is the typed form of GetHold for realm callers; ok is false for an
+// unknown hold.
+func HoldInfo(id uint64) (grant uint64, payee string, amount int64, paymentID string, state string, ok bool) {
+	h := getHold(id)
+	if h == nil {
+		return 0, "", 0, "", "", false
+	}
+	return h.GrantID, h.Payee, h.Amount, h.PaymentID, h.State, true
+}

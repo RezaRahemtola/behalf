@@ -389,3 +389,18 @@ func TestHoldBadInput(cur realm, t *testing.T) {
 	hid(t, Authorize(cross(cur), root, p, 10, strings.Repeat("A", 64), now()+30*86400, "Az09_.:-"))
 	hid(t, Authorize(cross(cur), root, p, 10, "aZ0_.:-", now()+1, ""))
 }
+
+func TestHoldInfo(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("h-ag-info")
+	root := openFor(cur, ag, "account", rules(""), 1000)
+	id := hid(t, auth(cur, ag, root, payee.String(), 120, "pay-info"))
+	g, p, a, pid, st, ok := HoldInfo(id)
+	uassert.True(t, ok)
+	uassert.Equal(t, root, g)
+	uassert.Equal(t, payee.String(), p)
+	uassert.Equal(t, int64(120), a)
+	uassert.Equal(t, "pay-info", pid)
+	uassert.Equal(t, "held", st)
+	_, _, _, _, _, ok = HoldInfo(999999)
+	uassert.False(t, ok)
+}
