@@ -59,6 +59,7 @@ func TestScripts(t *testing.T) {
 		"eq":      eqCmd,
 		"txcost":  txcostCmd,
 		"sleep":   sleepCmd,
+		"expand":  expandCmd,
 	}
 	require.NoError(t, integration.SetupGnolandTestscript(t, &p))
 	testscript.Run(t, p)
@@ -245,4 +246,14 @@ func sleepCmd(ts *testscript.TestScript, neg bool, args []string) {
 	d, err := time.ParseDuration(args[0])
 	ts.Check(err)
 	time.Sleep(d)
+}
+
+// expand SRC DST writes SRC to DST with $VAR and ${VAR} replaced from the
+// script environment.
+func expandCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 2 {
+		ts.Fatalf("usage: expand SRC DST")
+	}
+	out := os.Expand(ts.ReadFile(args[0]), ts.Getenv)
+	ts.Check(os.WriteFile(ts.MkAbs(args[1]), []byte(out), 0o644))
 }

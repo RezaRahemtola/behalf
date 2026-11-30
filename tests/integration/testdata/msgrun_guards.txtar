@@ -1,0 +1,108 @@
+# MsgRun: scripts run as the signer but from an ephemeral realm (IsUser, not IsUserCall).
+
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/nt/seqid/v0
+loadpkg gno.land/p/moul/txlink/v0
+loadpkg gno.land/p/$NS/a2a/v0 $WORK/gno/p/a2a
+loadpkg gno.land/p/$NS/policy/v0 $WORK/gno/p/policy
+loadpkg $AGENTS $WORK/gno/r/agents
+loadpkg $BEHALF $WORK/gno/r/behalf
+
+adduser alice
+adduser bob
+adduser bot
+addkey agent
+
+gnoland start
+
+# OpenGrant from MsgRun with -send: OriginSend reports coins the realm never got.
+! gnokey maketx run -send 1000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice $WORK/run/open.gno
+stderr 'behalf: must be called directly by the owner'
+gnokey query vm/qrender --data $BEHALF':'
+stdout 'Grants: 0'
+
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $bot_user_addr -args account -args 'budget=2000000;max_per_call=1000000;approve_above=500000;payees='$bob_user_addr -args '' -args 0 -send 2000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(1 uint64\)'
+capture REALM '"to":"(g1[a-z0-9]+)","coins":\[\{"denom":"ugnot","amount":2000000\}\]'
+
+# Withdraw from MsgRun: refused even for the owner.
+! gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice $WORK/run/withdraw.gno
+stderr 'behalf: unauthorized'
+gnokey query bank/balances/$REALM
+stdout '"2000000ugnot"'
+
+# Charge from MsgRun: a run script is a user, never a payee realm.
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bot $WORK/run/charge.gno
+stdout 'charge=unauthorized'
+
+expand run/authorize.gno authorize.gno
+
+# Authorize from MsgRun by an account agent: the signer is the agent, so it is accepted.
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bot $WORK/authorize.gno
+stdout 'authorize=ok:1'
+stdout 'big=needs_approval:'
+capture TASK 'big=needs_approval:(\S+)'
+
+# Approve from MsgRun: refused even for the approver.
+expand run/approve.gno approve.gno
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice $WORK/approve.gno
+stdout 'approve=unauthorized'
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TASK -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("ok" string\)'
+
+# A third party's MsgRun is not the agent.
+gnokey maketx run -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob $WORK/authorize.gno
+stdout 'authorize=unauthorized'
+
+# A session without vm/run in AllowPaths cannot send MsgRun at all.
+gnokey maketx session create -pubkey $agent_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 1h -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+stdout OK!
+! gnokey maketx run -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent $WORK/authorize.gno
+stderr 'session not allowed'
+
+-- run/open.gno --
+package main
+
+import behalf "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+
+func main(cur realm) {
+	println(behalf.OpenGrant(cross(cur), address("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"), "account", "budget=1000000;payees=g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5", address(""), 0))
+}
+-- run/withdraw.gno --
+package main
+
+import behalf "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+
+func main(cur realm) {
+	behalf.Withdraw(cross(cur), 1, 1000000)
+}
+-- run/charge.gno --
+package main
+
+import behalf "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+
+func main(cur realm) {
+	println("charge=" + behalf.Charge(cross(cur), 1, 100000, "x"))
+}
+-- run/authorize.gno --
+package main
+
+import (
+	"time"
+
+	behalf "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+)
+
+func main(cur realm) {
+	dl := time.Now().Unix() + 3600
+	println("authorize=" + behalf.Authorize(cross(cur), 1, "${bob_user_addr}", 100000, "run-1", dl, ""))
+	println("big=" + behalf.Authorize(cross(cur), 1, "${bob_user_addr}", 800000, "run-big", dl, ""))
+}
+-- run/approve.gno --
+package main
+
+import behalf "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+
+func main(cur realm) {
+	println("approve=" + behalf.Approve(cross(cur), "${TASK}"))
+}

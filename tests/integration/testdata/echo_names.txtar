@@ -1,0 +1,82 @@
+# Realm agents: echo task states and names lookups over r/sys/users + r/sys/namereg.
+
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/nt/seqid/v0
+loadpkg gno.land/p/moul/txlink/v0
+loadpkg gno.land/r/sys/namereg/v0
+loadpkg gno.land/p/$NS/a2a/v0 $WORK/gno/p/a2a
+loadpkg $AGENTS $WORK/gno/r/agents
+loadpkg $ECHO $WORK/gno/r/agents/echo
+loadpkg $NAMES $WORK/gno/r/agents/names
+
+adduser alice
+adduser bob
+
+gnoland start
+
+# Both agents registered themselves from init.
+gnokey query vm/qeval --data "$AGENTS.Stats(\"$ECHO\")"
+stdout '\\"registered\\":true'
+gnokey query vm/qeval --data "$AGENTS.Stats(\"$NAMES\")"
+stdout '\\"registered\\":true'
+gnokey query vm/qeval --data $ECHO'.AgentCard()'
+stdout '\\"name\\":\\"echo\\"'
+
+# echo: complete, fail, reject.
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-1 -args echo -args ctx -args hello -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\\"state\\":\\"TASK_STATE_COMPLETED\\"'
+stdout 'data:text/plain,hello'
+gasline Echo-SubmitTask
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-2 -args echo -args ctx -args fail-now -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\\"state\\":\\"TASK_STATE_FAILED\\"'
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-3 -args echo -args ctx -args reject-me -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\\"state\\":\\"TASK_STATE_REJECTED\\"'
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-1 -args echo -args ctx -args again -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("bad_state" string\)'
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-9 -args nope -args ctx -args x -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("bad_request" string\)'
+
+# echo: input required, continued by the same client only.
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-4 -args echo -args ctx -args input-please -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\\"state\\":\\"TASK_STATE_INPUT_REQUIRED\\"'
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-4 -args echo -args ctx -args more -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\("unauthorized" string\)'
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-4 -args echo -args other-ctx -args more -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("bad_state" string\)'
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-4 -args echo -args ctx -args more -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\\"state\\":\\"TASK_STATE_COMPLETED\\"'
+stdout 'data:text/plain,more'
+
+# echo: cancel.
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-5 -args echo -args ctx -args input-wait -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+gnokey maketx call -pkgpath $ECHO -func CancelTask -args e-5 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\("unauthorized" string\)'
+gnokey maketx call -pkgpath $ECHO -func CancelTask -args e-5 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\\"state\\":\\"TASK_STATE_CANCELED\\"'
+gnokey maketx call -pkgpath $ECHO -func CancelTask -args e-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("bad_state" string\)'
+gnokey query vm/qeval --data "$ECHO.GetTaskStatus(\"e-2\")"
+stdout 'TASK_STATE_FAILED'
+gnokey query vm/qeval --data "$ECHO.GetTaskStatus(\"none\")"
+stdout '\("\{\}" string\)'
+
+# names: a real registration through r/sys/namereg, then lookups.
+gnokey maketx call -pkgpath gno.land/r/sys/namereg/v0 -func Register -args nym-wonder123 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout OK!
+gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-1 -args lookup -args ctx -args nym-wonder123 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\\"state\\":\\"TASK_STATE_COMPLETED\\"'
+stdout 'nym-wonder123 -> '$alice_user_addr
+gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-2 -args lookup -args ctx -args $test1_user_addr -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout 'test1 -> '$test1_user_addr
+gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-3 -args lookup -args ctx -args nym-nobody999 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\\"state\\":\\"TASK_STATE_FAILED\\"'
+stdout 'not found'
+gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-4 -args available -args ctx -args nym-wonder123 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout 'data:text/plain,taken'
+gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-5 -args available -args ctx -args nym-freely456 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout 'data:text/plain,available'
+stdout 'register: .*func=Register.*username=nym-freely456'
+gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-6 -args available -args ctx -args bad -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\\"state\\":\\"TASK_STATE_FAILED\\"'
+gnokey query vm/qeval --data "$NAMES.GetTaskStatus(\"n-1\")"
+stdout 'nym-wonder123'
