@@ -15,26 +15,28 @@ import (
 // Grant is an owner's signed spending permission for an agent. Root grants
 // hold the deposit; children draw from their root's vault.
 type Grant struct {
-	ID        uint64
-	Owner     address
-	Agent     address
-	KeyType   string // session | account
-	Approver  address
-	Parent    uint64 // 0 for a root grant
-	Root      uint64 // own ID for a root grant
-	Rules     policy.Rules
-	Counters  policy.Counters
-	Deposit   int64  // root only: deposited minus withdrawn
-	Paid      int64  // root only: captured total
-	Held      int64  // root only: sum of open holds; Paid+Held <= Deposit
-	ChargeSeq uint64 // root only: last generated charge-<n> payment id
-	GCCursor  string // root only: holds key where gcSettled resumes; "" is the range start
-	OpenHolds int    // held holds authorized by this grant
-	Revoked   bool
-	Recent    [recentSize]string // encoded LogEntry ring; slot RecentN%recentSize is next
-	RecentN   uint64               // entries ever appended
-	Children  []uint64
-	CreatedAt int64
+	ID          uint64
+	Owner       address
+	Agent       address
+	KeyType     string // session | account
+	Approver    address
+	Parent      uint64 // 0 for a root grant
+	Root        uint64 // own ID for a root grant
+	Rules       policy.Rules
+	Counters    policy.Counters
+	Deposit     int64    // root only: deposited minus withdrawn
+	Paid        int64    // root only: captured total
+	Held        int64    // root only: sum of open holds; Paid+Held <= Deposit
+	ChargeSeq   uint64   // root only: last generated charge-<n> payment id
+	GCCursor    string   // root only: holds key where gcSettled resumes; "" is the range start
+	ApprCursor  string   // root only: approval key where gcApprovals resumes
+	OpenHolds   int      // held holds authorized by this grant
+	PendingKeys []string // payKeys of this grant's pending approval requests, oldest first; len <= maxPending
+	Revoked     bool
+	Recent      [recentSize]string // encoded LogEntry ring; slot RecentN%recentSize is next
+	RecentN     uint64             // entries ever appended
+	Children    []uint64
+	CreatedAt   int64
 }
 
 const (

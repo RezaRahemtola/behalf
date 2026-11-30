@@ -35,8 +35,8 @@ func Render(path string) string {
 			return receiptJSON(key, h)
 		}
 	case len(parts) == 2 && parts[0] == "task":
-		if t, ok := tasks.Get(parts[1]); ok {
-			return t.JSON()
+		if p := preByTask(parts[1]); p != nil {
+			return approvalTask(parts[1], p).JSON()
 		}
 	}
 	return "not found"
@@ -187,25 +187,22 @@ func renderApprovals(g *Grant) string {
 	var b strings.Builder
 	now := time.Now().Unix()
 	b.WriteString("# Pending approvals for [grant " + u64(g.ID) + "](" + realmLink("grant/"+u64(g.ID)) + ")\n\n")
-	n := 0
-	prefix := idKey(g.ID) + "/"
-	pending.Iterate(prefix, idKey(g.ID)+"0", func(_ string, v any) bool {
-		p := getPre(v.(string))
-		n++
-		b.WriteString("## Task " + cell(p.TaskID) + "\n\n")
+	if len(g.PendingKeys) == 0 {
+		b.WriteString("None.\n")
+	}
+	for _, k := range g.PendingKeys {
+		p := getPre(k)
+		id := taskID(g.Root, p)
+		b.WriteString("## Task " + cell(id) + "\n\n")
 		b.WriteString("- Pay " + gnot(p.Amount) + " GNOT to " + cell(p.Payee) + "\n")
 		b.WriteString("- Payment id: " + cell(p.PaymentID) + "\n")
 		b.WriteString("- Deadline: " + when(p.Deadline) + "\n")
 		if now >= p.Deadline {
 			b.WriteString("- Expired\n\n")
-			return false
+		} else {
+			b.WriteString("- [Approve](" + txlink.Call("Approve", "taskID", id) + ") · [Reject](" +
+				txlink.Call("Reject", "taskID", id) + ")\n\n")
 		}
-		b.WriteString("- [Approve](" + txlink.Call("Approve", "taskID", p.TaskID) + ") · [Reject](" +
-			txlink.Call("Reject", "taskID", p.TaskID) + ")\n\n")
-		return false
-	})
-	if n == 0 {
-		b.WriteString("None.\n")
 	}
 	return b.String()
 }

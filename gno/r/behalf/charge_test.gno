@@ -66,7 +66,7 @@ func TestChargeHappyPath(cur realm, t *testing.T) {
 
 	// above approve_above: approval, then agent Authorize + realm Capture
 	task := taskOf(t, charge(cur, shop, ag, root, 450))
-	tk, _ := tasks.Get(task)
+	tk := preByTask(task)
 	uassert.Equal(t, "ok", approve(cur, owner, task))
 	hid2 := hid(t, auth(cur, ag, root, shop, 450, tk.PaymentID))
 	testing.SetRealm(testing.NewCodeRealm(shop))
@@ -117,7 +117,7 @@ func TestChargeApprovalThenCapture(cur realm, t *testing.T) {
 	dest := chain.PackageAddress(shop)
 	before := bal(dest)
 	task := taskOf(t, charge(cur, shop, ag, root, 300))
-	tk, _ := tasks.Get(task)
+	tk := preByTask(task)
 	uassert.True(t, strings.HasPrefix(tk.PaymentID, "charge-"), tk.PaymentID)
 	uassert.Equal(t, int64(0), getGrant(root).Held)
 	uassert.Equal(t, before, bal(dest))

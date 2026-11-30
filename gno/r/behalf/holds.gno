@@ -68,42 +68,53 @@ func getHold(key string) *Hold {
 }
 
 // gcSettled deletes up to gcBatch of root's settled holds whose deadline is
-// more than settleGrace past, examining at most gcScan holds. Keys sort by
-// paymentID, not time, so the scan resumes at root.GCCursor and wraps around
-// the root's range; a fixed start could stall behind in-grace holds forever.
-// Held holds are never deleted: they carry funds and counters.
+// more than settleGrace past, examining at most gcScan holds from
+// root.GCCursor, and with each its used approval record. Held holds are never
+// deleted: they carry funds and counters.
 func gcSettled(root *Grant, now int64) {
-	lo, hi := rootLo(root.ID), rootHi(root.ID)
-	start := root.GCCursor
-	if start < lo || start >= hi {
-		start = lo
-	}
-	var dead []string
-	n := 0
-	last := ""
-	visit := func(k string, v any) bool {
+	dead, cursor := gcPass(&holds, root.ID, root.GCCursor, func(v any) bool {
 		h := v.(*Hold)
-		if h.State != stateHeld && now >= h.Deadline+settleGrace {
-			dead = append(dead, k)
-		}
-		last = k
-		n++
-		return len(dead) >= gcBatch || n >= gcScan
-	}
-	stopped := holds.Iterate(start, hi, visit)
-	if !stopped && start != lo {
-		stopped = holds.Iterate(lo, start, visit)
-	}
-	cursor := ""
-	if stopped {
-		cursor = last + "\x00" // smallest key after last
-	}
+		return h.State != stateHeld && now >= h.Deadline+settleGrace
+	})
 	if root.GCCursor != cursor {
 		root.GCCursor = cursor
 	}
 	for _, k := range dead {
 		holds.Remove(k)
+		pre.Remove(k)
 	}
+}
+
+// gcPass examines at most gcScan entries of root's range in t and returns up
+// to gcBatch keys whose value is dead, plus the cursor for the next pass. Keys
+// sort by paymentID, not time, so the scan resumes at cursor and wraps around
+// the range; a fixed start could stall behind live entries forever. The
+// returned cursor is "" after a full pass.
+func gcPass(t *avl.Tree, root uint64, cursor string, dead func(v any) bool) ([]string, string) {
+	lo, hi := rootLo(root), rootHi(root)
+	start := cursor
+	if start < lo || start >= hi {
+		start = lo
+	}
+	var out []string
+	n := 0
+	last := ""
+	visit := func(k string, v any) bool {
+		if dead(v) {
+			out = append(out, k)
+		}
+		last = k
+		n++
+		return len(out) >= gcBatch || n >= gcScan
+	}
+	stopped := t.Iterate(start, hi, visit)
+	if !stopped && start != lo {
+		stopped = t.Iterate(lo, start, visit)
+	}
+	if stopped {
+		return out, last + "\x00" // smallest key after last
+	}
+	return out, ""
 }
 
 // freeFunds is the part of a root deposit neither paid out nor held.
@@ -211,7 +222,9 @@ func checkRef(ref string) {
 // leaf and, on success, reserves the funds. Inputs must already be validated.
 // The tx signer is the agent, so gcSettled's storage refund goes to it.
 func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID string, deadline int64, ref string, now int64) string {
-	gcSettled(mustGrant(leaf.Root), now)
+	gcRoot := mustGrant(leaf.Root)
+	gcSettled(gcRoot, now)
+	gcApprovals(gcRoot, now)
 	pk := payKey(leaf.Root, paymentID)
 	pa := getPre(pk)
 	if holds.Has(pk) || pa != nil && pa.State == preRejected {
@@ -255,14 +268,14 @@ func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID str
 			// The approval waives only approve_above; every other check above still ran.
 			approval = false
 		} else {
-			return "needs_approval:" + pa.TaskID
+			return policy.ReasonNeedsApproval + ":" + taskID(leaf.Root, pa)
 		}
 	}
 	// amount > 0 here (Evaluate rejects non-positive amounts).
 	if freeFunds(root) < amount {
 		return deny(cur, leaf, payee, amount, paymentID, policy.ReasonBudgetExceeded)
 	}
-	if pa != nil && pa.live() {
+	if pa != nil && pa.State == preApproved {
 		pa.State = preUsed
 	}
 

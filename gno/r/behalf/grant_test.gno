@@ -1,9 +1,9 @@
 package behalf
 
 import (
-	"strconv"
 	"chain"
 	"chain/banker"
+	"strconv"
 	"strings"
 	"testing"
 

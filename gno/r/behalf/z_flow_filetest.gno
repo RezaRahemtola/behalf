@@ -55,7 +55,7 @@ func main(cur realm) {
 // authorize: ok:1/order-1
 // capture: ok
 // refusal: amount_out_of_range
-// approval request: needs_approval:t-1
+// approval request: needs_approval:1.order-3.1
 // approve: ok
 // retry: ok:1/order-3
 // capture: ok

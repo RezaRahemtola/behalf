@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/nt/uassert/v0"
@@ -28,11 +29,11 @@ func reject(cur realm, as address, task string) string {
 }
 
 func taskState(id string) string {
-	t, ok := tasks.Get(id)
-	if !ok {
+	p := preByTask(id)
+	if p == nil {
 		return ""
 	}
-	return string(t.State)
+	return string(approvalTask(id, p).State)
 }
 
 const approvalRules = ";max=500;approve_above=100"
@@ -115,10 +116,29 @@ func TestApprovalApprovedExpires(cur realm, t *testing.T) {
 	taskOf(t, auth(cur, ag, root, payee.String(), 300, "ap-ae"))
 }
 
+// pendingFor is len(gid's PendingKeys); it panics if the records disagree.
 func pendingFor(gid uint64) int {
+	g := getGrant(gid)
 	n := 0
-	pending.Iterate(idKey(gid)+"/", idKey(gid)+"0", func(_ string, _ any) bool {
-		n++
+	pre.Iterate(rootLo(g.Root), rootHi(g.Root), func(_ string, v any) bool {
+		if p := v.(*PreApproval); p.GrantID == gid && p.State == prePending {
+			n++
+		}
+		return false
+	})
+	if n != len(g.PendingKeys) {
+		panic("pending keys " + strconv.Itoa(len(g.PendingKeys)) + " != records " + strconv.Itoa(n))
+	}
+	return n
+}
+
+// pendingAll counts pending records realm-wide.
+func pendingAll() int {
+	n := 0
+	pre.Iterate("", "", func(_ string, v any) bool {
+		if v.(*PreApproval).State == prePending {
+			n++
+		}
 		return false
 	})
 	return n
@@ -318,4 +338,112 @@ func TestLogKinds(cur realm, t *testing.T) {
 	}
 	uassert.Equal(t, "rejected,approval_requested,approved,approval_requested,voided,authorized,captured,authorized",
 		strings.Join(kinds, ","))
+}
+
+func TestApprovalTaskDerived(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("a-ag14")
+	root := openFor(cur, ag, "account", rules(approvalRules), 1000)
+	t0 := now()
+	task := taskOf(t, auth(cur, ag, root, payee.String(), 300, "ap.d-1"))
+	p := getPre(payKey(root, "ap.d-1"))
+	rs := strconv.FormatUint(root, 10)
+	uassert.Equal(t, rs+".ap.d-1."+strconv.FormatUint(p.Seq, 10), task)
+	ts := time.Unix(t0, 0).UTC().Format(time.RFC3339)
+	dl := strconv.FormatInt(t0+3600, 10)
+	want := `{"id":"` + task + `","contextId":"","status":{"state":"TASK_STATE_INPUT_REQUIRED","timestamp":"` + ts + `","message":"awaiting approval"},"artifacts":[],"history":[{"state":"TASK_STATE_SUBMITTED","timestamp":"` + ts + `","note":""},{"state":"TASK_STATE_INPUT_REQUIRED","timestamp":"` + ts + `","note":"awaiting approval"}],"metadata":{"gno":{"client":"` + ag.String() + `","provider":"` + agents.BehalfPath + `","skill":"approval","inputHash":"","inputURI":"","paymentId":"ap.d-1","deadline":` + dl + `}}}`
+	uassert.Equal(t, want, GetTaskStatus(task))
+	uassert.Equal(t, want, Render("task/"+task))
+	uassert.Equal(t, "ok", approve(cur, owner, task))
+	st := GetTaskStatus(task)
+	contains(t, st, `{"state":"TASK_STATE_COMPLETED","timestamp":"`+ts+`","message":"approved"}`)
+	contains(t, st, `{"state":"TASK_STATE_COMPLETED","timestamp":"`+ts+`","note":"approved"}]`)
+	// used: the task stays completed while its hold exists
+	hid(t, auth(cur, ag, root, payee.String(), 300, "ap.d-1"))
+	uassert.Equal(t, "TASK_STATE_COMPLETED", taskState(task))
+
+	// a re-request after cancel gets a new id; the old one no longer resolves
+	t1 := taskOf(t, auth(cur, ag, root, payee.String(), 300, "ap-d2"))
+	testing.SetRealm(testing.NewUserRealm(ag))
+	uassert.Equal(t, "ok", CancelTask(cross(cur), t1))
+	t2 := taskOf(t, auth(cur, ag, root, payee.String(), 300, "ap-d2"))
+	uassert.NotEqual(t, t1, t2)
+	uassert.Equal(t, "{}", GetTaskStatus(t1))
+	uassert.Equal(t, "not_found", approve(cur, owner, t1))
+	uassert.Equal(t, "TASK_STATE_INPUT_REQUIRED", taskState(t2))
+	for _, bad := range []string{"", ".", "1..2", rs + ".ap-d2", "x.ap-d2.1", "0" + t2, rs + ".ap-d2.x", rs + ".ap-d2.0" + t2[strings.LastIndexByte(t2, '.')+1:], "1.x.01"} {
+		uassert.Equal(t, "{}", GetTaskStatus(bad), bad)
+	}
+}
+
+func TestApprovalGC(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("a-ag15")
+	root := openFor(cur, ag, "account", rules(approvalRules), 1000)
+	t0 := now()
+	tc := taskOf(t, auth(cur, ag, root, payee.String(), 300, "gc-c"))
+	testing.SetRealm(testing.NewUserRealm(ag))
+	uassert.Equal(t, "ok", CancelTask(cross(cur), tc))
+	ta := taskOf(t, auth(cur, ag, root, payee.String(), 300, "gc-a"))
+	uassert.Equal(t, "ok", approve(cur, owner, ta))
+	tr := taskOf(t, auth(cur, ag, root, payee.String(), 300, "gc-r"))
+	uassert.Equal(t, "ok", reject(cur, owner, tr))
+	tu := taskOf(t, auth(cur, ag, root, payee.String(), 300, "gc-u"))
+	uassert.Equal(t, "ok", approve(cur, owner, tu))
+	uassert.Equal(t, "ok", capture(cur, payee, hid(t, auth(cur, ag, root, payee.String(), 300, "gc-u"))))
+	tp := taskOf(t, auth(cur, ag, root, payee.String(), 300, "gc-p"))
+	c := pendingCount
+
+	// within grace nothing goes
+	setNow(t0 + 3600 + settleGrace - 1)
+	hid(t, auth(cur, ag, root, payee.String(), 10, "gc-x1"))
+	for _, pid := range []string{"gc-c", "gc-a", "gc-r", "gc-u", "gc-p"} {
+		uassert.True(t, pre.Has(payKey(root, pid)), pid)
+	}
+	uassert.Equal(t, "TASK_STATE_INPUT_REQUIRED", taskState(tp))
+
+	setNow(t0 + 3600 + settleGrace)
+	hid(t, auth(cur, ag, root, payee.String(), 10, "gc-x2"))
+	hid(t, auth(cur, ag, root, payee.String(), 10, "gc-x3"))
+	for _, pid := range []string{"gc-c", "gc-a", "gc-u", "gc-p"} {
+		uassert.False(t, pre.Has(payKey(root, pid)), pid)
+	}
+	uassert.False(t, holds.Has(payKey(root, "gc-u")))
+	for _, id := range []string{tc, ta, tu, tp} {
+		uassert.Equal(t, "{}", GetTaskStatus(id), id)
+	}
+	// the rejected record stays as the paymentID's tombstone
+	uassert.Equal(t, "TASK_STATE_REJECTED", taskState(tr))
+	uassert.Equal(t, "already_settled", auth(cur, ag, root, payee.String(), 300, "gc-r"))
+	uassert.Equal(t, 0, pendingFor(root))
+	uassert.Equal(t, c-1, pendingCount)
+	// collected ids may be requested again
+	taskOf(t, auth(cur, ag, root, payee.String(), 300, "gc-a"))
+	setNow(t0)
+}
+
+func TestApprovalsBehindTombstones(cur realm, t *testing.T) {
+	t0 := now()
+	ag := testutils.TestAddress("a-ag16")
+	root := openFor(cur, ag, "account", rules(approvalRules), 1000)
+	// 140 rejected tombstones sort before every "z-" request
+	for i := 0; i < 140; i++ {
+		pid := "a-" + strconv.Itoa(1000+i)
+		pre.Set(payKey(root, pid), &PreApproval{PaymentID: pid, GrantID: root, Payee: payee.String(), Amount: 300, Deadline: t0 + 60, State: preRejected})
+	}
+	var tasks []string
+	for i := 0; i < maxPending; i++ {
+		tasks = append(tasks, taskOf(t, auth(cur, ag, root, payee.String(), 300, "z-"+two(i))))
+	}
+	d := Render("grant/" + strconv.FormatUint(root, 10) + "/approvals")
+	for _, id := range tasks {
+		contains(t, d, "## Task "+id)
+	}
+	uassert.Equal(t, "bad_state", auth(cur, ag, root, payee.String(), 300, "z-x"))
+	// stale requests are still found and cleared at the cap
+	setNow(t0 + 3600)
+	taskOf(t, auth(cur, ag, root, payee.String(), 300, "z-x"))
+	uassert.Equal(t, 1, pendingFor(root))
+	for _, id := range tasks {
+		uassert.Equal(t, "TASK_STATE_CANCELED", taskState(id))
+	}
+	setNow(t0)
 }

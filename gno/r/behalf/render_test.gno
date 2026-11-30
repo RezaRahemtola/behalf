@@ -83,7 +83,7 @@ func TestRenderPendingCounter(cur realm, t *testing.T) {
 	ag := testutils.TestAddress("r-ag3")
 	root := openFor(cur, ag, "account", rules(";max=500;approve_above=100"), 1000)
 	c := pendingCount
-	uassert.Equal(t, pending.Size(), c)
+	uassert.Equal(t, pendingAll(), c)
 	contains(t, Render(""), "Pending approvals: "+strconv.Itoa(c)+"\n")
 	t1 := taskOf(t, auth(cur, ag, root, payee.String(), 300, "rp-1"))
 	t2 := taskOf(t, auth(cur, ag, root, payee.String(), 300, "rp-2"))
@@ -100,7 +100,7 @@ func TestRenderPendingCounter(cur realm, t *testing.T) {
 	contains(t, Render(""), "Pending approvals: "+strconv.Itoa(c+1)+"\n")
 	uassert.Equal(t, "expired", auth(cur, ag, root, payee.String(), 300, "rp-4"))
 	contains(t, Render(""), "Pending approvals: "+strconv.Itoa(c)+"\n")
-	uassert.Equal(t, pending.Size(), pendingCount)
+	uassert.Equal(t, pendingAll(), pendingCount)
 	setNow(t0)
 }
 
