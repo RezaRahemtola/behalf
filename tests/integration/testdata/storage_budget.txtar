@@ -14,7 +14,7 @@ adduser agent
 
 gnoland start
 
-gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent_user_addr -args account -args 'budget=5000000;max_per_call=1000000;payees='$bob_user_addr -args '' -args 0 -send 5000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent_user_addr -args account -args 'budget=5000000;max_per_call=1000000;approve_above=500000;payees='$bob_user_addr -args '' -args 0 -send 5000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\(1 uint64\)'
 gasline OpenGrant
 now DL 3600
@@ -82,3 +82,44 @@ storagemax Authorize-s4 3500
 gnokey maketx call -pkgpath $BEHALF -func Void -args 1/pay-s4 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout '"ok"'
 storagemax Void-s4 100
+
+# Approvals: warm-up (first approval stats), then steady state.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 600000 -args pay-aw1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"needs_approval:1\.pay-aw1\.[0-9]+"'
+capture TW1 '"needs_approval:([^"]+)"'
+gasline Request-pay-aw1
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TW1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '"ok"'
+gasline Approve-pay-aw1
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 600000 -args pay-aw1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"ok:1/pay-aw1"'
+gasline Authorize-pay-aw1
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/pay-aw1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gasline Capture-pay-aw1
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 600000 -args pay-as1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"needs_approval:1\.pay-as1\.[0-9]+"'
+capture TS1 '"needs_approval:([^"]+)"'
+storagemax Request-pay-as1 7000
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TS1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '"ok"'
+storagemax Approve-pay-as1 100
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 600000 -args pay-as1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"ok:1/pay-as1"'
+storagemax Authorize-pay-as1 3500
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/pay-as1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gasline Capture-pay-as1
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 600000 -args pay-as2 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"needs_approval:1\.pay-as2\.[0-9]+"'
+capture TS2 '"needs_approval:([^"]+)"'
+storagemax Request-pay-as2 7000
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TS2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '"ok"'
+storagemax Approve-pay-as2 100
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 600000 -args pay-as2 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"ok:1/pay-as2"'
+storagemax Authorize-pay-as2 3500
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/pay-as2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gasline Capture-pay-as2
