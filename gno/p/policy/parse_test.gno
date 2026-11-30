@@ -54,6 +54,17 @@ func TestMaxPerCallFold(t *testing.T) {
 	uassert.Equal(t, int64(30), r.Max)
 }
 
+func TestMaxPerCallLowerWins(t *testing.T) {
+	r, err := Parse("budget=100;payees=" + addr1 + ";max=50;max_per_call=30")
+	urequire.NoError(t, err)
+	uassert.Equal(t, int64(30), r.Max)
+}
+
+func TestRealmPayeeAccepted(t *testing.T) {
+	_, err := Parse("budget=100;payees=gno.land/r/demo/my-shop_v1.2")
+	uassert.NoError(t, err)
+}
+
 func TestRejections(t *testing.T) {
 	p := ";payees=" + addr1
 	cases := []struct{ name, in, err string }{
@@ -85,6 +96,19 @@ func TestRejections(t *testing.T) {
 		{"bad period", "budget=100;period=month" + p, "policy: period: must be hour, day or week"},
 		{"bad ref chars", "budget=100;ref=a/b" + p, "policy: ref: invalid"},
 		{"long ref", "budget=100;ref=" + strings.Repeat("a", 65) + p, "policy: ref: invalid"},
+		{"tab", "budget=100;\tmax=5" + p, "policy: spaces not allowed"},
+		{"newline", "budget=100;max=5\n" + p, "policy: spaces not allowed"},
+		{"leading semicolon", ";budget=100" + p, "policy: empty entry"},
+		{"trailing semicolon", "budget=100" + p + ";", "policy: empty entry"},
+		{"double equals", "budget=1=2" + p, "policy: budget: invalid integer"},
+		{"non-ascii ref", "budget=100;ref=\u00e9" + p, "policy: ref: invalid"},
+		{"bad checksum payee", "budget=100;payees=g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf1", "policy: payees: invalid payee g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf1"},
+		{"short g1 payee", "budget=100;payees=g1jg8mtutu9", "policy: payees: invalid payee g1jg8mtutu9"},
+		{"realm dotdot", "budget=100;payees=gno.land/r/a/../b", "policy: payees: invalid payee gno.land/r/a/../b"},
+		{"realm empty seg", "budget=100;payees=gno.land/r/a//b", "policy: payees: invalid payee gno.land/r/a//b"},
+		{"realm trailing slash", "budget=100;payees=gno.land/r/a/", "policy: payees: invalid payee gno.land/r/a/"},
+		{"realm uppercase", "budget=100;payees=gno.land/r/Abc", "policy: payees: invalid payee gno.land/r/Abc"},
+		{"realm bad char", "budget=100;payees=gno.land/r/a:b", "policy: payees: invalid payee gno.land/r/a:b"},
 		{"bad payee", "budget=100;payees=notanaddress", "policy: payees: invalid payee notanaddress"},
 		{"bad realm payee", "budget=100;payees=gno.land/p/x", "policy: payees: invalid payee gno.land/p/x"},
 		{"empty payee item", "budget=100;payees=" + addr1 + ",", "policy: payees: invalid payee "},

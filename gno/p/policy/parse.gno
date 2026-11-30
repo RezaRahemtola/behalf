@@ -60,7 +60,20 @@ func validRef(s string) bool {
 
 func validPayee(p string) bool {
 	if strings.HasPrefix(p, realmPrefix) {
-		return len(p) > len(realmPrefix)
+		rest := p[len(realmPrefix):]
+		for _, seg := range strings.Split(rest, "/") {
+			if seg == "" || seg == ".." {
+				return false
+			}
+		}
+		for i := 0; i < len(rest); i++ {
+			c := rest[i]
+			ok := c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-' || c == '/'
+			if !ok {
+				return false
+			}
+		}
+		return true
 	}
 	return address(p).IsValid()
 }
@@ -68,7 +81,7 @@ func validPayee(p string) bool {
 // Parse validates and decodes a `key=value;key=value` rules string.
 func Parse(s string) (Rules, error) {
 	var r Rules
-	if strings.Contains(s, " ") {
+	if strings.ContainsAny(s, " \t\n\r") {
 		return r, errors.New("policy: spaces not allowed")
 	}
 	raw := map[string]string{}
