@@ -168,3 +168,68 @@ func TestRecordGranted(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/other/v0"))
 	uassert.AbortsWithMessage(t, cur, "agents: unauthorized", func() { Record(cross(cur), id, "granted", "", 0) })
 }
+
+func has(t *testing.T, s, sub string) {
+	t.Helper()
+	uassert.True(t, strings.Contains(s, sub), s)
+}
+
+func TestEarned(cur realm, t *testing.T) {
+	p := "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/earner/v0"
+	uassert.False(t, IsRegistered(p))
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	Record(cross(cur), p, "granted", "", 0)
+	uassert.False(t, IsRegistered(p))
+	testing.SetRealm(testing.NewCodeRealm(p))
+	Register(cross(cur), "Earner", p, "repo@1", "a2a="+p)
+	uassert.True(t, IsRegistered(p))
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	for i := 0; i < 12; i++ {
+		Record(cross(cur), p, "earned", "g1payer"+strconv.Itoa(i), 250000)
+	}
+	a := get(p)
+	uassert.Equal(t, 12, a.earned)
+	uassert.Equal(t, int64(3000000), a.earnedVolume)
+	uassert.Equal(t, 0, a.actions)
+	uassert.Equal(t, 0, len(a.peerList))
+	uassert.True(t, a.peers == nil)
+	has(t, Render(p), "| **Earned** (captured, as payee) | 12 | 3 |")
+	has(t, Render(p), "| **Paid** (captured, as payer) | 0 | 0 |")
+	has(t, Render(""), "| [Earner]("+ProfileLink(p)+") | realm | 0 | 3 | 0 | 0 |")
+	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("mallory")))
+	uassert.AbortsWithMessage(t, cur, "agents: unauthorized", func() { Record(cross(cur), p, "earned", "", 1) })
+	testing.SetRealm(testing.NewCodeRealm(p))
+	uassert.AbortsWithMessage(t, cur, "agents: unauthorized", func() { Record(cross(cur), p, "earned", "", 1) })
+}
+
+func TestProfilePage(cur realm, t *testing.T) {
+	p := "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/prof/v0"
+	testing.SetRealm(testing.NewCodeRealm(p))
+	Register(cross(cur), "Pro|f [x](y)", p, "repo@2", "a2a="+p+",web=https://x.test/a(b)")
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	Record(cross(cur), p, "captured", "g1a", 1500000)
+	Record(cross(cur), p, "denied:budget_exceeded", "", 0)
+	md := Render(p)
+	has(t, md, "# Pro\\|f \\[x\\]\\(y\\)")
+	has(t, md, "- card: [gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/prof/v0](</r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/prof/v0>)")
+	has(t, md, "[page](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0:"+p+"/registration)")
+	has(t, md, "| **Paid** (captured, as payer) | 1 | 1.5 |")
+	has(t, md, "| refused | 1 |")
+	has(t, md, "| `budget_exceeded` | 1 |")
+	uassert.False(t, strings.Contains(md, "```"))
+	reg := Render(p + "/registration")
+	has(t, reg, "| web | [https://x.test/a\\(b\\)](<https://x.test/a(b)>) |")
+	has(t, reg, "| a2a | [gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/prof/v0](</r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/prof/v0>) |")
+	has(t, reg, "[registration.json]("+ProfileLink(p)+"/registration.json)")
+	uassert.Equal(t, "agent not found", Render("nope/registration"))
+	has(t, Render(p+"/registration.json"), `"name":"Pro|f [x](y)"`)
+}
+
+func TestUnregisteredProfile(cur realm, t *testing.T) {
+	addr := testutils.TestAddress("unreg-agent").String()
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	Record(cross(cur), addr, "voided", "", 0)
+	md := Render(addr)
+	has(t, md, "not registered")
+	uassert.False(t, strings.Contains(md, "registration"))
+}

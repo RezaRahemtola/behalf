@@ -7,6 +7,9 @@ loadpkg gno.land/p/$NS/a2a/v0 $WORK/gno/p/a2a
 loadpkg gno.land/p/$NS/policy/v0 $WORK/gno/p/policy
 loadpkg $AGENTS $WORK/gno/r/agents
 loadpkg $BEHALF $WORK/gno/r/behalf
+patchpkg BEHALFPATH $BEHALF
+patchpkg AGENTSPATH $AGENTS
+loadpkg gno.land/r/test/seller $WORK/seller
 
 adduser alice
 adduser bob
@@ -140,3 +143,57 @@ stdout '\(3 uint64\)'
 gnokey maketx call -pkgpath $BEHALF -func Authorize -args 3 -args $alice_user_addr -args 100000 -args pay-d1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent3
 stdout '"payee_not_allowed"'
 gasline Denied-first-per-agent
+
+# Capture to a registered agent realm also records "earned" for the payee; in
+# steady state that adds no r/agents storage (deltas here are the new grant's
+# activity ring filling up).
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent_user_addr -args account -args 'budget=5000000;max_per_call=1000000;payees=gno.land/r/test/seller' -args '' -args 0 -send 5000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(4 uint64\)'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 4 -args gno.land/r/test/seller -args 100000 -args pay-rw1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"ok:4/pay-rw1"'
+gnokey maketx call -pkgpath gno.land/r/test/seller -func Take -args 4/pay-rw1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gasline Capture-realm-w1
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 4 -args gno.land/r/test/seller -args 100000 -args pay-rw2 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"ok:4/pay-rw2"'
+gnokey maketx call -pkgpath gno.land/r/test/seller -func Take -args 4/pay-rw2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gasline Capture-realm-w2
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 4 -args gno.land/r/test/seller -args 100000 -args pay-rs1 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"ok:4/pay-rs1"'
+gnokey maketx call -pkgpath gno.land/r/test/seller -func Take -args 4/pay-rs1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '"ok"'
+storagemax Capture-realm-s1 200
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 4 -args gno.land/r/test/seller -args 100000 -args pay-rs2 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"ok:4/pay-rs2"'
+gnokey maketx call -pkgpath gno.land/r/test/seller -func Take -args 4/pay-rs2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '"ok"'
+storagemax Capture-realm-s2 200
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 4 -args gno.land/r/test/seller -args 100000 -args pay-rs3 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '"ok:4/pay-rs3"'
+gnokey maketx call -pkgpath gno.land/r/test/seller -func Take -args 4/pay-rs3 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '"ok"'
+storagemax Capture-realm-s3 200
+gnokey query vm/qeval --data "$AGENTS.IsRegistered(\"gno.land/r/test/seller\")"
+stdout 'true'
+gnokey query vm/qrender --data "$AGENTS:gno.land/r/test/seller"
+stdout 'Earned\*\* \(captured, as payee\) \| 5 \| 0.5 \|'
+
+-- seller/gnomod.toml --
+module = "gno.land/r/test/seller"
+gno = "0.9"
+-- seller/seller.gno --
+package seller
+
+import (
+	agents "AGENTSPATH"
+	behalf "BEHALFPATH"
+)
+
+func init(cur realm) {
+	agents.Register(cross(cur), "seller", "", "repo@1", "")
+}
+
+func Take(cur realm, key string) string {
+	return behalf.Capture(cross(cur), key)
+}

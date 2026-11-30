@@ -339,6 +339,9 @@ func payOut(cur realm, h *Hold) {
 	b.SendCoins(cur.Address(), dest, chain.Coins{{"ugnot", h.Amount}})
 	chain.Emit("HoldCaptured", holdAttrs(h, leaf)...)
 	agents.Record(cross(cur), leaf.Agent.String(), "captured", h.Payee, h.Amount)
+	if isRealmPayee(h.Payee) && agents.IsRegistered(h.Payee) {
+		agents.Record(cross(cur), h.Payee, "earned", leaf.Agent.String(), h.Amount)
+	}
 	appendLog(leaf.ID, "captured", "", h.Payee, h.Amount, h.PaymentID)
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/nt/uassert/v0"
+	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
 )
 
 // charge calls Charge from realm path in a tx signed by signer.
@@ -54,6 +55,8 @@ func TestChargeHappyPath(cur realm, t *testing.T) {
 	g := getGrant(root)
 	uassert.Equal(t, int64(250), g.Paid)
 	uassert.Equal(t, int64(0), g.Held)
+	// an unregistered payee realm gets no agents entry
+	uassert.Equal(t, "{}", agents.Stats(shop))
 
 	// pull is opt-in per realm: a listed payee outside charge cannot Charge
 	uassert.Equal(t, "unauthorized", charge(cur, "gno.land/r/test/listed", ag, root, 10))
@@ -155,4 +158,18 @@ func TestChargeIDsPerRoot(cur realm, t *testing.T) {
 	id = hid(t, charge(cur, shop, agB, rootB, 20))
 	_, _, _, pid, _, _, _ = HoldInfo(id)
 	uassert.Equal(t, "charge-2", pid)
+}
+
+func TestChargeEarnedByRegisteredPayee(cur realm, t *testing.T) {
+	seller := "gno.land/r/test/seller"
+	ag := testutils.TestAddress("c-earn")
+	testing.SetRealm(testing.NewCodeRealm(seller))
+	agents.Register(cross(cur), "seller", "", "repo@1", "")
+	root := openFor(cur, ag, "account", "budget=1000;payees="+seller+";charge="+seller, 1000)
+	hid(t, charge(cur, seller, ag, root, 300))
+	hid(t, charge(cur, seller, ag, root, 200))
+	md := agents.Render(seller)
+	uassert.True(t, strings.Contains(md, "| **Earned** (captured, as payee) | 2 | 0.0005 |"), md)
+	uassert.True(t, strings.Contains(md, "| **Paid** (captured, as payer) | 0 | 0 |"), md)
+	uassert.True(t, strings.Contains(agents.Stats(ag.String()), `"captured":2`))
 }

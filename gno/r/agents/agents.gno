@@ -8,7 +8,10 @@ import (
 	"gno.land/p/nt/avl/v0"
 )
 
-const BehalfPath = "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+const (
+	BehalfPath = "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
+	selfWeb    = "/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
+)
 
 // reasons is sorted; denied-by-reason counters are indexed by position.
 var reasons = []string{
@@ -31,6 +34,9 @@ type agent struct {
 	// peerList; beyond that peers is a set of all of them and peerList is unused.
 	peerList []string
 	peers    *avl.Tree
+	// Captures paid to this agent as payee; counted only, never in peers.
+	earned       int
+	earnedVolume int64
 }
 
 const maxInlinePeers = 8
@@ -182,7 +188,8 @@ func reasonIndex(r string) int {
 
 // Record is callable only by the behalf realm. counterparty is used only for
 // "captured": distinctCounterparties counts distinct paid payees, so other
-// events never grow the peers tree.
+// events never grow the peers tree. "earned" is a capture seen from the payee
+// side: it counts toward earned and earnedVolume only, not actions.
 func Record(cur realm, agentID, event, counterparty string, amount int64) {
 	prev := cur.Previous()
 	if prev.IsUser() || prev.PkgPath() != BehalfPath {
@@ -197,7 +204,7 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		event = ""
 	} else {
 		switch event {
-		case "captured", "voided", "reclaimed", "approved", "rejected", "delegated", "granted":
+		case "captured", "voided", "reclaimed", "approved", "rejected", "delegated", "granted", "earned":
 		default:
 			panic("agents: unknown event: " + event)
 		}
@@ -207,8 +214,13 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		a = &agent{}
 		agents.Set(agentID, a)
 	}
-	if event == "granted" {
+	switch event {
+	case "granted":
 		// Only ensures the entry exists, so the grant's creator pays for it.
+		return
+	case "earned":
+		a.earned++
+		a.earnedVolume += amount
 		return
 	}
 	a.actions++
@@ -233,6 +245,17 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		a.denied++
 		a.byReason[ri]++
 	}
+}
+
+// IsRegistered reports whether id has called Register.
+func IsRegistered(id string) bool {
+	a := get(id)
+	return a != nil && a.repo != ""
+}
+
+// ProfileLink is the gnoweb link to id's profile page.
+func ProfileLink(id string) string {
+	return selfWeb + ":" + id
 }
 
 func Stats(agentID string) string {

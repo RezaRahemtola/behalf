@@ -53,6 +53,40 @@ func cell(s string) string {
 
 const pageSize = 20
 
+// gnot formats ugnot as GNOT without trailing zeros.
+func gnot(v int64) string {
+	s := strconv.FormatInt(v/1000000, 10)
+	if f := v % 1000000; f != 0 {
+		fs := strconv.FormatInt(f, 10)
+		s += "." + strings.TrimRight(strings.Repeat("0", 6-len(fs))+fs, "0")
+	}
+	return s
+}
+
+// shortID abbreviates addresses and namespace segments of package paths.
+func shortID(id string) string {
+	parts := strings.Split(id, "/")
+	for i, p := range parts {
+		if len(p) > 16 {
+			parts[i] = p[:6] + "…" + p[len(p)-4:]
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// uriLink renders a validated URI as a link, or as escaped text when it holds
+// bytes that could end the link destination.
+func uriLink(uri string) string {
+	dest := uri
+	if strings.HasPrefix(uri, "gno.land/") {
+		dest = strings.TrimPrefix(uri, "gno.land")
+	}
+	if strings.ContainsAny(dest, "<>\\") {
+		return cell(uri)
+	}
+	return "[" + cell(uri) + "](<" + dest + ">)"
+}
+
 func Render(path string) string {
 	page := 1
 	if i := strings.Index(path, "?"); i >= 0 {
@@ -67,22 +101,29 @@ func Render(path string) string {
 	if path == "" {
 		return renderList(page)
 	}
-	const suffix = "/registration.json"
-	if strings.HasSuffix(path, suffix) {
-		if a := get(strings.TrimSuffix(path, suffix)); a != nil {
-			return registration(strings.TrimSuffix(path, suffix), a)
-		}
-		return "agent not found"
-	}
 	if a := get(path); a != nil {
 		return profile(path, a)
+	}
+	for _, suffix := range []string{"/registration.json", "/registration"} {
+		if strings.HasSuffix(path, suffix) {
+			id := strings.TrimSuffix(path, suffix)
+			a := get(id)
+			if a == nil {
+				break
+			}
+			if suffix == "/registration" {
+				return registrationPage(id, a)
+			}
+			return registration(id, a)
+		}
 	}
 	return "agent not found"
 }
 
 func renderList(page int) string {
 	var b strings.Builder
-	b.WriteString("# Agents\n\n| id | name | actions | volume (ugnot) | refusals |\n|---|---|---|---|---|\n")
+	b.WriteString("# Agents\n\nAgents that pay through Behalf grants or get paid by them. Paid and earned count captured holds; refusals are payments Behalf denied.\n\n")
+	b.WriteString("| agent | kind | paid (GNOT) | earned (GNOT) | actions | refused |\n|---|---|---|---|---|---|\n")
 	skip := (page - 1) * pageSize
 	shown, more := 0, false
 	agents.Iterate("", "", func(k string, v any) bool {
@@ -96,8 +137,17 @@ func renderList(page int) string {
 		}
 		shown++
 		a := v.(*agent)
-		b.WriteString("| " + cell(k) + " | " + cell(a.name) + " | " + strconv.Itoa(a.actions) + " | " +
-			strconv.FormatInt(a.volume, 10) + " | " + strconv.Itoa(a.denied) + " |\n")
+		label := a.name
+		if label == "" {
+			label = shortID(k)
+		}
+		kind := "user"
+		if strings.HasPrefix(k, "gno.land/") {
+			kind = "realm"
+		}
+		b.WriteString("| [" + cell(label) + "](" + ProfileLink(k) + ") | " + kind + " | " +
+			gnot(a.volume) + " | " + gnot(a.earnedVolume) + " | " + strconv.Itoa(a.actions) + " | " +
+			strconv.Itoa(a.denied) + " |\n")
 		return false
 	})
 	if more {
@@ -110,17 +160,68 @@ func profile(id string, a *agent) string {
 	var b strings.Builder
 	name := a.name
 	if name == "" {
-		name = id
+		name = shortID(id)
 	}
 	b.WriteString("# " + cell(name) + "\n\n")
 	b.WriteString("- id: `" + id + "`\n")
 	if a.repo != "" {
-		b.WriteString("- repoAtSha: `" + a.repo + "`\n- card: " + cell(a.card) + "\n")
-		b.WriteString("- resets: " + strconv.Itoa(a.resets) + "\n")
+		b.WriteString("- built from: `" + a.repo + "`\n")
+		if a.card != "" {
+			b.WriteString("- card: " + uriLink(a.card) + "\n")
+		}
+		b.WriteString("- registration: [page](" + ProfileLink(id) + "/registration) · [JSON](" + ProfileLink(id) + "/registration.json)\n")
+		if a.resets > 0 {
+			b.WriteString("- stats reset " + strconv.Itoa(a.resets) + " times by a new build\n")
+		}
 	} else {
-		b.WriteString("- unregistered\n")
+		b.WriteString("- not registered: stats come from its Behalf grants only\n")
 	}
-	b.WriteString("\n```json\n" + Stats(id) + "\n```\n")
+	b.WriteString("\n## Track record\n\n| | count | GNOT |\n|---|---|---|\n")
+	b.WriteString("| **Paid** (captured, as payer) | " + strconv.Itoa(a.captured) + " | " + gnot(a.volume) + " |\n")
+	b.WriteString("| **Earned** (captured, as payee) | " + strconv.Itoa(a.earned) + " | " + gnot(a.earnedVolume) + " |\n")
+	if a.actions > 0 {
+		b.WriteString("\n| activity as payer | count |\n|---|---|\n")
+		for _, r := range []struct {
+			k string
+			v int
+		}{
+			{"actions", a.actions}, {"distinct payees paid", a.peerCount()}, {"voided", a.voided},
+			{"reclaimed", a.reclaimed}, {"approved", a.approved}, {"rejected", a.rejected},
+			{"delegated", a.delegated}, {"refused", a.denied},
+		} {
+			b.WriteString("| " + r.k + " | " + strconv.Itoa(r.v) + " |\n")
+		}
+		if a.denied > 0 {
+			b.WriteString("\n| refusal reason | count |\n|---|---|\n")
+			for i, r := range reasons {
+				if a.byReason[i] > 0 {
+					b.WriteString("| `" + r + "` | " + strconv.Itoa(a.byReason[i]) + " |\n")
+				}
+			}
+		}
+	}
+	b.WriteString("\nRaw JSON: `Stats(\"" + id + "\")`.\n")
+	return b.String()
+}
+
+func registrationPage(id string, a *agent) string {
+	var b strings.Builder
+	b.WriteString("# " + cell(a.name) + " registration\n\n")
+	b.WriteString("ERC-8004 registration file (`registration-v1`). Machine clients read [registration.json](" +
+		ProfileLink(id) + "/registration.json).\n\n")
+	b.WriteString("| field | value |\n|---|---|\n")
+	b.WriteString("| name | " + cell(a.name) + " |\n")
+	b.WriteString("| description | Behalf agent `" + id + "` built from `" + a.repo + "` |\n")
+	b.WriteString("| x402 support | yes |\n| active | yes |\n")
+	b.WriteString("\n| service | endpoint |\n|---|---|\n")
+	svcs := parseServices(a.services)
+	if len(svcs) == 0 {
+		b.WriteString("| none | |\n")
+	}
+	for _, s := range svcs {
+		b.WriteString("| " + s.name + " | " + uriLink(s.endpoint) + " |\n")
+	}
+	b.WriteString("\n[Back to profile](" + ProfileLink(id) + ")\n")
 	return b.String()
 }
 
