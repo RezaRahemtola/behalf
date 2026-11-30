@@ -18,5 +18,5 @@ deps:
 	@cp -R $(EX)/r/sys/users gno/deps/r/sys/users
 	@cp -R $(EX)/r/sys/namereg gno/deps/r/sys/namereg
 
-test:
+test: deps
 	cd gno && GNOHOME=$(ROOT)/.cache/gnohome $(GNO) test ./p/... ./r/...
