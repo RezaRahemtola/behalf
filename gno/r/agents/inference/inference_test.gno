@@ -150,6 +150,15 @@ func scenarioMarkPaidRejections(cur realm, t *testing.T) {
 	uassert.Equal(t, "unauthorized", MarkPaid(cross(cur), "m3", foreign))
 	uassert.Equal(t, "expired", MarkPaid(cross(cur), "m4", short))
 	has(t, GetTaskStatus("m3"), "TASK_STATE_INPUT_REQUIRED")
+
+	// paymentIDs are per root grant: two roots may hold for the same task
+	submit(cur, "m5")
+	h1 := holdFor(cur, t, path, 100000, "m5", 3600)
+	h2 := holdFor(cur, t, path, 100000, "m5", 3600)
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	has(t, MarkPaid(cross(cur), "m5", h1), "TASK_STATE_WORKING")
+	uassert.Equal(t, "bad_state", MarkPaid(cross(cur), "m5", h2))
 }
 
 func scenarioCompleteCaptureRefused(cur realm, t *testing.T) {
@@ -158,14 +167,47 @@ func scenarioCompleteCaptureRefused(cur realm, t *testing.T) {
 	operator = opAddr
 	testing.SetRealm(testing.NewUserRealm(opAddr))
 	MarkPaid(cross(cur), "c1", hold)
-	// Someone else closes the hold first, so capture is refused.
+	// The hold is reclaimed after its deadline, so capture is refused.
+	t0 := time.Now().Unix()
+	setNow(t0 + 3600)
 	testing.SetRealm(testing.NewUserRealm(owner))
-	uassert.Equal(t, "ok", behalf.Void(cross(cur), hold))
+	uassert.Equal(t, "unauthorized", behalf.Void(cross(cur), hold))
+	uassert.Equal(t, "ok", behalf.Reclaim(cross(cur), hold))
+	setNow(t0)
 	operator = opAddr
 	testing.SetRealm(testing.NewUserRealm(opAddr))
 	uassert.Equal(t, "bad_state", Complete(cross(cur), "c1", "h", "u"))
 	has(t, GetTaskStatus("c1"), "TASK_STATE_WORKING")
 	has(t, Fail(cross(cur), "c1", "hold voided"), "TASK_STATE_FAILED")
+}
+
+// setNow moves block time; callers must SetRealm afterwards.
+func setNow(ts int64) {
+	ctx := testing.GetContext()
+	ctx.Time = time.Unix(ts, 0)
+	testing.SetContext(ctx)
+}
+
+func TestSetOperator(cur realm, t *testing.T) {
+	op2 := testutils.TestAddress("inf-op2")
+	operator = opAddr
+	for _, who := range []address{client, op2} {
+		testing.SetRealm(testing.NewUserRealm(who))
+		uassert.Equal(t, "unauthorized", SetOperator(cross(cur), op2))
+	}
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/test/proxy"))
+	uassert.Equal(t, "unauthorized", SetOperator(cross(cur), op2))
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	uassert.Equal(t, "bad_request", SetOperator(cross(cur), address("g1bad")))
+	uassert.Equal(t, opAddr, operator)
+	uassert.Equal(t, "ok", SetOperator(cross(cur), op2))
+	uassert.Equal(t, op2, operator)
+	uassert.Equal(t, "unauthorized", SetOperator(cross(cur), opAddr))
+	submit(cur, "so1")
+	testing.SetRealm(testing.NewUserRealm(op2))
+	has(t, Fail(cross(cur), "so1", "x"), "TASK_STATE_FAILED")
+	uassert.Equal(t, "ok", SetOperator(cross(cur), opAddr))
+	uassert.Equal(t, opAddr, operator)
 }
 
 // Balances reset between tests while r/behalf's escrow persists, so every

@@ -49,6 +49,19 @@ func callerID(cur realm) string {
 	return prev.PkgPath()
 }
 
+// SetOperator hands the operator role to addr. Current operator only, by a
+// direct call.
+func SetOperator(cur realm, addr address) string {
+	if !isOperator(cur) {
+		return "unauthorized"
+	}
+	if !addr.IsValid() {
+		return "bad_request"
+	}
+	operator = addr
+	return "ok"
+}
+
 func isOperator(cur realm) bool {
 	prev := cur.Previous()
 	return prev.IsUserCall() && prev.Address() == operator
@@ -113,7 +126,9 @@ func CancelTask(cur realm, taskID string) string {
 }
 
 // MarkPaid links a held payment to an unpaid task and starts work. Operator
-// only. Returns the task JSON or a reason code.
+// only. Returns the task JSON or a reason code. Behalf paymentIDs are unique
+// per root grant only, so several holds may carry a taskID; holdTask keeps
+// each hold linked to at most one task.
 func MarkPaid(cur realm, taskID string, holdID uint64) string {
 	if !isOperator(cur) {
 		return "unauthorized"
