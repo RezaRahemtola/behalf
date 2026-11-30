@@ -447,3 +447,20 @@ func TestApprovalsBehindTombstones(cur realm, t *testing.T) {
 	}
 	setNow(t0)
 }
+
+func TestDanglingPendingKey(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("a-ag-dangle")
+	root := openFor(cur, ag, "account", rules(approvalRules), 1000)
+	for i := 0; i < maxPending-1; i++ {
+		taskOf(t, auth(cur, ag, root, payee.String(), 300, "dg-"+strconv.Itoa(i)))
+	}
+	leaf := getGrant(root)
+	leaf.PendingKeys = append(leaf.PendingKeys, payKey(root, "dg-ghost"))
+	pendingCount++
+	uassert.Equal(t, maxPending, len(leaf.PendingKeys))
+	contains(t, Render("grant/"+strconv.FormatUint(root, 10)+"/approvals"), "dg-0")
+	// at the cap: the dangling key is dropped, making room
+	taskOf(t, auth(cur, ag, root, payee.String(), 300, "dg-new"))
+	uassert.Equal(t, maxPending, len(leaf.PendingKeys))
+	uassert.Equal(t, maxPending, pendingFor(root))
+}

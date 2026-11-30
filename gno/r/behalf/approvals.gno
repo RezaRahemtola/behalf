@@ -136,11 +136,19 @@ func approvalsURL(gid uint64) string {
 func requestApproval(leaf, root *Grant, payee string, amount int64, paymentID string, deadline, now int64) string {
 	if len(leaf.PendingKeys) >= maxPending {
 		var stale []*PreApproval
+		var live []string
 		for _, k := range leaf.PendingKeys {
-			if p := getPre(k); now >= p.Deadline {
+			p := getPre(k)
+			if p == nil {
+				pendingCount--
+				continue
+			}
+			live = append(live, k)
+			if now >= p.Deadline {
 				stale = append(stale, p)
 			}
 		}
+		leaf.PendingKeys = live
 		for _, p := range stale {
 			expirePre(p, now)
 		}
@@ -218,7 +226,7 @@ func gcApprovals(root *Grant, now int64) {
 		root.ApprCursor = cursor
 	}
 	for _, k := range dead {
-		if p := getPre(k); p.State == prePending {
+		if p := getPre(k); p != nil && p.State == prePending {
 			expirePre(p, now)
 		}
 		pre.Remove(k)

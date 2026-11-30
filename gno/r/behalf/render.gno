@@ -192,6 +192,9 @@ func renderApprovals(g *Grant) string {
 	}
 	for _, k := range g.PendingKeys {
 		p := getPre(k)
+		if p == nil {
+			continue
+		}
 		id := taskID(g.Root, p)
 		b.WriteString("## Task " + cell(id) + "\n\n")
 		b.WriteString("- Pay " + gnot(p.Amount) + " GNOT to " + cell(p.Payee) + "\n")
