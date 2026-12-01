@@ -12,6 +12,8 @@ GNOTIF_R := gno/deps/r/nym-gfanton001/gnotif/v1
 # tx-indexer v1.5.1 builds against gno v1.8.0-rc.1 (same tx/event encoding as v1.8.0).
 TXINDEXER_TAG := v1.5.1
 TXINDEXER := $(ROOT)/.cache/bin/tx-indexer
+# a2a-tck commit (spec v1.0.1) that bridge/TCK-REPORT.md reports on.
+TCK_REV := 5e6f37c2d38eb3d7684686243c34d365c83df49b
 DEV_RPC := 127.0.0.1:26657
 DEV_WEB := 127.0.0.1:8888
 INDEXER_ADDR := 127.0.0.1:8546
@@ -20,7 +22,7 @@ GNODEV_FLAGS = local -home $(ROOT)/.cache/gnodev-home -chain-id dev -empty-block
 E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(INDEXER_ADDR)/graphql/query
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
-.PHONY: deps test itest tools dev indexer bridge bridge-test e2e-up e2e-down e2e
+.PHONY: deps test itest tools dev indexer bridge bridge-test e2e-up e2e-down e2e tck
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
 	@test -d .cache/gnotif || (git clone -q https://github.com/gfanton/gnotif .cache/gnotif && git -C .cache/gnotif checkout -q $(GNOTIF_REV))
@@ -90,3 +92,10 @@ e2e: tools indexer
 	@$(STACK) up || exit $$?; \
 	trap '$(STACK) down' EXIT; trap 'exit 130' INT TERM; \
 	cd bridge && $(E2E_ENV) GOTOOLCHAIN=auto go test -tags e2e -count=1 -v ./e2e/...
+
+# Runs a2a-tck against behalfd's echo agent on a fresh local stack; same
+# trap rule as e2e.
+tck: tools indexer bridge
+	@$(STACK) up || exit $$?; \
+	trap '$(STACK) down' EXIT; trap 'exit 130' INT TERM; \
+	TCK_REV=$(TCK_REV) RPC=$(DEV_RPC) INDEXER=$(INDEXER_ADDR) $(ROOT)/scripts/tck.sh
