@@ -50,6 +50,16 @@ jobs:
         run: cd bridge && go vet ./... && go vet -tags e2e ./...
       - run: make bridge-test
 
+  clients:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: clients/*/uv.lock
+      - run: make clients-test
+
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
