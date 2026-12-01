@@ -12,11 +12,15 @@ func main(cur realm) {
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("alice")))
 	echo.SubmitTask(cross(cur), "e1", "echo", "c1", "input more")
 	echo.SubmitTask(cross(cur), "e1", "echo", "c1", "done")
-	echo.SubmitTask(cross(cur), "e2", "echo", "", "x")
+	echo.SubmitTask(cross(cur), "e2", "echo", "", "artifact-file x")
 	echo.SubmitTask(cross(cur), "e3", "echo", "", "input")
 	echo.CancelTask(cross(cur), "e1") // completed: refused, no event
 	echo.CancelTask(cross(cur), "e3")
+	println(echo.Reply("hi"))
 }
+
+// Output:
+// hi
 
 // Events:
 // [

@@ -84,5 +84,17 @@ stdout 'data:text/plain,available'
 stdout 'register: .*func=Register.*username=nym-freely456'
 gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-6 -args available -args ctx -args bad -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout '\\"state\\":\\"TASK_STATE_FAILED\\"'
+# echo: artifact kinds, read-only Reply.
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-10 -args echo -args ctx -args 'artifact-file tck' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout 'data:text/plain;name=output.txt;base64,dGNr'
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-11 -args echo -args ctx -args 'artifact-url https://example.com/output.txt' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\\"text\\":\\"https://example.com/output.txt\\"'
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-12 -args echo -args ctx -args 'artifact-data key=value&count=42' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout 'data:application/json;base64,eyJrZXkiOiJ2YWx1ZSIsImNvdW50Ijo0Mn0='
+gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-13 -args echo -args ctx -args 'artifact-url javascript:x' -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("bad_request" string\)'
+gnokey query vm/qeval --data "$ECHO.Reply(\"Direct message response\")"
+stdout '\("Direct message response" string\)'
+
 gnokey query vm/qeval --data "$NAMES.GetTaskStatus(\"n-1\")"
 stdout 'nym-wonder123'

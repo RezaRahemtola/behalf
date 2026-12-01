@@ -5,6 +5,7 @@ import (
 	"chain"
 	"chain/runtime"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ const (
 	maxInput = 1024
 	maxID    = 64
 	skill    = "echo"
+	maxURL   = 512
 )
 
 var store = a2a.NewStore()
@@ -79,9 +81,13 @@ func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 				return "bad_state"
 			}
 			move(t, a2a.StateWorking, "continued", now)
-			complete(t, input, now)
+			complete(t, input, "data:text/plain,"+input, now)
 			return GetTaskStatus(taskID)
 		}
+	}
+	content, uri, ok := artifact(input)
+	if !ok {
+		return "bad_request"
 	}
 	t, err := store.Submit(taskID, client, path, skill, contextID, hashHex(input), "", 0, now)
 	if err != nil {
@@ -97,13 +103,100 @@ func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 		move(t, a2a.StateRejected, "rejected as requested", now)
 	default:
 		move(t, a2a.StateWorking, "working", now)
-		complete(t, input, now)
+		complete(t, content, uri, now)
 	}
 	return GetTaskStatus(t.ID)
 }
 
-func complete(t *a2a.Task, input string, now int64) {
-	store.SetArtifact(t.ID, hashHex(input), "data:text/plain,"+input)
+// artifact returns the artifact content and URI for input. Inputs starting
+// with "artifact-file", "artifact-url" or "artifact-data" (alone or followed
+// by a space) pick the kind; ok is false when their argument is invalid.
+//   - artifact-file <text>: file output.txt, text/plain, base64 content
+//   - artifact-url <url>: the https URL itself (maxURL bytes, no spaces,
+//     quotes, angle brackets or control characters)
+//   - artifact-data <k=v&...>: a JSON object, base64; distinct keys and
+//     values match validID, values of 1-15 digits (exact as float64) are
+//     numbers
+//
+// Any other input is its own text/plain artifact.
+func artifact(input string) (content, uri string, ok bool) {
+	if arg, is := cutWord(input, "artifact-file"); is {
+		return arg, "data:text/plain;name=output.txt;base64," + base64.StdEncoding.EncodeToString([]byte(arg)), true
+	}
+	if arg, is := cutWord(input, "artifact-url"); is {
+		return arg, arg, validURL(arg)
+	}
+	if arg, is := cutWord(input, "artifact-data"); is {
+		js, ok := dataJSON(arg)
+		return js, "data:application/json;base64," + base64.StdEncoding.EncodeToString([]byte(js)), ok
+	}
+	return input, "data:text/plain," + input, true
+}
+
+func cutWord(s, w string) (string, bool) {
+	if s == w {
+		return "", true
+	}
+	if strings.HasPrefix(s, w+" ") {
+		return s[len(w)+1:], true
+	}
+	return "", false
+}
+
+func validURL(u string) bool {
+	if len(u) > maxURL || !strings.HasPrefix(u, "https://") || len(u) == len("https://") {
+		return false
+	}
+	for i := 0; i < len(u); i++ {
+		c := u[i]
+		if c <= ' ' || c >= 0x7f || c == '"' || c == '<' || c == '>' || c == '\\' || c == '`' {
+			return false
+		}
+	}
+	return true
+}
+
+// dataJSON builds a JSON object from "k=v&k2=v2"; its characters need no
+// JSON escaping because keys and values pass validID.
+func dataJSON(arg string) (string, bool) {
+	if arg == "" {
+		return "", false
+	}
+	out := "{"
+	seen := map[string]bool{}
+	for i, pair := range strings.Split(arg, "&") {
+		k, v, found := strings.Cut(pair, "=")
+		if !found || k == "" || seen[k] || !validID(k) || !validID(v) {
+			return "", false
+		}
+		seen[k] = true
+		if i > 0 {
+			out += ","
+		}
+		out += `"` + k + `":`
+		if isNumber(v) {
+			out += v
+		} else {
+			out += `"` + v + `"`
+		}
+	}
+	return out + "}", true
+}
+
+func isNumber(v string) bool {
+	if v == "" || len(v) > 15 || (len(v) > 1 && v[0] == '0') {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func complete(t *a2a.Task, content, uri string, now int64) {
+	store.SetArtifact(t.ID, hashHex(content), uri)
 	move(t, a2a.StateCompleted, "done", now)
 }
 
@@ -119,6 +212,15 @@ func move(t *a2a.Task, to a2a.State, note string, now int64) error {
 // emitTask emits TaskUpdated; bridges re-read the task with GetTaskStatus.
 func emitTask(t *a2a.Task, s a2a.State) {
 	chain.Emit("TaskUpdated", "task", t.ID, "state", string(s), "context", t.ContextID, "client", t.Client)
+}
+
+// Reply answers input with a message and creates no task. It panics on
+// input over maxInput bytes.
+func Reply(input string) string {
+	if len(input) > maxInput {
+		panic("input too long")
+	}
+	return input
 }
 
 // GetTaskStatus returns the task JSON or "{}" when unknown.
@@ -149,7 +251,7 @@ func CancelTask(cur realm, taskID string) string {
 func card() a2a.Card {
 	return a2a.Card{
 		Name:        "echo",
-		Description: "Test agent that exercises every A2A task state. Input prefixes: complete, fail, input, reject.",
+		Description: "Test agent that exercises every A2A task state. Input prefixes: complete, fail, input, reject, artifact-file, artifact-url, artifact-data.",
 		URL:         path,
 		Version:     "1.0.0",
 		Skills: []a2a.Skill{{

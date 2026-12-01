@@ -106,3 +106,53 @@ func TestRender(cur realm, t *testing.T) {
 	has(t, Render("?x=1"), "# echo")
 	has(t, agents.Render(path), "- card: [gno.land/r/")
 }
+
+func TestArtifactKinds(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(alice))
+	r := SubmitTask(cross(cur), "a1", "echo", "", "artifact-file tck")
+	has(t, r, "data:text/plain;name=output.txt;base64,dGNr")
+	has(t, r, hashHex("tck"))
+	has(t, SubmitTask(cross(cur), "a2", "echo", "", "artifact-file"), "data:text/plain;name=output.txt;base64,\"")
+	r = SubmitTask(cross(cur), "a3", "echo", "", "artifact-url https://example.com/output.txt")
+	has(t, r, `"text":"https://example.com/output.txt"`)
+	has(t, r, "TASK_STATE_COMPLETED")
+	r = SubmitTask(cross(cur), "a4", "echo", "", "artifact-data key=value&count=42&id=007")
+	// {"key":"value","count":42,"id":"007"}
+	has(t, r, "data:application/json;base64,eyJrZXkiOiJ2YWx1ZSIsImNvdW50Ijo0MiwiaWQiOiIwMDcifQ==")
+	has(t, r, hashHex(`{"key":"value","count":42,"id":"007"}`))
+	has(t, SubmitTask(cross(cur), "a5", "echo", "", "artifact-filex"), "data:text/plain,artifact-filex")
+	for _, in := range []string{
+		"artifact-url", "artifact-url http://example.com", "artifact-url https://", "artifact-url https://a b",
+		`artifact-url https://a"b`, "artifact-url https://a<b", "artifact-url https://" + strings.Repeat("a", 505),
+		"artifact-data", "artifact-data k", "artifact-data =v", "artifact-data k=v&", "artifact-data k=v&k=w", "artifact-data k=a b", `artifact-data k="`,
+	} {
+		uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "", "echo", "", in), in)
+	}
+	has(t, SubmitTask(cross(cur), "", "echo", "", "artifact-url https://"+strings.Repeat("a", 504)), "TASK_STATE_COMPLETED")
+}
+
+func TestDataJSON(t *testing.T) {
+	for in, want := range map[string]string{
+		"a=1":                `{"a":1}`,
+		"a=0":                `{"a":0}`,
+		"a=01":               `{"a":"01"}`,
+		"a=-1":               `{"a":"-1"}`,
+		"a=1.5":              `{"a":"1.5"}`,
+		"a=":                 `{"a":""}`,
+		"a=123456789012345":  `{"a":123456789012345}`,
+		"a=1234567890123456": `{"a":"1234567890123456"}`,
+		"a=1&b=x":            `{"a":1,"b":"x"}`,
+	} {
+		got, ok := dataJSON(in)
+		uassert.True(t, ok, in)
+		uassert.Equal(t, want, got, in)
+	}
+	_, ok := dataJSON("a=1&a=2")
+	uassert.False(t, ok)
+}
+
+func TestReply(cur realm, t *testing.T) {
+	uassert.Equal(t, "Direct message response", Reply("Direct message response"))
+	uassert.Equal(t, "", Reply(""))
+	uassert.PanicsWithMessage(t, cur, "input too long", func() { Reply(strings.Repeat("x", 1025)) })
+}
