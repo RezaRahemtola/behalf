@@ -134,6 +134,10 @@ func (x realmExecutor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) 
 			x.refuse(ctx, ec, out, err)
 			return
 		}
+		if x.tck && ec.StoredTask == nil && strings.HasPrefix(ec.Message.ID, tckReplyPrefix) {
+			x.reply(ctx, ec, yield, input)
+			return
+		}
 		var userMsg *sdk.Message
 		if ec.StoredTask == nil {
 			userMsg = ec.Message
@@ -373,9 +377,26 @@ func (b *backend) input(m *sdk.Message, stored *sdk.Task, reqMeta map[string]any
 	return skill, input, nil
 }
 
+// reply answers a message with the realm's read-only Reply: an agent
+// message, no tx and no task.
+func (b *backend) reply(ctx context.Context, ec *a2asrv.ExecutorContext, yield func(sdk.Event, error) bool, input string) {
+	res, err := b.chain.QEvalCall(ctx, b.realm, "Reply", input)
+	if err != nil {
+		yield(nil, fmt.Errorf("%w: Reply: %v", sdk.ErrInternalError, err))
+		return
+	}
+	m := sdk.NewMessage(sdk.MessageRoleAgent, sdk.NewTextPart(res))
+	m.ContextID = ec.ContextID
+	yield(m, nil)
+}
+
+// tckReplyPrefix is the a2a-tck scenario that expects a message, not a task.
+const tckReplyPrefix = "tck-message-response"
+
 // tckInput maps an a2a-tck scenario (named by the message id prefix) to the
-// echo realm input that makes the realm itself produce the expected state or
-// artifact. Scenarios echo cannot express pass through unchanged.
+// echo realm input that makes the realm itself produce the expected state,
+// artifact or reply. Scenarios echo cannot express pass through unchanged.
+// tck-artifact-file-url must be matched before tck-artifact-file.
 func tckInput(messageID, input string) string {
 	switch {
 	case strings.HasPrefix(messageID, "tck-input-required"):
@@ -384,6 +405,14 @@ func tckInput(messageID, input string) string {
 		return "reject " + input
 	case strings.HasPrefix(messageID, "tck-artifact-text"):
 		return "Generated text content"
+	case strings.HasPrefix(messageID, "tck-artifact-file-url"):
+		return "artifact-url https://example.com/output.txt"
+	case strings.HasPrefix(messageID, "tck-artifact-file"):
+		return "artifact-file tck"
+	case strings.HasPrefix(messageID, "tck-artifact-data"):
+		return "artifact-data key=value&count=42"
+	case strings.HasPrefix(messageID, tckReplyPrefix):
+		return "Direct message response"
 	}
 	return input
 }

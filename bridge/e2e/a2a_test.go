@@ -212,6 +212,32 @@ func TestA2AEchoCompleted(t *testing.T) {
 	}
 }
 
+// A task the client's key submits without the bridge, which never polls it,
+// reaches the bridge through its TaskUpdated events.
+func TestA2ARealmTaskFromEvents(t *testing.T) {
+	e := setup(t)
+	ctx := ctxT(t, 2*time.Minute)
+	m := master(t, ctx, e)
+	b := startBridge(t, e, e.c, one(m), realmAgent("echo", echo))
+	c := b.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	id := token("oob")
+	if r, _, err := e.c.Call(ctx, m, echo, "SubmitTask", id, "echo", "", "input out of band"); err != nil || !strings.Contains(r, "TASK_STATE_INPUT_REQUIRED") {
+		t.Fatalf("SubmitTask %q, %v", r, err)
+	}
+	waitFor(t, 20*time.Second, "event-imported task in ListTasks", func() bool {
+		l, err := c.ListTasks(ctx, &sdk.ListTasksRequest{})
+		if err != nil {
+			return false
+		}
+		for _, task := range l.Tasks {
+			if string(task.ID) == id && task.Status.State == sdk.TaskStateInputRequired {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func TestA2ANamesLookup(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, time.Minute)

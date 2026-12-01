@@ -27,6 +27,10 @@ const (
 // ApprovalEvents are the r/behalf events that change an approval task.
 var ApprovalEvents = []string{"ApprovalRequested", "ApprovalGranted", "ApprovalRejected", "ApprovalCancelled", "ApprovalExpired"}
 
+// TaskEvents are the realm agents' task events (attrs task, state, context,
+// client).
+var TaskEvents = []string{"TaskUpdated"}
+
 // AgentConfig is one served agent.
 type AgentConfig struct {
 	Name   string // URL segment: /agents/<Name>
@@ -261,17 +265,19 @@ func (s *Server) Card(name string) *sdk.AgentCard {
 	return nil
 }
 
-// Run polls open realm-agent tasks and follows approval events until ctx
-// ends.
+// Run follows realm-agent task events, polls open realm-agent tasks and
+// follows approval events until ctx ends.
 func (s *Server) Run(ctx context.Context) error {
-	errc := make(chan error, 2*len(s.agents))
+	errc := make(chan error, 3*len(s.agents))
 	n := 0
 	for _, a := range s.agents {
 		n += 2
 		go func() { errc <- s.pruneLoop(ctx, a) }()
 		switch a.cfg.Kind {
 		case KindRealm:
+			n++
 			go func() { errc <- s.pollLoop(ctx, a) }()
+			go func() { errc <- s.taskEventsLoop(ctx, a) }()
 		case KindApprovals:
 			go func() { errc <- s.approvalsLoop(ctx, a) }()
 		}
@@ -285,9 +291,10 @@ func (s *Server) Run(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// pollLoop re-reads every watched task: realm agents emit no task events,
-// so changes made outside the bridge (a payment linked, a cancel by the
-// client's own key) are only seen by polling.
+// pollLoop re-reads every watched task. It is the fallback for
+// taskEventsLoop: without an event feed (indexer and RPC down, or a gap
+// while resubscribing) changes made outside the bridge (a payment linked, a
+// cancel by the client's own key) are still seen.
 func (s *Server) pollLoop(ctx context.Context, a *agent) error {
 	t := time.NewTicker(s.cfg.PollInterval)
 	defer t.Stop()
@@ -362,42 +369,35 @@ func (s *Server) prune(ctx context.Context, a *agent) {
 	forgetPushes(ctx, a.pushes, gone)
 }
 
-// Resubscribe delays after a failed or closed approvals feed.
+// Resubscribe delays after a failed or closed event feed.
 var feedBackoffMin, feedBackoffMax = time.Second, 30 * time.Second
 
-// approvalsLoop imports every approval task an r/behalf event touches, after
-// the ones still pending from before the start. A failed or closed feed is
-// resubscribed with capped exponential backoff; each resubscribe re-imports
-// the pending window to cover the gap.
-func (s *Server) approvalsLoop(ctx context.Context, a *agent) error {
+// follow hands every event of types from the agent's realm to on, calling
+// subscribed after each successful subscribe. A failed or closed feed is
+// resubscribed with capped exponential backoff.
+func (s *Server) follow(ctx context.Context, a *agent, types []string, subscribed func(), on func(events.Event)) error {
 	if s.feed == nil {
 		<-ctx.Done()
 		return ctx.Err()
 	}
 	delay := feedBackoffMin
 	for {
-		ch, err := s.feed.Subscribe(ctx, a.cfg.Realm, ApprovalEvents)
+		ch, err := s.feed.Subscribe(ctx, a.cfg.Realm, types)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			a.b.log.Error("approvals feed subscribe failed", "err", err, "retry_in", delay)
+			a.b.log.Error("event feed subscribe failed", "err", err, "retry_in", delay)
 		} else {
 			delay = feedBackoffMin
-			if s.cfg.Backlog != nil {
-				// The subscription starts after the head it read; reading the head
-				// again afterwards leaves no gap between history and stream.
-				if err := s.importPending(ctx, a); err != nil && ctx.Err() == nil {
-					a.b.log.Warn("pending approvals not imported", "err", err)
-				}
-			}
+			subscribed()
 			for ev := range ch {
-				s.importApproval(ctx, a, ev.Attrs["task"], ev.Type)
+				on(ev)
 			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			a.b.log.Error("approvals feed closed", "retry_in", delay)
+			a.b.log.Error("event feed closed", "retry_in", delay)
 		}
 		select {
 		case <-ctx.Done():
@@ -406,6 +406,66 @@ func (s *Server) approvalsLoop(ctx context.Context, a *agent) error {
 		}
 		delay = min(delay*2, feedBackoffMax)
 	}
+}
+
+// taskEventsLoop applies every realm task a TaskUpdated event names to the
+// cache, for tasks of configured clients. A tx's events for one task are
+// applied with a single read. Changes missed while resubscribing are left to
+// pollLoop.
+func (s *Server) taskEventsLoop(ctx context.Context, a *agent) error {
+	var last string
+	return s.follow(ctx, a, TaskEvents, func() { last = "" }, func(ev events.Event) {
+		key := ev.TxHash + "/" + ev.Attrs["task"]
+		if ev.TxHash != "" && key == last {
+			return
+		}
+		last = key
+		s.importTask(ctx, a, ev)
+	})
+}
+
+func (s *Server) importTask(ctx context.Context, a *agent, ev events.Event) {
+	id := sdk.TaskID(ev.Attrs["task"])
+	owner := s.clients.byKey[ev.Attrs["client"]]
+	if id == "" || owner == nil || a.b.hub.isActive(id) {
+		return
+	}
+	ct, err := a.b.fetch(ctx, id)
+	if err != nil {
+		if !errors.Is(err, errNoTask) && ctx.Err() == nil {
+			a.b.log.Warn("task event", "task", id, "err", err)
+		}
+		return
+	}
+	if s.clients.owner(ct) != owner {
+		return
+	}
+	task, err := a.b.hub.apply(withPrincipal(ctx, owner), ct, a.b.realm, a.b.pay)
+	if err != nil {
+		a.b.log.Warn("task event", "task", id, "err", err)
+		return
+	}
+	if task.Status.State.Terminal() && string(task.Status.State) == ct.Status.State {
+		a.b.hub.unwatch(id)
+	}
+}
+
+// approvalsLoop imports every approval task an r/behalf event touches, after
+// the ones still pending from before the start. Each resubscribe re-imports
+// the pending window to cover the gap.
+func (s *Server) approvalsLoop(ctx context.Context, a *agent) error {
+	return s.follow(ctx, a, ApprovalEvents, func() {
+		if s.cfg.Backlog == nil {
+			return
+		}
+		// The subscription starts after the head it read; reading the head
+		// again afterwards leaves no gap between history and stream.
+		if err := s.importPending(ctx, a); err != nil && ctx.Err() == nil {
+			a.b.log.Warn("pending approvals not imported", "err", err)
+		}
+	}, func(ev events.Event) {
+		s.importApproval(ctx, a, ev.Attrs["task"], ev.Type)
+	})
 }
 
 // maxImport bounds the approval tasks imported at start.

@@ -157,6 +157,9 @@ func (f *fakeChain) QEvalCall(ctx context.Context, pkg, fn string, args ...strin
 			return js, nil
 		}
 		return "{}", nil
+	case "Reply":
+		r.calls = append(r.calls, fn)
+		return args[0], nil
 	}
 	return "", fmt.Errorf("unexpected qeval %s", fn)
 }
@@ -916,4 +919,123 @@ func TestApprovalsFeedResubscribes(t *testing.T) {
 func mustSigner(t *testing.T) chain.Signer {
 	a, _ := testSigners(t)
 	return a
+}
+
+func TestTCKMessageReply(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil)
+	for _, tr := range []sdk.TransportProtocol{sdk.TransportProtocolJSONRPC, sdk.TransportProtocolHTTPJSON} {
+		m := userMsg("hi")
+		m.ID = "tck-message-response-" + string(tr)
+		res, err := ts.client(t, "echo", tr).SendMessage(context.Background(), &sdk.SendMessageRequest{Message: m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, ok := res.(*sdk.Message)
+		if !ok || msg.Role != sdk.MessageRoleAgent || len(msg.Parts) != 1 || msg.Parts[0].Text() != "Direct message response" || msg.TaskID != "" {
+			t.Fatalf("%s: result %#v", tr, res)
+		}
+	}
+	fc.mu.Lock()
+	calls := fc.realms["r/echo"].calls
+	fc.mu.Unlock()
+	if len(calls) != 2 || calls[0] != "Reply" || calls[1] != "Reply" {
+		t.Fatalf("calls %v", calls)
+	}
+}
+
+type chanFeed struct{ ch chan events.Event }
+
+func (f chanFeed) Subscribe(ctx context.Context, pkg string, types []string) (<-chan events.Event, error) {
+	if pkg != "r/echo" || len(types) != 1 || types[0] != "TaskUpdated" {
+		return make(chan events.Event), nil
+	}
+	return f.ch, nil
+}
+
+// A TaskUpdated event brings the cached task to the chain state without
+// waiting for the poller.
+func TestTaskEventApplied(t *testing.T) {
+	fc := newFakeChain()
+	feed := chanFeed{ch: make(chan events.Event)}
+	alice, bob := testSigners(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv, err := New(ctx, fc, feed, Config{
+		BaseURL: "http://x", ChainID: "dev", Escrow: "r/approvals", Default: "echo",
+		PollInterval: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Agents: []AgentConfig{{Name: "echo", Realm: "r/echo", Kind: KindRealm}},
+		Clients: []ClientConfig{
+			{Name: "alice", TokenHash: sha256.Sum256([]byte(aliceToken)), Signer: alice},
+			{Name: "bob", TokenHash: sha256.Sum256([]byte(bobToken)), Signer: bob},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Run(ctx)
+	a := srv.agent("echo")
+	key := alice.Key().String()
+	open := withClient(realmJSON("t1", "c1", "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED"), key)
+	fc.set("r/echo", "t1", open)
+	owner := srv.clients.byKey[key]
+	if _, err := a.b.hub.apply(withPrincipal(ctx, owner), mustParse(t, open), "r/echo", nil); err != nil {
+		t.Fatal(err)
+	}
+	a.b.hub.watchFor("t1", owner, time.Hour)
+	sub := a.b.hub.subscribe("t1")
+	defer a.b.hub.unsubscribe("t1", sub)
+	fc.set("r/echo", "t1", withClient(realmJSON("t1", "c1", "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_CANCELED"), key))
+	attrs := func(client string) map[string]string {
+		return map[string]string{"task": "t1", "state": "TASK_STATE_CANCELED", "context": "c1", "client": client}
+	}
+	// An event naming another client is ignored.
+	feed.ch <- events.Event{Type: "TaskUpdated", TxHash: "h0", Attrs: attrs(bob.Key().String())}
+	feed.ch <- events.Event{Type: "TaskUpdated", TxHash: "h1", Attrs: attrs(key)}
+	select {
+	case ev := <-sub.ch:
+		if su, ok := ev.(*sdk.TaskStatusUpdateEvent); !ok || su.Status.State != sdk.TaskStateCanceled {
+			t.Fatalf("event %#v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("event not applied")
+	}
+	st, err := a.b.hub.get(withPrincipal(ctx, owner), "t1")
+	if err != nil || st.Task.Status.State != sdk.TaskStateCanceled {
+		t.Fatalf("cached %v %v", st, err)
+	}
+	if _, ok := a.b.hub.watched()["t1"]; ok {
+		t.Fatal("terminal task still watched")
+	}
+}
+
+// A read older than the cache (taken before a newer one was applied) never
+// rolls a task back, terminal or not.
+func TestStaleReadIgnored(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil, func(c *Config) { c.PollInterval = time.Hour })
+	a := ts.srv.agent("echo")
+	key := ts.alice.Key().String()
+	owner := ts.srv.clients.byKey[key]
+	ctx := withPrincipal(context.Background(), owner)
+	submitted := mustParse(t, withClient(realmJSON("t1", "c1", "", "TASK_STATE_SUBMITTED"), key))
+	open := mustParse(t, withClient(realmJSON("t1", "c1", "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED"), key))
+	canceled := mustParse(t, withClient(realmJSON("t1", "c1", "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_CANCELED"), key))
+	if _, err := a.b.hub.apply(ctx, open, "r/echo", nil); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := a.b.hub.apply(ctx, submitted, "r/echo", nil); err != nil || task.Status.State != sdk.TaskStateInputRequired {
+		t.Fatalf("open task rolled back: %v %v", task, err)
+	}
+	if _, err := a.b.hub.apply(ctx, canceled, "r/echo", nil); err != nil {
+		t.Fatal(err)
+	}
+	task, err := a.b.hub.apply(ctx, open, "r/echo", nil)
+	if err != nil || task.Status.State != sdk.TaskStateCanceled {
+		t.Fatalf("terminal task replaced by stale read: %v %v", task, err)
+	}
+	st, err := a.b.hub.get(ctx, "t1")
+	if err != nil || st.Task.Status.State != sdk.TaskStateCanceled || historyLen(st.Task) != 3 {
+		t.Fatalf("cached %v %v", st, err)
+	}
 }

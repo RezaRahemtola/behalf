@@ -167,7 +167,8 @@ func (h *hub) get(ctx context.Context, id sdk.TaskID) (*taskstore.StoredTask, er
 
 // apply brings the cached task to the chain state c: it stores, pushes and
 // publishes the events between them. It does nothing while an execution owns
-// the task. A cached terminal task that the chain contradicts (a tx the
+// the task, or when c is older than the cache (fewer history entries): the
+// poller and the event loop read the chain concurrently, outside applyMu. A cached terminal task that the chain contradicts (a tx the
 // bridge gave up on committed late) is replaced whole: a2a-go refuses
 // updates to terminal tasks. ctx's principal must be the task's owner. It
 // returns the cached task afterwards.
@@ -188,6 +189,9 @@ func (h *hub) apply(ctx context.Context, c *chainTask, realm string, pay *payInf
 	var prev *sdk.Task
 	if st != nil {
 		prev = st.Task
+	}
+	if prev != nil && len(c.History) < historyLen(prev) {
+		return prev, nil
 	}
 	if prev != nil && prev.Status.State.Terminal() &&
 		(string(prev.Status.State) != c.Status.State || historyLen(prev) != len(c.History)) {

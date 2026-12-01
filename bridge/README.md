@@ -180,7 +180,9 @@ Deploy (contracts are immutable once deployed: review first):
 - **Indexer or gnotif down.** The approvals event feed resubscribes with
   capped backoff and re-imports the pending window; with `indexerWS` unset it
   polls blocks over RPC (slow for a large `approvalsLookback`; a warning is
-  logged at start). Realm tasks are polled regardless. gnotif is the
+  logged at start). Realm agent tasks follow their `TaskUpdated` events, and
+  open tasks the bridge started are also polled, so they keep updating while
+  the feed is down. gnotif is the
   primary push channel; if it is down, only the bridge's backup Web Push (when
   configured) notifies, and approvals still work from the approve page.
 
@@ -193,8 +195,9 @@ Deploy (contracts are immutable once deployed: review first):
   registered again. Backup Web Push subscriptions persist in `storeFile`.
 - **Cache bounds.** Forgotten tasks reappear when read by id; a client counting
   tasks through ListTasks may see fewer than exist on chain.
-- **Realm agents emit no task events**: open tasks are polled (`pollInterval`)
-  for at most 24 h after first seen.
+- **Task events only from the feed's start.** `TaskUpdated` events are followed
+  from behalfd's start, not replayed; open tasks the bridge started are also
+  polled (`pollInterval`) for at most 24 h after first seen.
 - **Sessions.** Expiry and the 16-per-account limit are the chain's; `list`
   shows chain state, not what clients still hold. SpendLimit is a lifetime cap
   sized from estimates: a session that runs out fails its txs until replaced.

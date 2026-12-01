@@ -158,6 +158,8 @@ func TestArtifactParts(t *testing.T) {
 		{uri: "data:text/plain;base64,aGk=", kind: "text", text: "hi"},
 		{uri: `data:application/json,{"key":"value","count":42}`, kind: "data", data: map[string]any{"key": "value", "count": float64(42)}},
 		{uri: "data:text/plain;name=output.txt,tck", kind: "raw", file: "output.txt", media: "text/plain", text: "tck"},
+		{uri: "data:text/plain;name=output.txt;base64,dGNr", kind: "raw", file: "output.txt", media: "text/plain", text: "tck"},
+		{uri: "data:application/json;base64,eyJrZXkiOiJ2YWx1ZSIsImNvdW50Ijo0Mn0=", kind: "data", data: map[string]any{"key": "value", "count": float64(42)}},
 		{uri: "data:image/png;base64,AAE=", kind: "raw", media: "image/png", text: "\x00\x01"},
 		{uri: "https://example.com/output.txt", kind: "url", file: "output.txt", media: "text/plain"},
 		{uri: "ipfs://bafy", kind: "url"},
@@ -242,11 +244,15 @@ func TestBridgeCard(t *testing.T) {
 
 func TestTCKInput(t *testing.T) {
 	for id, want := range map[string]string{
-		"tck-input-required-ab12": "input hi",
-		"tck-reject-task-ab12":    "reject hi",
-		"tck-artifact-text-ab12":  "Generated text content",
-		"tck-complete-task-ab12":  "hi",
-		"m-1":                     "hi",
+		"tck-input-required-ab12":    "input hi",
+		"tck-reject-task-ab12":       "reject hi",
+		"tck-artifact-text-ab12":     "Generated text content",
+		"tck-artifact-file-ab12":     "artifact-file tck",
+		"tck-artifact-file-url-ab12": "artifact-url https://example.com/output.txt",
+		"tck-artifact-data-ab12":     "artifact-data key=value&count=42",
+		"tck-message-response-ab12":  "Direct message response",
+		"tck-complete-task-ab12":     "hi",
+		"m-1":                        "hi",
 	} {
 		if got := tckInput(id, "hi"); got != want {
 			t.Errorf("%s: %q, want %q", id, got, want)
