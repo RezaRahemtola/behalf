@@ -408,7 +408,7 @@ func TestSubscribeChecks(t *testing.T) {
 	ps := pushService(t, nil)
 	defer ps.Close()
 	b := newBrowser(t, ps, "/push/0")
-	created := http.StatusCreated
+	created := http.StatusOK
 	accept := statusService(&created)
 	defer accept.Close()
 	p := testPush(t, "")

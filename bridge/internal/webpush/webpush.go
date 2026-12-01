@@ -250,8 +250,8 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, payload []byte) err
 		return err
 	}
 	defer resp.Body.Close()
-	// RFC 8030: 201 Created, or 202 Accepted with a push receipt.
-	if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusAccepted {
+	// Any 2xx accepts: RFC 8030 says 201, but WNS and Edge answer 200.
+	if resp.StatusCode/100 == 2 {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil
 	}

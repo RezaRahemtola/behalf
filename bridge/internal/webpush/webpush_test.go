@@ -133,6 +133,12 @@ func TestSend(t *testing.T) {
 	if err := s.Send(context.Background(), sub, []byte(`{"title":"x"}`)); err != nil || string(got) != `{"title":"x"}` {
 		t.Fatalf("send %q, %v", got, err)
 	}
+	for _, code := range []int{http.StatusOK, http.StatusAccepted} {
+		status = code
+		if err := s.Send(context.Background(), sub, []byte("x")); err != nil {
+			t.Fatalf("%d: %v", code, err)
+		}
+	}
 	status = http.StatusGone
 	var se *StatusError
 	if err := s.Send(context.Background(), sub, []byte("x")); !errors.As(err, &se) || !se.Gone() {
