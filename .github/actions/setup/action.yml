@@ -5,8 +5,8 @@ runs:
   steps:
     - uses: actions/setup-go@v7
       with:
-        # Matches the go directive of gno v1.8.0; toolchain downloads stay off.
-        go-version: 1.25.9
+        # a2a-go v2 needs go >= 1.26 (bridge/go.mod); gno v1.8.0 builds with it.
+        go-version: 1.26.0
         cache-dependency-path: |
           tests/integration/go.sum
           bridge/go.sum

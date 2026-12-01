@@ -367,3 +367,13 @@ func (c *Client) query(ctx context.Context, path, data string) (string, error) {
 func HashTx(bz []byte) string {
 	return base64.StdEncoding.EncodeToString(types.Tx(bz).Hash())
 }
+
+// QFuncs returns pkg's exported functions as vm/qfuncs JSON.
+func (c *Client) QFuncs(ctx context.Context, pkg string) (string, error) {
+	return c.query(ctx, "vm/qfuncs", pkg)
+}
+
+// QDoc returns pkg's documentation as vm/qdoc JSON.
+func (c *Client) QDoc(ctx context.Context, pkg string) (string, error) {
+	return c.query(ctx, "vm/qdoc", pkg)
+}

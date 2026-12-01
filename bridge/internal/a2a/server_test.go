@@ -1,0 +1,869 @@
+package a2a
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	sdk "github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2aclient"
+	"github.com/a2aproject/a2a-go/v2/a2aclient/agentcard"
+	"github.com/gnolang/gno/tm2/pkg/crypto/bip39"
+
+	"behalf/bridge/internal/chain"
+)
+
+const (
+	namesCard     = `{"name":"names","description":"Names.","version":"1.0.0","supportedInterfaces":[],"capabilities":{},"defaultInputModes":["text/plain"],"defaultOutputModes":["text/plain"],"skills":[{"id":"lookup","name":"Lookup","description":"Looks up.","tags":[]},{"id":"available","name":"Available","description":"Checks.","tags":[]}],"extensions":[]}`
+	approvalsCard = `{"name":"Behalf approvals","description":"Approvals.","version":"0.1.0","supportedInterfaces":[],"capabilities":{},"defaultInputModes":["text/plain"],"defaultOutputModes":["text/plain"],"skills":[{"id":"approval","name":"Payment approval","description":"Asks.","tags":[]}],"extensions":[]}`
+	test1Mnemonic = "source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
+	aliceToken    = "alice-token-0123456789"
+	bobToken      = "bob-token-0123456789"
+)
+
+// signers: alice is gnodev's test1, bob a fixed second key.
+func testSigners(t *testing.T) (alice, bob chain.Signer) {
+	t.Helper()
+	a, err := chain.MnemonicSigner(test1Mnemonic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := bip39.NewMnemonic(bytes.Repeat([]byte{7}, 32))
+	b, err := chain.MnemonicSigner(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, b
+}
+
+// withClient sets the on-chain client of a realmJSON task.
+func withClient(js, key string) string {
+	return strings.Replace(js, `"client":"g1client"`, `"client":"`+key+`"`, 1)
+}
+
+// fakeRealm is an echo-like realm: tasks by id, SubmitTask completes unless
+// the input starts with "input".
+type fakeRealm struct {
+	card  string
+	tasks map[string]string
+	calls []string
+}
+
+// fakeChain is an in-memory chain. submit, when set, replaces SubmitTask.
+type fakeChain struct {
+	mu     sync.Mutex
+	realms map[string]*fakeRealm
+	txs    map[string]*chain.TxStatus
+	submit func(pkg, id, ctxID, input string) (string, string, error)
+	n      int
+}
+
+func newFakeChain() *fakeChain {
+	return &fakeChain{
+		realms: map[string]*fakeRealm{
+			"r/echo":      {card: echoCard, tasks: map[string]string{}},
+			"r/names":     {card: namesCard, tasks: map[string]string{}},
+			"r/approvals": {card: approvalsCard, tasks: map[string]string{}},
+		},
+		txs: map[string]*chain.TxStatus{},
+	}
+}
+
+func (f *fakeChain) set(pkg, id, js string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.realms[pkg].tasks[id] = js
+}
+
+func (f *fakeChain) commit(hash string, st *chain.TxStatus) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.txs[hash] = st
+}
+
+func (f *fakeChain) callCount(pkg string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.realms[pkg].calls)
+}
+
+func (f *fakeChain) setSubmit(fn func(pkg, id, ctxID, input string) (string, string, error)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.submit = fn
+}
+
+func (f *fakeChain) CallWith(ctx context.Context, s chain.Signer, o chain.TxOpts, pkg, fn string, args ...string) (string, string, error) {
+	f.mu.Lock()
+	f.n++
+	hash := fmt.Sprintf("tx%d", f.n)
+	r := f.realms[pkg]
+	r.calls = append(r.calls, fn)
+	submit := f.submit
+	f.mu.Unlock()
+	key := s.Key().String()
+	switch fn {
+	case "SubmitTask":
+		id, input := args[0], args[3]
+		if submit != nil {
+			return submit(pkg, id, args[2], input)
+		}
+		js := realmJSON(id, args[2], "data:text/plain,"+input, "TASK_STATE_SUBMITTED", "TASK_STATE_WORKING", "TASK_STATE_COMPLETED")
+		if strings.HasPrefix(input, "input") {
+			js = realmJSON(id, args[2], "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED")
+		}
+		js = withClient(js, key)
+		f.set(pkg, id, js)
+		return js, hash, nil
+	case "CancelTask":
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		old, ok := r.tasks[args[0]]
+		if !ok {
+			return "not_found", hash, nil
+		}
+		ct, _ := parseChainTask(old)
+		js := withClient(realmJSON(args[0], ct.ContextID, "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_CANCELED"), key)
+		r.tasks[args[0]] = js
+		if pkg == "r/approvals" {
+			return "ok", hash, nil
+		}
+		return js, hash, nil
+	}
+	return "", hash, fmt.Errorf("unexpected call %s", fn)
+}
+
+func (f *fakeChain) QEvalCall(ctx context.Context, pkg, fn string, args ...string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.realms[pkg]
+	switch fn {
+	case "AgentCard":
+		return r.card, nil
+	case "GetTaskStatus":
+		if js, ok := r.tasks[args[0]]; ok {
+			return js, nil
+		}
+		return "{}", nil
+	}
+	return "", fmt.Errorf("unexpected qeval %s", fn)
+}
+
+func (f *fakeChain) TxResult(ctx context.Context, hash string) (*chain.TxStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.txs[hash], nil
+}
+
+type testServer struct {
+	srv        *Server
+	http       *httptest.Server
+	alice, bob chain.Signer
+}
+
+// newTestServer serves echo, names and approvals for two clients: alice
+// (test1, or aliceSigner) and bob.
+func newTestServer(t *testing.T, c Chain, aliceSigner *chain.Signer, tune ...func(*Config)) *testServer {
+	t.Helper()
+	alice, bob := testSigners(t)
+	if aliceSigner != nil {
+		alice = *aliceSigner
+	}
+	hs := httptest.NewUnstartedServer(nil)
+	cfg := Config{
+		BaseURL: "http://" + hs.Listener.Addr().String(), ChainID: "dev", Escrow: "r/approvals", Default: "echo",
+		PollInterval: 20 * time.Millisecond, ResolveTimeout: time.Second,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Agents: []AgentConfig{
+			{Name: "echo", Realm: "r/echo", Kind: KindRealm, TCK: true},
+			{Name: "names", Realm: "r/names", Kind: KindRealm},
+			{Name: "approvals", Realm: "r/approvals", Kind: KindApprovals},
+		},
+		Clients: []ClientConfig{
+			{Name: "alice", TokenHash: sha256.Sum256([]byte(aliceToken)), Signer: alice},
+			{Name: "bob", TokenHash: sha256.Sum256([]byte(bobToken)), Signer: bob},
+		},
+	}
+	for _, f := range tune {
+		f(&cfg)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	srv, err := New(ctx, c, nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs.Config.Handler = srv.Handler()
+	hs.Start()
+	go srv.Run(ctx)
+	t.Cleanup(func() { cancel(); hs.Close() })
+	return &testServer{srv: srv, http: hs, alice: alice, bob: bob}
+}
+
+// bearer adds a token to every request.
+type bearer struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return b.next.RoundTrip(r)
+}
+
+// client is a stock a2a-go client of the agent, authenticated as alice.
+func (ts *testServer) client(t *testing.T, agent string, transport sdk.TransportProtocol) *a2aclient.Client {
+	return ts.clientAs(t, agent, transport, aliceToken)
+}
+
+func (ts *testServer) clientAs(t *testing.T, agent string, transport sdk.TransportProtocol, token string) *a2aclient.Client {
+	t.Helper()
+	ctx := context.Background()
+	card, err := agentcard.DefaultResolver.Resolve(ctx, ts.srv.URL(agent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc := &http.Client{Transport: bearer{token, http.DefaultTransport}}
+	c, err := a2aclient.NewFromCard(ctx, card,
+		a2aclient.WithJSONRPCTransport(hc), a2aclient.WithRESTTransport(hc),
+		a2aclient.WithConfig(a2aclient.Config{PreferredTransports: []sdk.TransportProtocol{transport}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func userMsg(text string) *sdk.Message {
+	return sdk.NewMessage(sdk.MessageRoleUser, sdk.NewTextPart(text))
+}
+
+func send(t *testing.T, c *a2aclient.Client, text string) *sdk.Task {
+	t.Helper()
+	res, err := c.SendMessage(context.Background(), &sdk.SendMessageRequest{Message: userMsg(text)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, ok := res.(*sdk.Task)
+	if !ok {
+		t.Fatalf("result %T", res)
+	}
+	return task
+}
+
+func getState(t *testing.T, c *a2aclient.Client, id sdk.TaskID) sdk.TaskState {
+	t.Helper()
+	got, err := c.GetTask(context.Background(), &sdk.GetTaskRequest{ID: id})
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	return got.Status.State
+}
+
+func TestSendGetListPerTransport(t *testing.T) {
+	ts := newTestServer(t, newFakeChain(), nil)
+	for _, tr := range []sdk.TransportProtocol{sdk.TransportProtocolJSONRPC, sdk.TransportProtocolHTTPJSON} {
+		c := ts.client(t, "echo", tr)
+		task := send(t, c, "hello")
+		if task.Status.State != sdk.TaskStateCompleted || task.Artifacts[0].Parts[0].Text() != "hello" {
+			t.Fatalf("%s: %+v", tr, task)
+		}
+		got, err := c.GetTask(context.Background(), &sdk.GetTaskRequest{ID: task.ID})
+		if err != nil || got.Status.State != sdk.TaskStateCompleted || got.History[0].Parts[0].Text() != "hello" {
+			t.Fatalf("%s: GetTask %+v, %v", tr, got, err)
+		}
+		if g := got.Metadata["gno"].(map[string]any); g["client"] != ts.alice.Key().String() {
+			t.Fatalf("%s: chain client %v", tr, g["client"])
+		}
+	}
+}
+
+func TestAuthRequired(t *testing.T) {
+	ts := newTestServer(t, newFakeChain(), nil, func(c *Config) { c.RateLimit = RateLimit{PerSecond: 1, Burst: 2} })
+	base := ts.srv.URL("echo")
+	for _, path := range []string{"", "/.well-known/agent-card.json"} {
+		resp, err := http.Get(base + path)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("card %q: %v %v", path, resp, err)
+		}
+		resp.Body.Close()
+	}
+	card := ts.srv.Card("echo")
+	if _, ok := card.SecuritySchemes[bearerScheme]; !ok || len(card.SecurityRequirements) != 1 {
+		t.Fatalf("card security %+v %+v", card.SecuritySchemes, card.SecurityRequirements)
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x"}}`
+	for _, tc := range []struct{ path, auth string }{{"", ""}, {"", "Bearer wrong"}, {"/tasks/x", ""}} {
+		method := "POST"
+		if tc.path != "" {
+			method = "GET"
+		}
+		req, _ := http.NewRequest(method, base+tc.path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if tc.auth != "" {
+			req.Header.Set("Authorization", tc.auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") == "" {
+			t.Fatalf("%+v: %v %v", tc, resp, err)
+		}
+		resp.Body.Close()
+	}
+	codes := []int{}
+	for range 3 {
+		req, _ := http.NewRequest("POST", base, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+aliceToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		codes = append(codes, resp.StatusCode)
+	}
+	if fmt.Sprint(codes) != "[200 200 429]" {
+		t.Fatalf("rate limit codes %v", codes)
+	}
+}
+
+// Tasks belong to the client whose key signed them.
+func TestClientIsolation(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil)
+	ctx := context.Background()
+	alice := ts.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	bob := ts.clientAs(t, "echo", sdk.TransportProtocolHTTPJSON, bobToken)
+	task := send(t, alice, "input mine")
+	if _, err := bob.GetTask(ctx, &sdk.GetTaskRequest{ID: task.ID}); !errors.Is(err, sdk.ErrTaskNotFound) {
+		t.Fatalf("bob GetTask: %v", err)
+	}
+	if _, err := bob.CancelTask(ctx, &sdk.CancelTaskRequest{ID: task.ID}); !errors.Is(err, sdk.ErrTaskNotFound) {
+		t.Fatalf("bob CancelTask: %v", err)
+	}
+	msg := userMsg("hijack")
+	msg.TaskID = task.ID
+	if _, err := bob.SendMessage(ctx, &sdk.SendMessageRequest{Message: msg}); !errors.Is(err, sdk.ErrTaskNotFound) {
+		t.Fatalf("bob continue: %v", err)
+	}
+	if l, err := bob.ListTasks(ctx, &sdk.ListTasksRequest{}); err != nil || len(l.Tasks) != 0 {
+		t.Fatalf("bob ListTasks %+v, %v", l, err)
+	}
+	bt := send(t, bob, "his")
+	if g := bt.Metadata["gno"].(map[string]any); g["client"] != ts.bob.Key().String() {
+		t.Fatalf("bob's task signed by %v", g["client"])
+	}
+	if l, err := alice.ListTasks(ctx, &sdk.ListTasksRequest{}); err != nil || len(l.Tasks) != 1 || l.Tasks[0].ID != task.ID {
+		t.Fatalf("alice ListTasks %+v, %v", l, err)
+	}
+	if s := getState(t, alice, task.ID); s != sdk.TaskStateInputRequired {
+		t.Fatalf("alice task %s", s)
+	}
+}
+
+func TestMaxOpenTasks(t *testing.T) {
+	ts := newTestServer(t, newFakeChain(), nil, func(c *Config) { c.MaxOpenTasks = 2 })
+	c := ts.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	send(t, c, "input 1")
+	send(t, c, "input 2")
+	send(t, ts.clientAs(t, "echo", sdk.TransportProtocolJSONRPC, bobToken), "input bob")
+	if _, err := c.SendMessage(context.Background(), &sdk.SendMessageRequest{Message: userMsg("input 3")}); err == nil || !strings.Contains(err.Error(), "open tasks") {
+		t.Fatalf("third open task: %v", err)
+	}
+}
+
+// Review focus #3: one process, several agents, no task crosses cards.
+func TestAgentIsolation(t *testing.T) {
+	ts := newTestServer(t, newFakeChain(), nil)
+	ctx := context.Background()
+	echo, names := ts.client(t, "echo", sdk.TransportProtocolJSONRPC), ts.client(t, "names", sdk.TransportProtocolHTTPJSON)
+	et := send(t, echo, "e")
+	nt := send(t, names, "lookup: alice")
+	if g := nt.Metadata["gno"].(map[string]any); g["realm"] != "r/names" {
+		t.Fatalf("names task realm %v", g["realm"])
+	}
+	for _, tc := range []struct {
+		c          *a2aclient.Client
+		own, other sdk.TaskID
+	}{{echo, et.ID, nt.ID}, {names, nt.ID, et.ID}} {
+		l, err := tc.c.ListTasks(ctx, &sdk.ListTasksRequest{})
+		if err != nil || len(l.Tasks) != 1 || l.Tasks[0].ID != tc.own {
+			t.Fatalf("ListTasks %+v, %v", l, err)
+		}
+		if _, err := tc.c.GetTask(ctx, &sdk.GetTaskRequest{ID: tc.other}); !errors.Is(err, sdk.ErrTaskNotFound) {
+			t.Fatalf("GetTask of other agent's task: %v", err)
+		}
+		if _, err := tc.c.CancelTask(ctx, &sdk.CancelTaskRequest{ID: tc.other}); !errors.Is(err, sdk.ErrTaskNotFound) {
+			t.Fatalf("CancelTask of other agent's task: %v", err)
+		}
+	}
+	l, err := ts.client(t, "approvals", sdk.TransportProtocolJSONRPC).ListTasks(ctx, &sdk.ListTasksRequest{})
+	if err != nil || l.Tasks == nil || len(l.Tasks) != 0 {
+		t.Fatalf("approvals ListTasks %+v, %v", l, err)
+	}
+}
+
+// Messages that change nothing on chain never turn an existing task FAILED:
+// refused before execution, or restored to the chain state.
+func TestContinuationRefusalsKeepChainState(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil)
+	ctx := context.Background()
+	c := ts.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	task := send(t, c, "input please")
+	cont := func(parts ...*sdk.Part) *sdk.Message {
+		m := sdk.NewMessage(sdk.MessageRoleUser, parts...)
+		m.TaskID = task.ID
+		return m
+	}
+	badSkill := cont(sdk.NewTextPart("x"))
+	badSkill.Metadata = map[string]any{"skill": "nope"}
+	data := sdk.NewDataPart(map[string]any{"a": 1})
+	for name, m := range map[string]*sdk.Message{
+		"unknown skill": badSkill,
+		"input > 1024":  cont(sdk.NewTextPart(strings.Repeat("x", 1025))),
+		"non-text part": cont(data),
+	} {
+		if _, err := c.SendMessage(ctx, &sdk.SendMessageRequest{Message: m}); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+		if s := getState(t, c, task.ID); s != sdk.TaskStateInputRequired {
+			t.Fatalf("%s: task %s", name, s)
+		}
+	}
+	for name, submit := range map[string]func(pkg, id, ctxID, input string) (string, string, error){
+		"refused by realm": func(string, string, string, string) (string, string, error) { return "bad_state", "h1", nil },
+		"tx error": func(string, string, string, string) (string, string, error) {
+			return "", "h2", &chain.TxError{Hash: "h2", Phase: "check", Log: "insufficient funds"}
+		},
+	} {
+		fc.setSubmit(submit)
+		res, err := c.SendMessage(ctx, &sdk.SendMessageRequest{Message: cont(sdk.NewTextPart("more"))})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := res.(*sdk.Task)
+		if got.Status.State != sdk.TaskStateInputRequired || got.Metadata["gno"].(map[string]any)["error"] == nil {
+			t.Fatalf("%s: %+v", name, got)
+		}
+		if s := getState(t, c, task.ID); s != sdk.TaskStateInputRequired {
+			t.Fatalf("%s: task %s", name, s)
+		}
+	}
+	fc.setSubmit(nil)
+	if done := send(t, c, "fresh"); done.Status.State != sdk.TaskStateCompleted {
+		t.Fatalf("next task %s", done.Status.State)
+	}
+	// The task still continues normally.
+	res, err := c.SendMessage(ctx, &sdk.SendMessageRequest{Message: cont(sdk.NewTextPart("ok"))})
+	if err != nil || res.(*sdk.Task).Status.State != sdk.TaskStateCompleted {
+		t.Fatalf("continue: %v %v", res, err)
+	}
+}
+
+// Review focus #1: a SubmitTask whose broadcast outcome is lost is shown as
+// pending WORKING, then as what the chain says: FAILED when the tx failed.
+func TestUnknownOutcomeFailedTx(t *testing.T) {
+	fc := newFakeChain()
+	fc.submit = func(pkg, id, ctxID, input string) (string, string, error) {
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			fc.commit("lost1", &chain.TxStatus{Height: 9, Err: &chain.TxError{Hash: "lost1", Phase: "deliver", Log: "out of gas"}})
+		}()
+		return "", "lost1", &chain.UnknownError{Hash: "lost1", Err: errors.New("rpc reset")}
+	}
+	ts := newTestServer(t, fc, nil)
+	c := ts.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	var states []string
+	var id sdk.TaskID
+	for ev, err := range c.SendStreamingMessage(context.Background(), &sdk.SendMessageRequest{Message: userMsg("x")}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch v := ev.(type) {
+		case *sdk.Task:
+			id = v.ID
+			states = append(states, string(v.Status.State))
+		case *sdk.TaskStatusUpdateEvent:
+			s := string(v.Status.State)
+			if g, _ := v.Metadata["gno"].(map[string]any); g["pending"] == true {
+				s += "(pending lost1)"
+			}
+			states = append(states, s)
+		}
+	}
+	want := "TASK_STATE_SUBMITTED TASK_STATE_WORKING(pending lost1) TASK_STATE_FAILED"
+	if got := strings.Join(states, " "); got != want {
+		t.Fatalf("states %s, want %s", got, want)
+	}
+	got, err := c.GetTask(context.Background(), &sdk.GetTaskRequest{ID: id})
+	if err != nil || got.Status.State != sdk.TaskStateFailed || !strings.Contains(got.Status.Message.Parts[0].Text(), "out of gas") {
+		t.Fatalf("GetTask %+v, %v", got, err)
+	}
+}
+
+// The lost tx committed after the bridge gave up (FAILED): the poller
+// replaces the task with the chain's state.
+func TestUnknownOutcomeLateCommit(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil)
+	alice := ts.alice.Key().String()
+	var lateID, lateCtx string
+	fc.setSubmit(func(pkg, id, ctxID, input string) (string, string, error) {
+		lateID, lateCtx = id, ctxID
+		return "", "lost5", &chain.UnknownError{Hash: "lost5", Err: errors.New("timeout")}
+	})
+	c := ts.client(t, "echo", sdk.TransportProtocolHTTPJSON)
+	task := send(t, c, "late")
+	if task.Status.State != sdk.TaskStateFailed {
+		t.Fatalf("state %s", task.Status.State)
+	}
+	fc.set("r/echo", lateID, withClient(realmJSON(lateID, lateCtx, "data:text/plain,late", "TASK_STATE_SUBMITTED", "TASK_STATE_WORKING", "TASK_STATE_COMPLETED"), alice))
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st, err := ts.srv.agent("echo").b.hub.store.Get(withPrincipal(context.Background(), ts.srv.clients.list[0]), task.ID)
+		if err == nil && st.Task.Status.State == sdk.TaskStateCompleted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cache never reached the late commit: %+v %v", st, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	got, err := c.GetTask(context.Background(), &sdk.GetTaskRequest{ID: task.ID})
+	if err != nil || got.Status.State != sdk.TaskStateCompleted || got.Artifacts[0].Parts[0].Text() != "late" || got.History[0].Parts[0].Text() != "late" {
+		t.Fatalf("GetTask %+v, %v", got, err)
+	}
+}
+
+// The lost tx did commit: the client ends at the chain's state.
+func TestUnknownOutcomeCommitted(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil)
+	alice := ts.alice.Key().String()
+	fc.setSubmit(func(pkg, id, ctxID, input string) (string, string, error) {
+		js := withClient(realmJSON(id, ctxID, "data:text/plain,"+input, "TASK_STATE_SUBMITTED", "TASK_STATE_WORKING", "TASK_STATE_COMPLETED"), alice)
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			fc.set(pkg, id, js)
+		}()
+		return "", "lost2", &chain.UnknownError{Hash: "lost2", Err: errors.New("timeout")}
+	})
+	task := send(t, ts.client(t, "echo", sdk.TransportProtocolHTTPJSON), "ok")
+	if task.Status.State != sdk.TaskStateCompleted || task.Artifacts[0].Parts[0].Text() != "ok" {
+		t.Fatalf("task %+v", task)
+	}
+	if g := task.Metadata["gno"].(map[string]any); g["pending"] != nil {
+		t.Fatalf("still pending: %v", g)
+	}
+}
+
+// Nothing reached the chain: no task, an error.
+func TestTxErrorCreatesNoTask(t *testing.T) {
+	fc := newFakeChain()
+	fc.submit = func(pkg, id, ctxID, input string) (string, string, error) {
+		return "", "bad1", &chain.TxError{Hash: "bad1", Phase: "check", Log: "insufficient funds"}
+	}
+	ts := newTestServer(t, fc, nil)
+	c := ts.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	if _, err := c.SendMessage(context.Background(), &sdk.SendMessageRequest{Message: userMsg("x")}); err == nil || !strings.Contains(err.Error(), "insufficient funds") {
+		t.Fatalf("err %v", err)
+	}
+	l, err := c.ListTasks(context.Background(), &sdk.ListTasksRequest{})
+	if err != nil || len(l.Tasks) != 0 {
+		t.Fatalf("ListTasks %+v, %v", l, err)
+	}
+	fc.setSubmit(func(pkg, id, ctxID, input string) (string, string, error) { return "bad_request", "ok1", nil })
+	if _, err := c.SendMessage(context.Background(), &sdk.SendMessageRequest{Message: userMsg("x")}); !errors.Is(err, sdk.ErrInvalidParams) {
+		t.Fatalf("bad_request: %v", err)
+	}
+}
+
+// A chain change made outside the bridge reaches subscribers by polling.
+func TestPollingStreamsOutOfBandChange(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil)
+	c := ts.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	task := send(t, c, "input please")
+	if task.Status.State != sdk.TaskStateInputRequired {
+		t.Fatalf("state %s", task.Status.State)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var got []string
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		fc.set("r/echo", string(task.ID), withClient(realmJSON(string(task.ID), task.ContextID, "data:text/plain,paid", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_WORKING", "TASK_STATE_COMPLETED"), ts.alice.Key().String()))
+	}()
+	for ev, err := range c.SubscribeToTask(ctx, &sdk.SubscribeToTaskRequest{ID: task.ID}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, strings.Join(kinds([]sdk.Event{ev}), ""))
+	}
+	want := "task:TASK_STATE_INPUT_REQUIRED status:TASK_STATE_WORKING artifact:paid status:TASK_STATE_COMPLETED"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("stream %v, want %s", got, want)
+	}
+	// Terminal and unknown tasks are refused before any event.
+	for _, id := range []sdk.TaskID{task.ID, "nope"} {
+		for ev, err := range c.SubscribeToTask(ctx, &sdk.SubscribeToTaskRequest{ID: id}) {
+			if err == nil {
+				t.Fatalf("subscribe %s: event %T", id, ev)
+			}
+		}
+	}
+}
+
+func TestPushConfigCap(t *testing.T) {
+	ts := newTestServer(t, newFakeChain(), nil, func(c *Config) { c.MaxPushConfigs = 2 })
+	c := ts.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	task := send(t, c, "input please")
+	ctx := context.Background()
+	for i := range 3 {
+		_, err := c.CreateTaskPushConfig(ctx, &sdk.PushConfig{TaskID: task.ID, URL: fmt.Sprintf("https://example.com/h%d", i)})
+		if (i < 2) != (err == nil) {
+			t.Fatalf("config %d: %v", i, err)
+		}
+	}
+}
+
+func TestSlowSubscriberDropped(t *testing.T) {
+	h := newHub(nil, nil, nil, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	slow := h.subscribe("t")
+	ev := &sdk.TaskStatusUpdateEvent{TaskID: "t", Status: sdk.TaskStatus{State: sdk.TaskStateWorking}}
+	done := make(chan struct{})
+	go func() {
+		for range subscriberBuffer + 1 {
+			h.publish(ev)
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("publish blocked on a slow subscriber")
+	}
+	select {
+	case <-slow.dropped:
+	default:
+		t.Fatal("slow subscriber not dropped")
+	}
+}
+
+func TestApprovalsCancelOnlyByGrantSession(t *testing.T) {
+	fc := newFakeChain()
+	id := "7.pay-big.3"
+	_, bob := testSigners(t)
+	key, _ := chain.MnemonicSigner(test1Mnemonic)
+	sess := key.AsSession(bob.Key())
+	fc.set("r/approvals", id, withClient(realmJSON(id, "7", "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED"), sess.Key().String()))
+	ctx := context.Background()
+
+	// alice signs with the plain key of the same address: not the grant
+	// agent's session, refused without a tx.
+	plain := key
+	ts := newTestServer(t, fc, &plain)
+	c := ts.client(t, "approvals", sdk.TransportProtocolJSONRPC)
+	if got, err := c.GetTask(ctx, &sdk.GetTaskRequest{ID: sdk.TaskID(id)}); err != nil || got.Status.State != sdk.TaskStateInputRequired {
+		t.Fatalf("GetTask %+v, %v", got, err)
+	}
+	if _, err := c.CancelTask(ctx, &sdk.CancelTaskRequest{ID: sdk.TaskID(id)}); !errors.Is(err, sdk.ErrUnauthorized) {
+		t.Fatalf("plain-key cancel: %v", err)
+	}
+	if n := fc.callCount("r/approvals"); n != 0 {
+		t.Fatalf("%d txs sent", n)
+	}
+	// Not someone else's task to see.
+	if _, err := ts.clientAs(t, "approvals", sdk.TransportProtocolJSONRPC, bobToken).GetTask(ctx, &sdk.GetTaskRequest{ID: sdk.TaskID(id)}); !errors.Is(err, sdk.ErrTaskNotFound) {
+		t.Fatalf("bob GetTask: %v", err)
+	}
+	// No message can create or continue an approval task.
+	m := userMsg("x")
+	m.TaskID = sdk.TaskID(id)
+	for _, msg := range []*sdk.Message{userMsg("x"), m} {
+		if _, err := c.SendMessage(ctx, &sdk.SendMessageRequest{Message: msg}); !errors.Is(err, sdk.ErrUnsupportedOperation) {
+			t.Fatalf("send to approvals: %v", err)
+		}
+	}
+	if s := getState(t, c, sdk.TaskID(id)); s != sdk.TaskStateInputRequired {
+		t.Fatalf("after send: %s", s)
+	}
+
+	// The grant agent's session key: cancelled on chain.
+	ts2 := newTestServer(t, fc, &sess)
+	got, err := ts2.client(t, "approvals", sdk.TransportProtocolHTTPJSON).CancelTask(ctx, &sdk.CancelTaskRequest{ID: sdk.TaskID(id)})
+	if err != nil || got.Status.State != sdk.TaskStateCanceled {
+		t.Fatalf("session cancel %+v, %v", got, err)
+	}
+}
+
+// A continuation whose lost tx failed leaves the task in its chain state.
+func TestUnknownOutcomeContinuationRestored(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil)
+	c := ts.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	task := send(t, c, "input please")
+	fc.setSubmit(func(pkg, id, ctxID, input string) (string, string, error) {
+		fc.commit("lost3", &chain.TxStatus{Height: 9, Err: &chain.TxError{Hash: "lost3", Phase: "deliver", Log: "out of gas"}})
+		return "", "lost3", &chain.UnknownError{Hash: "lost3", Err: errors.New("rpc reset")}
+	})
+	msg := userMsg("more")
+	msg.TaskID = task.ID
+	var states []string
+	var last map[string]any
+	for ev, err := range c.SendStreamingMessage(context.Background(), &sdk.SendMessageRequest{Message: msg}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := ev.(*sdk.TaskStatusUpdateEvent); ok {
+			states = append(states, string(v.Status.State))
+			last, _ = v.Metadata["gno"].(map[string]any)
+		}
+	}
+	if got := strings.Join(states, " "); got != "TASK_STATE_WORKING TASK_STATE_INPUT_REQUIRED" {
+		t.Fatalf("states %s", got)
+	}
+	if e, _ := last["error"].(string); !strings.Contains(e, "out of gas") || last["pending"] != nil {
+		t.Fatalf("restoring event metadata %v", last)
+	}
+	got, err := c.GetTask(context.Background(), &sdk.GetTaskRequest{ID: task.ID})
+	if err != nil || got.Status.State != sdk.TaskStateInputRequired || got.Metadata["gno"].(map[string]any)["pending"] != nil {
+		t.Fatalf("GetTask %+v, %v", got, err)
+	}
+}
+
+// A cancel whose lost tx failed is an error; the task is unchanged.
+func TestUnknownOutcomeCancelFailed(t *testing.T) {
+	lossy := &cancelLost{fakeChain: newFakeChain()}
+	ts := newTestServer(t, lossy, nil)
+	c := ts.client(t, "echo", sdk.TransportProtocolHTTPJSON)
+	task := send(t, c, "input please")
+	lossy.on.Store(true)
+	if _, err := c.CancelTask(context.Background(), &sdk.CancelTaskRequest{ID: task.ID}); err == nil || !strings.Contains(err.Error(), "out of gas") {
+		t.Fatalf("cancel: %v", err)
+	}
+	if s := getState(t, c, task.ID); s != sdk.TaskStateInputRequired {
+		t.Fatalf("GetTask %s", s)
+	}
+}
+
+// cancelLost loses CancelTask results once on is set; the txs fail.
+type cancelLost struct {
+	*fakeChain
+	on atomic.Bool
+}
+
+func (c *cancelLost) CallWith(ctx context.Context, s chain.Signer, o chain.TxOpts, pkg, fn string, args ...string) (string, string, error) {
+	if fn != "CancelTask" || !c.on.Load() {
+		return c.fakeChain.CallWith(ctx, s, o, pkg, fn, args...)
+	}
+	c.commit("lost4", &chain.TxStatus{Height: 9, Err: &chain.TxError{Hash: "lost4", Phase: "deliver", Log: "out of gas"}})
+	return "", "lost4", &chain.UnknownError{Hash: "lost4", Err: errors.New("rpc reset")}
+}
+
+func TestClientConfigRejectsSharedIdentity(t *testing.T) {
+	alice, bob := testSigners(t)
+	ta, tb := sha256.Sum256([]byte(aliceToken)), sha256.Sum256([]byte(bobToken))
+	for name, cs := range map[string][]ClientConfig{
+		"same key":   {{Name: "a", TokenHash: ta, Signer: alice}, {Name: "b", TokenHash: tb, Signer: alice}},
+		"same token": {{Name: "a", TokenHash: ta, Signer: alice}, {Name: "b", TokenHash: ta, Signer: bob}},
+		"same name":  {{Name: "a", TokenHash: ta, Signer: alice}, {Name: "a", TokenHash: tb, Signer: bob}},
+		"no token":   {{Name: "a", Signer: alice}},
+	} {
+		_, err := New(context.Background(), newFakeChain(), nil, Config{
+			BaseURL: "http://x", Agents: []AgentConfig{{Name: "echo", Realm: "r/echo", Kind: KindRealm}}, Clients: cs,
+		})
+		if err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestBearerSchemeCaseInsensitiveAndBurstDefault(t *testing.T) {
+	ts := newTestServer(t, newFakeChain(), nil, func(c *Config) { c.RateLimit = RateLimit{PerSecond: 0.5} })
+	for i, auth := range []string{"bearer " + aliceToken, "BEARER  " + bobToken} {
+		req, _ := http.NewRequest("POST", ts.srv.URL("echo"), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x"}}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", auth)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("request %d: %v %v", i, resp, err)
+		}
+		resp.Body.Close()
+	}
+}
+
+// A late commit that leaves the task open is polled for the full watch
+// time, not only the reconcile window.
+func TestLateCommitOpenTaskStaysWatched(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil, func(c *Config) { c.WatchTTL = time.Hour })
+	var lateID, lateCtx string
+	fc.setSubmit(func(pkg, id, ctxID, input string) (string, string, error) {
+		lateID, lateCtx = id, ctxID
+		return "", "lost6", &chain.UnknownError{Hash: "lost6", Err: errors.New("timeout")}
+	})
+	c := ts.client(t, "echo", sdk.TransportProtocolJSONRPC)
+	task := send(t, c, "input late")
+	if task.Status.State != sdk.TaskStateFailed {
+		t.Fatalf("state %s", task.Status.State)
+	}
+	fc.set("r/echo", lateID, withClient(realmJSON(lateID, lateCtx, "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED"), ts.alice.Key().String()))
+	hub := ts.srv.agent("echo").b.hub
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		w, ok := hub.watched()[task.ID]
+		if ok && time.Until(w.until) > reconcileWindow {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("watch %+v %v", w, ok)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if s := getState(t, c, task.ID); s != sdk.TaskStateInputRequired {
+		t.Fatalf("state %s", s)
+	}
+}
+
+// Polling a task that stays open ends WatchTTL after its first watch, however
+// often the poller refreshes it.
+func TestWatchEndsAfterTTL(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil, func(c *Config) { c.WatchTTL = 300 * time.Millisecond })
+	task := send(t, ts.client(t, "echo", sdk.TransportProtocolJSONRPC), "input forever")
+	hub := ts.srv.agent("echo").b.hub
+	if _, ok := hub.watched()[task.ID]; !ok {
+		t.Fatal("open task not watched")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, ok := hub.watched()[task.ID]; !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still watched: %+v", hub.watched()[task.ID])
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	h := newHub(nil, nil, nil, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	owner := &client{}
+	h.watchFor("t", owner, time.Minute)
+	limit := h.watched()["t"].limit
+	for range 3 {
+		h.watchFor("t", owner, 2*time.Hour)
+	}
+	if w := h.watched()["t"]; !w.until.Equal(limit) || !w.limit.Equal(limit) {
+		t.Fatalf("watch %+v, limit %v", w, limit)
+	}
+}
