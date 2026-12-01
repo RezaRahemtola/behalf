@@ -41,6 +41,10 @@ func main() {
 		os.Exit(verifyCard(os.Args[2:], os.Stdout, os.Stderr))
 	case "vapid-keygen":
 		os.Exit(vapidKeygen(os.Args[2:], os.Stdout, os.Stderr))
+	case "session":
+		os.Exit(sessionCmd(os.Args[2:], os.Stdout, os.Stderr))
+	case "reclaim":
+		os.Exit(reclaimCmd(os.Args[2:], os.Stdout, os.Stderr))
 	default:
 		usage()
 		os.Exit(2)
@@ -52,7 +56,12 @@ func usage() {
   behalfd version
   behalfd serve -config <file.json>
   behalfd verify-card [-rpc URL] [-card URL] <realm path>
-  behalfd vapid-keygen -out <vapid.json>`)
+  behalfd vapid-keygen -out <vapid.json>
+  behalfd session create -config <file> -name <agent> [-master <signer>] [-ttl 168h] [sizing flags]
+  behalfd session list -config <file> [-master <signer> | -account <g1...>]
+  behalfd session revoke -config <file> (-address <g1...> | -name <agent>) [-master <signer>]
+  behalfd session size [-authorizes N] [-approvals N] [-calls N] [-call-bytes B] [-gas-fee F] [-margin P]
+  behalfd reclaim -config <file> [-signer <name>] [-lookback <blocks> | -from <height>] [-max N] [-dry-run]`)
 }
 
 func serve(args []string) int {
@@ -75,11 +84,7 @@ func serve(args []string) int {
 }
 
 func run(ctx context.Context, cfg *config, log *slog.Logger) error {
-	var opts []chain.Option
-	if cfg.Gas.Fee != "" {
-		opts = append(opts, chain.WithGas(cfg.Gas.Fee, cfg.Gas.Wanted))
-	}
-	c, err := chain.New(cfg.RPC, cfg.ChainID, opts...)
+	c, err := cfg.chainClient()
 	if err != nil {
 		return err
 	}
@@ -93,6 +98,7 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 		return err
 	}
 	sc.Logger = log
+	sc.Backlog = feed
 	srv, err := a2a.New(ctx, c, feed, sc)
 	if err != nil {
 		return err

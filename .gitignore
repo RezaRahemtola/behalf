@@ -8,3 +8,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .adk/
+# behalfd runtime files next to a config: keys, secrets, subscriptions
+bridge/behalfd.json
+bridge/sessions/
+bridge/secrets/
+bridge/keys/
+bridge/push-subscriptions.json

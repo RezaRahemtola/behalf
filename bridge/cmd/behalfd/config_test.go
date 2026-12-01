@@ -21,7 +21,7 @@ func TestRateLimitBurstDefault(t *testing.T) {
 		{`{"perSecond": -1}`, 0, 0, true},
 	} {
 		p := filepath.Join(t.TempDir(), "c.json")
-		os.WriteFile(p, []byte(`{"listen":"l","rpc":"r","chainId":"dev","agents":[{"name":"a"}],"clients":[{"name":"c"}],"rateLimit":`+tc.rl+`}`), 0o600)
+		os.WriteFile(p, []byte(`{"listen":"l","rpc":"r","chainId":"dev","agents":[{"name":"a","realm":"gno.land/r/x/a"}],"signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],"rateLimit":`+tc.rl+`}`), 0o600)
 		c, err := loadConfig(p)
 		if tc.wantError {
 			if err == nil {
@@ -48,7 +48,7 @@ func TestWebConfigWithKeygen(t *testing.T) {
 		t.Fatal("keygen overwrote an existing file")
 	}
 	p := filepath.Join(dir, "c.json")
-	os.WriteFile(p, []byte(`{"listen":"127.0.0.1:1","rpc":"r","chainId":"dev","escrow":"gno.land/r/x/behalf/v0","agents":[{"name":"a"}],"clients":[{"name":"c"}],
+	os.WriteFile(p, []byte(`{"listen":"127.0.0.1:1","rpc":"r","chainId":"dev","escrow":"gno.land/r/x/behalf/v0","agents":[{"name":"a","realm":"gno.land/r/x/a"}],"signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],
 		"web":{"gnoweb":"http://127.0.0.1:8888","gnotif":{"server":"https://gnotif.xyz/onyx"},"push":{"vapidFile":"vapid.json","subject":"mailto:a@b.c","storeFile":"push.json"}}}`), 0o600)
 	c, err := loadConfig(p)
 	if err != nil {
@@ -58,5 +58,127 @@ func TestWebConfigWithKeygen(t *testing.T) {
 	if err != nil || wc.Push == nil || wc.Push.StoreFile != filepath.Join(dir, "push.json") ||
 		!strings.Contains(out.String(), wc.Push.VAPID.PublicKey()) || wc.BaseURL != "http://127.0.0.1:1" {
 		t.Fatalf("%+v %v", wc, err)
+	}
+}
+
+const ns = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestConfigValidation(t *testing.T) {
+	base := func(extra string) string {
+		return `{"listen":"127.0.0.1:1","rpc":"r","chainId":"dev",` + extra + `}`
+	}
+	ok := `"signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}]`
+	agents := `"agents":[{"name":"names","realm":"gno.land/r/{ns}/agents/names/v0"},{"name":"approvals","realm":"gno.land/r/{ns}/behalf/v0","kind":"approvals"}]`
+	for _, tc := range []struct {
+		name, body, err string
+	}{
+		{"ns substitution", base(`"namespace":"` + ns + `","escrow":"gno.land/r/{ns}/behalf/v0",` + ok + `,` + agents), ""},
+		{"ns from escrow", base(`"escrow":"gno.land/r/` + ns + `/behalf/v0",` + ok + `,"agents":[{"name":"a","realm":"gno.land/r/` + ns + `/a"}]`), ""},
+		{"placeholder without ns", base(ok + `,` + agents), "uses {ns} but namespace is not set"},
+		{"bad ns", base(`"namespace":"alice",` + ok + `,` + agents), "namespace \"alice\""},
+		{"missing required", `{"listen":"l"}`, "are required"},
+		{"unknown field", base(`"bogus":1,` + ok + `,` + agents), "unknown field"},
+		{"unknown client signer", base(`"namespace":"` + ns + `","clients":[{"name":"c","signer":"nope","tokenEnv":"T"}],` + agents), `signer "nope" not configured`},
+		{"two token sources", base(`"namespace":"` + ns + `","signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T","tokenSHA256":"ab"}],` + agents), "exactly one of tokenSHA256"},
+		{"duplicate client", base(`"namespace":"` + ns + `","signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"},{"name":"c","signer":"k","tokenEnv":"U"}],` + agents), "duplicate"},
+		{"two key sources", base(`"namespace":"` + ns + `","signers":{"k":{"mnemonicFile":"m","sessionFile":"s"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],` + agents), "exactly one of sessionFile"},
+		{"session file with master", base(`"namespace":"` + ns + `","signers":{"k":{"sessionFile":"s","master":"` + ns + `"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],` + agents), "drop master"},
+		{"bad kind", base(ok + `,"agents":[{"name":"a","realm":"gno.land/r/x/a","kind":"robot"}]`), "kind \"robot\""},
+		{"non-realm path", base(ok + `,"agents":[{"name":"a","realm":"gno.land/p/x/a"}]`), "not a gno.land/r/ path"},
+		{"duplicate agent", base(ok + `,"agents":[{"name":"a","realm":"gno.land/r/x/a"},{"name":"a","realm":"gno.land/r/x/b"}]`), "duplicate"},
+		{"paid without escrow", base(ok + `,"agents":[{"name":"a","realm":"gno.land/r/x/a","paid":true}]`), "set escrow"},
+		{"unknown default", base(ok + `,"default":"zz","agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "default agent"},
+		{"web without escrow", base(ok + `,"web":{},"agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "web needs escrow"},
+		{"push incomplete", base(`"escrow":"gno.land/r/x/behalf/v0",` + ok + `,"web":{"push":{"vapidFile":"v"}},"agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "web.push needs"},
+		{"unknown sessions master", base(ok + `,"sessions":{"master":"owner"},"agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "sessions.master"},
+		{"negative cache", base(ok + `,"cache":{"maxTasks":-1},"agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "must not be negative"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := loadConfig(writeConfig(t, tc.body))
+			if tc.err == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c.Namespace != ns || !strings.HasPrefix(c.Agents[0].Realm, "gno.land/r/"+ns+"/") || c.Agents[0].Kind != "realm" ||
+					c.Sessions.Dir != "sessions" || c.Reclaim.Max != 20 {
+					t.Fatalf("%+v", c)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Fatalf("got %v, want %q", err, tc.err)
+			}
+		})
+	}
+}
+
+// The onyx example's namespace is a placeholder that must not load until
+// replaced; the local one loads as is.
+func TestExampleConfigs(t *testing.T) {
+	onyx, err := os.ReadFile("../../behalfd.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := loadConfig(writeConfigIn(t, dir, string(onyx))); err == nil || !strings.Contains(err.Error(), "REPLACE_WITH_DEPLOYER_ADDRESS") {
+		t.Fatalf("placeholder namespace accepted: %v", err)
+	}
+	deployer := "g1nqzz0j37eg09jc66v9wzwnp6m80fn4c6qkdf0y"
+	replaced := strings.Replace(string(onyx), "g1REPLACE_WITH_DEPLOYER_ADDRESS", deployer, 1)
+	c, err := loadConfig(writeConfigIn(t, dir, replaced))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ChainID != "onyx-1" || c.Namespace != deployer || c.Escrow != "gno.land/r/"+deployer+"/behalf/v0" || c.Web == nil {
+		t.Fatalf("onyx: %+v", c)
+	}
+	c, err = loadConfig("../../behalfd.local.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ChainID != "dev" || c.Namespace != ns || strings.Contains(c.Escrow, "{ns}") || c.Web == nil {
+		t.Fatalf("local: %+v", c)
+	}
+}
+
+func writeConfigIn(t *testing.T, dir, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, "c.json")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Off the dev chain, test1's public-mnemonic namespace is refused, explicit
+// or derived from escrow; a non-address escrow namespace never becomes the
+// session scope.
+func TestNamespaceSafety(t *testing.T) {
+	cfg := func(chainID, extra string) string {
+		return `{"listen":"l","rpc":"r","chainId":"` + chainID + `",` + extra +
+			`"signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],"agents":[{"name":"a","realm":"gno.land/r/x/a"}]}`
+	}
+	for _, tc := range []struct{ chainID, extra, err string }{
+		{"onyx-1", `"namespace":"` + ns + `",`, "public"},
+		{"onyx-1", `"escrow":"gno.land/r/` + ns + `/behalf/v0",`, "public"},
+		{"dev", `"namespace":"` + ns + `",`, ""},
+	} {
+		_, err := loadConfig(writeConfig(t, cfg(tc.chainID, tc.extra)))
+		if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
+			t.Errorf("%s %s: %v", tc.chainID, tc.extra, err)
+		}
+	}
+	c, err := loadConfig(writeConfig(t, cfg("onyx-1", `"escrow":"gno.land/r/demo/behalf/v0",`)))
+	if err != nil || c.Namespace != "" {
+		t.Fatalf("namespace %q from a non-address escrow, %v", c.Namespace, err)
 	}
 }

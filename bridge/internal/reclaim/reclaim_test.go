@@ -1,0 +1,115 @@
+package reclaim
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"behalf/bridge/internal/chain"
+	"behalf/bridge/internal/events"
+)
+
+func ev(typ, hold string) events.Event {
+	return events.Event{Type: typ, Attrs: map[string]string{"hold": hold}}
+}
+
+func TestCandidates(t *testing.T) {
+	evs := []events.Event{
+		ev("HoldAuthorized", "1/a"),
+		ev("HoldAuthorized", "1/b"),
+		ev("HoldCaptured", "1/a"),
+		ev("HoldAuthorized", "2/c"),
+		ev("HoldVoided", "2/c"),
+		ev("HoldAuthorized", "2/d"),
+		ev("HoldReclaimed", "2/d"),
+		// Re-authorized after the old hold was deleted: open again.
+		ev("HoldAuthorized", "1/a"),
+		ev("HoldAuthorized", "3/e"),
+		ev("HoldCaptured", "9/unknown"),
+		{Type: "HoldAuthorized", Attrs: map[string]string{}},
+	}
+	if got, want := Candidates(evs), []string{"1/a", "1/b", "3/e"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got := Candidates(nil); got != nil {
+		t.Fatalf("got %v", got)
+	}
+}
+
+type fakeChain struct {
+	now   time.Time
+	holds map[string]Hold
+	calls []string
+}
+
+func (f *fakeChain) QEvalRaw(_ context.Context, pkg, expr string) (string, error) {
+	id, err := strconv.Unquote(strings.TrimSuffix(strings.TrimPrefix(expr, "HoldInfo("), ")"))
+	if err != nil {
+		return "", err
+	}
+	h, ok := f.holds[id]
+	if !ok {
+		return "(0 uint64)\n(\"\" string)\n(0 int64)\n(\"\" string)\n(\"\" string)\n(0 int64)\n(false bool)\n", nil
+	}
+	return fmt.Sprintf("(%d uint64)\n(%q string)\n(%d int64)\n(%q string)\n(%q string)\n(%d int64)\n(true bool)\n",
+		h.Grant, h.Payee, h.Amount, "pid", h.State, h.Deadline), nil
+}
+
+func (f *fakeChain) BlockTime(context.Context) (time.Time, error) { return f.now, nil }
+
+func (f *fakeChain) Call(_ context.Context, _ chain.Signer, pkg, fn string, args ...string) (string, string, error) {
+	f.calls = append(f.calls, fn+" "+args[0])
+	h := f.holds[args[0]]
+	if h.State != "held" || f.now.Unix() < h.Deadline {
+		return "bad_state", "tx-" + args[0], nil
+	}
+	h.State = "reclaimed"
+	f.holds[args[0]] = h
+	return "ok", "tx-" + args[0], nil
+}
+
+func TestSweep(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeChain{now: now, holds: map[string]Hold{
+		"1/a": {Grant: 1, Payee: "g1p", Amount: 5, State: "held", Deadline: now.Unix() - 10},
+		"1/b": {Grant: 1, State: "held", Deadline: now.Unix() + 10},
+		"1/c": {Grant: 1, State: "captured", Deadline: now.Unix() - 10},
+		"2/d": {Grant: 2, State: "held", Deadline: now.Unix()},
+		"2/e": {Grant: 2, State: "held", Deadline: now.Unix() - 1},
+	}}
+	ids := []string{"1/a", "1/b", "1/c", "1/gone", "2/d", "2/e"}
+
+	res, err := Sweep(context.Background(), f, chain.Signer{}, "esc", ids, 10, true)
+	if err != nil || len(f.calls) != 0 {
+		t.Fatal(err, f.calls)
+	}
+	actions := func(rs []Result) string {
+		var s []string
+		for _, r := range rs {
+			s = append(s, r.ID+"="+r.Action)
+		}
+		return strings.Join(s, " ")
+	}
+	if got := actions(res); got != "1/a=would-reclaim 1/b=skipped 1/c=skipped 1/gone=skipped 2/d=would-reclaim 2/e=would-reclaim" {
+		t.Fatalf("dry run: %s", got)
+	}
+	// Bounded batch: two reclaims, the third due hold waits for the next run.
+	res, err = Sweep(context.Background(), f, chain.Signer{}, "esc", ids, 2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := actions(res); got != "1/a=reclaimed 1/b=skipped 1/c=skipped 1/gone=skipped 2/d=reclaimed" {
+		t.Fatalf("sweep: %s", got)
+	}
+	if !reflect.DeepEqual(f.calls, []string{"Reclaim 1/a", "Reclaim 2/d"}) || res[0].Hold.Amount != 5 || res[0].Hold.Payee != "g1p" {
+		t.Fatalf("calls %v, %+v", f.calls, res[0].Hold)
+	}
+	res, _ = Sweep(context.Background(), f, chain.Signer{}, "esc", ids, 2, false)
+	if got := actions(res); got != "1/a=skipped 1/b=skipped 1/c=skipped 1/gone=skipped 2/d=skipped 2/e=reclaimed" {
+		t.Fatalf("second sweep: %s", got)
+	}
+}

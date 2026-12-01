@@ -1,0 +1,27 @@
+{
+  "listen": "127.0.0.1:8090",
+  "rpc": "http://127.0.0.1:26657",
+  "chainId": "dev",
+  "indexerWS": "ws://127.0.0.1:8546/graphql/query",
+  "namespace": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+  "escrow": "gno.land/r/{ns}/behalf/v0",
+  "default": "names",
+  "pollInterval": "1s",
+  "approvalsLookback": 5000,
+  "signers": {
+    "test1": {"mnemonicFile": "../.cache/dev-keys/test1.mnemonic"},
+    "demo-agent": {"sessionFile": "sessions/demo-agent.json"}
+  },
+  "clients": [
+    {"name": "demo-agent", "tokenEnv": "BEHALF_TOKEN", "signer": "demo-agent"}
+  ],
+  "agents": [
+    {"name": "echo", "realm": "gno.land/r/{ns}/agents/echo/v0", "kind": "realm"},
+    {"name": "names", "realm": "gno.land/r/{ns}/agents/names/v0", "kind": "realm"},
+    {"name": "inference", "realm": "gno.land/r/{ns}/agents/inference/v0", "kind": "realm", "paid": true},
+    {"name": "approvals", "realm": "gno.land/r/{ns}/behalf/v0", "kind": "approvals"}
+  ],
+  "sessions": {"master": "test1", "dir": "sessions"},
+  "reclaim": {"signer": "test1", "lookback": 5000, "max": 20},
+  "web": {"gnoweb": "http://127.0.0.1:8888"}
+}

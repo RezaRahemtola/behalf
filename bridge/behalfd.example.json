@@ -1,0 +1,43 @@
+{
+  "listen": "127.0.0.1:8090",
+  "baseURL": "https://behalf.example.org",
+  "rpc": "https://rpc.onyx.testnets.gno.land:443",
+  "chainId": "onyx-1",
+  "indexerWS": "wss://indexer.onyx.testnets.gno.land/graphql/query",
+  "namespace": "g1REPLACE_WITH_DEPLOYER_ADDRESS",
+  "escrow": "gno.land/r/{ns}/behalf/v0",
+  "default": "names",
+  "gas": {"fee": "100000ugnot", "wanted": 50000000},
+  "pollInterval": "2s",
+  "rateLimit": {"perSecond": 5, "burst": 20},
+  "maxOpenTasks": 32,
+  "cache": {"taskTTL": "1h", "maxTasks": 10000},
+  "approvalsLookback": 50000,
+  "signers": {
+    "owner": {"keybase": {"home": "keys", "name": "behalf-owner", "passwordFile": "secrets/owner.pass"}},
+    "sweeper": {"keybase": {"home": "keys", "name": "behalf-sweeper", "passwordFile": "secrets/sweeper.pass"}},
+    "demo-agent": {"sessionFile": "sessions/demo-agent.json"}
+  },
+  "clients": [
+    {"name": "demo-agent", "tokenEnv": "BEHALF_TOKEN_DEMO_AGENT", "signer": "demo-agent"}
+  ],
+  "agents": [
+    {"name": "echo", "realm": "gno.land/r/{ns}/agents/echo/v0", "kind": "realm"},
+    {"name": "names", "realm": "gno.land/r/{ns}/agents/names/v0", "kind": "realm"},
+    {"name": "inference", "realm": "gno.land/r/{ns}/agents/inference/v0", "kind": "realm", "paid": true},
+    {"name": "approvals", "realm": "gno.land/r/{ns}/behalf/v0", "kind": "approvals"}
+  ],
+  "sessions": {"master": "owner", "dir": "sessions"},
+  "reclaim": {"signer": "sweeper", "lookback": 100000, "max": 20},
+  "web": {
+    "gnoweb": "https://onyx.testnets.gno.land",
+    "gnotif": {"server": "https://gnotif.xyz/onyx", "network": "onyx"},
+    "push": {
+      "vapidFile": "secrets/vapid.json",
+      "subject": "mailto:ops@example.org",
+      "storeFile": "push-subscriptions.json"
+    },
+    "rateLimit": {"perSecond": 2, "burst": 10},
+    "trustForwardedFor": true
+  }
+}

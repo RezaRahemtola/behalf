@@ -16,18 +16,22 @@ import (
 
 	"behalf/bridge/internal/a2a"
 	"behalf/bridge/internal/chain"
+	"behalf/bridge/internal/session"
 	"behalf/bridge/internal/web"
 	"behalf/bridge/internal/webpush"
 )
 
-// config is the behalfd serve config file (JSON). Relative paths are
-// resolved against the file's directory.
+// config is behalfd's config file (JSON), shared by every subcommand; see
+// bridge/README.md and behalfd.example.json. Relative paths are resolved
+// against the file's directory. "{ns}" in escrow and agent realms is
+// replaced by namespace.
 type config struct {
 	Listen    string `json:"listen"`    // e.g. "127.0.0.1:8090"
 	BaseURL   string `json:"baseURL"`   // public URL; default http://<listen>
 	RPC       string `json:"rpc"`       // node RPC
 	ChainID   string `json:"chainId"`   // e.g. "dev", "onyx-1"
 	IndexerWS string `json:"indexerWS"` // tx-indexer graphql WS; empty polls blocks
+	Namespace string `json:"namespace"` // deployer's g1 address the realms live under
 	Escrow    string `json:"escrow"`    // r/behalf package path
 	Default   string `json:"default"`   // agent at /.well-known/agent-card.json
 
@@ -43,6 +47,24 @@ type config struct {
 		Burst     int     `json:"burst"`
 	} `json:"rateLimit"`
 	MaxOpenTasks int `json:"maxOpenTasks"`
+
+	Cache struct {
+		TaskTTL  duration `json:"taskTTL"`  // terminal tasks; default 1h
+		MaxTasks int      `json:"maxTasks"` // per agent; default 10000
+	} `json:"cache"`
+	ApprovalsLookback int64 `json:"approvalsLookback"` // blocks searched for pending approvals at start; default 50000
+
+	// Sessions are the session CLI's defaults.
+	Sessions struct {
+		Master string `json:"master"` // signer creating and revoking sessions
+		Dir    string `json:"dir"`    // key files; default "sessions"
+	} `json:"sessions"`
+	// Reclaim is the reclaim CLI's defaults.
+	Reclaim struct {
+		Signer   string `json:"signer"`   // pays the Reclaim txs
+		Lookback int64  `json:"lookback"` // blocks searched for holds; default 100000
+		Max      int    `json:"max"`      // holds reclaimed per run; default 20
+	} `json:"reclaim"`
 
 	Signers map[string]signerConfig `json:"signers"`
 	Clients []clientConfig          `json:"clients"`
@@ -63,7 +85,7 @@ type webConfig struct {
 	Push *struct {
 		VAPIDFile              string   `json:"vapidFile"` // written by behalfd vapid-keygen
 		Subject                string   `json:"subject"`   // mailto: or https: contact
-		StoreFile              string   `json:"storeFile"`
+		StoreFile              string   `json:"storeFile"` // empty keeps subscriptions in memory only
 		MaxSubscriptions       int      `json:"maxSubscriptions"`
 		MaxPerAddress          int      `json:"maxPerAddress"`
 		TTL                    duration `json:"ttl"` // default 60 days
@@ -119,9 +141,11 @@ func (c *config) webConfig() (*web.Config, error) {
 	return out, nil
 }
 
-// signerConfig is a key: a mnemonic file or a gnokey keybase entry. With
-// master set it signs as that account's session key.
+// signerConfig is a key: a session key file (behalfd session create), a
+// mnemonic file or a gnokey keybase entry. With master set, a mnemonic or
+// keybase key signs as that account's session key.
 type signerConfig struct {
+	SessionFile  string `json:"sessionFile"`
 	MnemonicFile string `json:"mnemonicFile"`
 	Keybase      *struct {
 		Home         string `json:"home"`
@@ -172,21 +196,157 @@ func loadConfig(path string) (*config, error) {
 	if err := dec.Decode(c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := c.validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// validate checks the file and fills defaults; it reads no key material.
+func (c *config) validate() error {
 	if c.Listen == "" || c.RPC == "" || c.ChainID == "" || len(c.Agents) == 0 || len(c.Clients) == 0 {
-		return nil, fmt.Errorf("%s: listen, rpc, chainId, clients and agents are required", path)
+		return fmt.Errorf("listen, rpc, chainId, clients and agents are required")
+	}
+	if c.Namespace != "" {
+		if _, err := crypto.AddressFromBech32(c.Namespace); err != nil {
+			return fmt.Errorf("namespace %q: want the deployer's g1 address: %w", c.Namespace, err)
+		}
+	}
+	sub := func(field, v string) (string, error) {
+		if !strings.Contains(v, "{ns}") {
+			return v, nil
+		}
+		if c.Namespace == "" {
+			return "", fmt.Errorf("%s %q uses {ns} but namespace is not set", field, v)
+		}
+		return strings.ReplaceAll(v, "{ns}", c.Namespace), nil
+	}
+	var err error
+	if c.Escrow, err = sub("escrow", c.Escrow); err != nil {
+		return err
+	}
+	if c.Namespace == "" {
+		// Only a g1 address may scope session AllowPaths; any other escrow
+		// namespace leaves it unset and session create refuses.
+		if ns := namespaceOf(c.Escrow); validAddress(ns) {
+			c.Namespace = ns
+		}
+	}
+	if c.Namespace == devNamespace && c.ChainID != "dev" {
+		return fmt.Errorf("namespace %s is gnodev's test1, whose mnemonic is public: set the deployer's address for chain %s", devNamespace, c.ChainID)
 	}
 	switch {
 	case c.RateLimit.PerSecond == 0:
 		c.RateLimit.PerSecond, c.RateLimit.Burst = 5, 20
 	case c.RateLimit.PerSecond < 0 || c.RateLimit.Burst < 0:
-		return nil, fmt.Errorf("%s: rateLimit must not be negative", path)
+		return fmt.Errorf("rateLimit must not be negative")
 	case c.RateLimit.Burst == 0:
 		c.RateLimit.Burst = int(math.Max(1, math.Ceil(c.RateLimit.PerSecond)))
+	}
+	if c.MaxOpenTasks < 0 || c.Cache.TaskTTL < 0 || c.Cache.MaxTasks < 0 || c.ApprovalsLookback < 0 ||
+		c.Reclaim.Lookback < 0 || c.Reclaim.Max < 0 || c.PollInterval < 0 {
+		return fmt.Errorf("maxOpenTasks, cache, approvalsLookback, reclaim and pollInterval must not be negative")
+	}
+	for name, sc := range c.Signers {
+		n := 0
+		for _, set := range []bool{sc.SessionFile != "", sc.MnemonicFile != "", sc.Keybase != nil} {
+			if set {
+				n++
+			}
+		}
+		if n != 1 {
+			return fmt.Errorf("signer %q: set exactly one of sessionFile, mnemonicFile and keybase", name)
+		}
+		if sc.SessionFile != "" && sc.Master != "" {
+			return fmt.Errorf("signer %q: a session file names its master; drop master", name)
+		}
+		if sc.Master != "" {
+			if _, err := crypto.AddressFromBech32(sc.Master); err != nil {
+				return fmt.Errorf("signer %q master: %w", name, err)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, cc := range c.Clients {
+		if cc.Name == "" || seen[cc.Name] {
+			return fmt.Errorf("client name %q: empty or duplicate", cc.Name)
+		}
+		seen[cc.Name] = true
+		if _, ok := c.Signers[cc.Signer]; !ok {
+			return fmt.Errorf("client %s: signer %q not configured", cc.Name, cc.Signer)
+		}
+		if (cc.TokenSHA256 == "") == (cc.TokenEnv == "") {
+			return fmt.Errorf("client %s: set exactly one of tokenSHA256 and tokenEnv", cc.Name)
+		}
+	}
+	seen = map[string]bool{}
+	for i := range c.Agents {
+		ac := &c.Agents[i]
+		if ac.Name == "" || seen[ac.Name] || strings.ContainsAny(ac.Name, "/{}") {
+			return fmt.Errorf("agent name %q: empty, duplicate or not a path segment", ac.Name)
+		}
+		seen[ac.Name] = true
+		if ac.Kind == "" {
+			ac.Kind = a2a.KindRealm
+		}
+		if ac.Kind != a2a.KindRealm && ac.Kind != a2a.KindApprovals {
+			return fmt.Errorf("agent %s: kind %q, want realm or approvals", ac.Name, ac.Kind)
+		}
+		if ac.Realm, err = sub("agent "+ac.Name+" realm", ac.Realm); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(ac.Realm, "gno.land/r/") {
+			return fmt.Errorf("agent %s: realm %q is not a gno.land/r/ path", ac.Name, ac.Realm)
+		}
+		if ac.Paid && c.Escrow == "" {
+			return fmt.Errorf("agent %s is paid: set escrow", ac.Name)
+		}
+	}
+	if c.Default != "" && !seen[c.Default] {
+		return fmt.Errorf("default agent %q not configured", c.Default)
+	}
+	if c.Web != nil && c.Escrow == "" {
+		return fmt.Errorf("web needs escrow")
+	}
+	if c.Web != nil && c.Web.Push != nil && (c.Web.Push.VAPIDFile == "" || c.Web.Push.Subject == "") {
+		return fmt.Errorf("web.push needs vapidFile and subject")
+	}
+	for _, ref := range []struct{ field, name string }{{"sessions.master", c.Sessions.Master}, {"reclaim.signer", c.Reclaim.Signer}} {
+		if _, ok := c.Signers[ref.name]; ref.name != "" && !ok {
+			return fmt.Errorf("%s: signer %q not configured", ref.field, ref.name)
+		}
 	}
 	if c.BaseURL == "" {
 		c.BaseURL = "http://" + c.Listen
 	}
-	return c, nil
+	if c.Sessions.Dir == "" {
+		c.Sessions.Dir = "sessions"
+	}
+	if c.Reclaim.Lookback == 0 {
+		c.Reclaim.Lookback = 100000
+	}
+	if c.Reclaim.Max == 0 {
+		c.Reclaim.Max = 20
+	}
+	return nil
+}
+
+// devNamespace is gnodev's test1 account, the local deployer.
+const devNamespace = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+
+func validAddress(s string) bool {
+	_, err := crypto.AddressFromBech32(s)
+	return err == nil
+}
+
+// namespaceOf returns <ns> of gno.land/r/<ns>/..., or "".
+func namespaceOf(pkg string) string {
+	rest, ok := strings.CutPrefix(pkg, "gno.land/r/")
+	if !ok {
+		return ""
+	}
+	ns, _, _ := strings.Cut(rest, "/")
+	return ns
 }
 
 func (c *config) path(p string) string {
@@ -204,6 +364,15 @@ func (c *config) signer(name string) (chain.Signer, error) {
 	var s chain.Signer
 	var err error
 	switch {
+	case sc.SessionFile != "":
+		kf, err := session.ReadKeyFile(c.path(sc.SessionFile))
+		if err != nil {
+			return chain.Signer{}, fmt.Errorf("signer %q: %w", name, err)
+		}
+		if kf.ChainID != "" && kf.ChainID != c.ChainID {
+			return chain.Signer{}, fmt.Errorf("signer %q: session key is for chain %s, not %s", name, kf.ChainID, c.ChainID)
+		}
+		return kf.Signer()
 	case sc.MnemonicFile != "":
 		var bz []byte
 		if bz, err = os.ReadFile(c.path(sc.MnemonicFile)); err != nil {
@@ -246,6 +415,8 @@ func (c *config) serverConfig() (a2a.Config, error) {
 		PollInterval: time.Duration(c.PollInterval), AllowPrivatePush: c.AllowPrivatePush,
 		RateLimit:    a2a.RateLimit{PerSecond: c.RateLimit.PerSecond, Burst: c.RateLimit.Burst},
 		MaxOpenTasks: c.MaxOpenTasks,
+		TaskTTL:      time.Duration(c.Cache.TaskTTL), MaxTasks: c.Cache.MaxTasks,
+		ApprovalsLookback: c.ApprovalsLookback,
 	}
 	for _, cc := range c.Clients {
 		s, err := c.signer(cc.Signer)
