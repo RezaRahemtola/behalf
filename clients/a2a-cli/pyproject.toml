@@ -1,0 +1,18 @@
+[project]
+name = "behalf-a2a-cli"
+version = "0.1.0"
+description = "a2a-python (a2a-sdk) client for behalfd: approval task lifecycle"
+requires-python = ">=3.12"
+dependencies = ["a2a-sdk==1.4.0", "httpx==0.29.0"]
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "ruff==0.17.6"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
