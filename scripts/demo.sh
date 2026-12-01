@@ -61,7 +61,11 @@ token() {
 	cat "$DIR/token"
 }
 
-running() { [ -f "$DIR/behalfd.pid" ] && kill -0 "$(cat "$DIR/behalfd.pid")" 2>/dev/null; }
+# running: the recorded pid runs behalfd (a reused pid does not count).
+running() {
+	[ -f "$DIR/behalfd.pid" ] || return 1
+	[ "$(basename "$(ps -p "$(cat "$DIR/behalfd.pid")" -o comm= 2>/dev/null)")" = behalfd ]
+}
 
 up() {
 	running && return 0
