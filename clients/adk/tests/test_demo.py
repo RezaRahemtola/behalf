@@ -63,3 +63,16 @@ def test_input_required_without_x402_is_not_payment():
     out = demo.Outcome()
     demo.observe(out, event("inference", response("TASK_STATE_INPUT_REQUIRED")))
     assert out.payment() is None
+
+
+def test_overall_timeout(monkeypatch, capsys):
+    import asyncio
+
+    async def hang(_args):
+        await asyncio.sleep(60)
+        return 0
+
+    monkeypatch.setattr(demo, "main", hang)
+    args = demo.parser().parse_args(["--timeout", "0.05"])
+    assert asyncio.run(demo.bounded(args)) == 1
+    assert "did not finish within 0.05s" in capsys.readouterr().err

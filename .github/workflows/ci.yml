@@ -52,10 +52,12 @@ jobs:
 
   clients:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10
         with:
+          version: "0.7.19"
           enable-cache: true
           cache-dependency-glob: clients/*/uv.lock
       - run: make clients-test

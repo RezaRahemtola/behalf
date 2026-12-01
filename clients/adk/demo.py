@@ -7,7 +7,7 @@ RemoteA2aAgent). --llm instead lets an LLM root agent (behalf_agent) pick the
 remote agent. Exit status 0 iff the lookup completed and the inference task is
 waiting for payment.
 
-    BEHALF_TOKEN=... uv run demo.py [--lookup test1] [--prompt "summarize ..."] [--llm]
+    BEHALF_TOKEN=... uv run demo.py [--lookup test1] [--prompt "summarize ..."] [--llm] [--timeout 120]
 """
 
 from __future__ import annotations
@@ -141,8 +141,19 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--lookup", default="test1", help="name or address for the names agent")
     p.add_argument("--prompt", default="summarize the grant", help="inference request")
     p.add_argument("--llm", action="store_true", help="route through an LLM root agent")
+    p.add_argument(
+        "--timeout", type=float, default=120, help="seconds for the whole demo before giving up"
+    )
     return p
 
 
+async def bounded(args: argparse.Namespace) -> int:
+    try:
+        return await asyncio.wait_for(main(args), args.timeout)
+    except TimeoutError:
+        print(f"demo did not finish within {args.timeout:g}s", file=sys.stderr)
+        return 1
+
+
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main(parser().parse_args())))
+    sys.exit(asyncio.run(bounded(parser().parse_args())))

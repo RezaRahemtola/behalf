@@ -74,11 +74,14 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
   one returns `already_settled`.
 - `deadline`: unix seconds, in the future and at most 24 h ahead. After it the
   payee can no longer capture and anyone can reclaim the hold to the vault.
+  In the examples `<now+3600>` stands for the current unix time plus one hour,
+  computed when you call (e.g. `$(( $(date +%s) + 3600 ))`); never copy a fixed
+  timestamp, it is in the past.
 - `ref`: `""` or a token in the paymentID charset.
 
 ```
 gno_call profile=<p> realm=gno.land/r/<ns>/behalf/v0 func=Authorize identity=session
-  args=["1", "g1nqzz0j37eg09jc66v9wzwnp6m80fn4c6qkdf0y", "1500000", "report-0412", "1767312000", ""]
+  args=["1", "g1nqzz0j37eg09jc66v9wzwnp6m80fn4c6qkdf0y", "1500000", "report-0412", "<now+3600>", ""]
 → "ok:1/report-0412"
 ```
 
@@ -139,11 +142,11 @@ decide. The approval task is an A2A task in `INPUT_REQUIRED`; its
    request: `gno_call … func=CancelTask args=["<taskID>"] identity=session`.
 
 ```
-gno_call … func=Authorize identity=session args=["1", "g1nqzz…", "2500000", "pay-big", "1767312000", ""]
+gno_call … func=Authorize identity=session args=["1", "g1nqzz…", "2500000", "pay-big", "<now+3600>", ""]
 → "needs_approval:1.pay-big.1"
 "Approval needed for 2.5 GNOT to g1nqzz…: http://127.0.0.1:8090/a/1/1.pay-big.1"
 gno_eval path=gno.land/r/<ns>/behalf/v0 expr=GetTaskStatus("1.pay-big.1")  → … "TASK_STATE_COMPLETED" …
-gno_call … func=Authorize identity=session args=["1", "g1nqzz…", "2500000", "pay-big", "1767312000", ""]
+gno_call … func=Authorize identity=session args=["1", "g1nqzz…", "2500000", "pay-big", "<now+3600>", ""]
 → "ok:1/pay-big"
 ```
 

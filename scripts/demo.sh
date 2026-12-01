@@ -38,6 +38,21 @@ case "$RPC" in
 esac
 
 log() { printf '\n== %s\n' "$*"; }
+
+# The background a2a-cli watch dies with the script, however it exits.
+WATCH=
+DOWN_ON_EXIT=
+kill_tree() {
+	local c
+	for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+	kill "$1" 2>/dev/null || true
+}
+on_exit() {
+	[ -z "$WATCH" ] || kill_tree "$WATCH"
+	[ -z "$DOWN_ON_EXIT" ] || down
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
 addr() { "$BIN/gnokey" list -home "$KB" | grep "\. $1 (local)" | sed -E 's/.*addr: (g1[a-z0-9]+).*/\1/'; }
 
 token() {
@@ -117,7 +132,7 @@ approval() {
 	up
 	GRANT=${GRANT:-$(sed -nE 's/^== done: grant ([0-9]+).*/\1/p' "$ROOT/.cache/e2e/seed.log" 2>/dev/null | tail -1)}
 	[ -n "$GRANT" ] || { echo "set GRANT (no seed log)" >&2 && exit 1; }
-	local pid r task watch
+	local pid r task
 	pid=demo-$(date +%s)
 	log "agent asks for $AMOUNT ugnot on grant $GRANT (paymentId $pid)"
 	r=$(authorize "$pid")
@@ -131,7 +146,7 @@ approval() {
 	cli list --wait "$task"
 	cli get "$task"
 	cli watch "$task" --until TASK_STATE_COMPLETED --timeout 300 &
-	watch=$!
+	WATCH=$!
 	sleep 2
 	if [ "$APPROVER" = human ]; then
 		echo "  waiting for the approver: open $BRIDGE/a/$GRANT/$task"
@@ -142,7 +157,8 @@ approval() {
 			-insecure-password-stdin approver 2>&1) || { echo "$r" >&2 && exit 1; }
 		echo "  Approve -> $(ret "$r")"
 	fi
-	wait "$watch"
+	wait "$WATCH"
+	WATCH=
 
 	log "agent retries the same payment"
 	r=$(authorize "$pid")
@@ -152,7 +168,7 @@ approval() {
 
 e2e() {
 	running && { echo "behalfd already running (demo.sh down first)" >&2 && exit 1; }
-	trap down EXIT
+	DOWN_ON_EXIT=1
 	adk
 	approval
 	log "demo e2e ok"
