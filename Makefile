@@ -28,7 +28,8 @@ E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(IND
 	BEHALF_GNOTIFD=$(GNOTIFD)
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
-.PHONY: deps test itest tools dev indexer bridge bridge-test e2e-up e2e-down e2e tck gnotifd gnotif-js-check
+.PHONY: deps test itest tools dev indexer bridge bridge-test e2e-up e2e-down e2e tck gnotifd gnotif-js-check \
+	demo-adk demo-approval demo-e2e clients-test
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
 	@test -d .cache/gnotif || (git clone -q https://github.com/gfanton/gnotif .cache/gnotif && git -C .cache/gnotif checkout -q $(GNOTIF_REV))
@@ -125,3 +126,22 @@ tck: tools indexer bridge
 	@$(STACK) up || exit $$?; \
 	trap '$(STACK) down' EXIT; trap 'exit 130' INT TERM; \
 	TCK_REV=$(TCK_REV) RPC=$(DEV_RPC) INDEXER=$(INDEXER_ADDR) $(ROOT)/scripts/tck.sh
+
+# Demo §5.6 steps 3 and 5 through the stock clients, against a running stack
+# (make e2e-up); behalfd keeps running until scripts/demo.sh down.
+demo-adk: bridge
+	$(ROOT)/scripts/demo.sh adk
+
+demo-approval: bridge
+	$(ROOT)/scripts/demo.sh approval
+
+# Fresh stack + behalfd, both demo steps headless, then teardown; same trap
+# rule as e2e. Kept out of e2e: it needs uv and, on first run, PyPI.
+demo-e2e: tools indexer bridge
+	@$(STACK) up || exit $$?; \
+	trap '$(STACK) down' EXIT; trap 'exit 130' INT TERM; \
+	$(ROOT)/scripts/demo.sh e2e
+
+clients-test:
+	@for d in clients/adk clients/a2a-cli; do \
+		(cd $$d && uv run --locked -q ruff format --check . && uv run --locked -q ruff check . && uv run --locked -q pytest -q) || exit 1; done
