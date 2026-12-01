@@ -9,9 +9,18 @@ NT_DEPS := avl seqid ufmt uassert urequire testutils cford32 bptree
 GNOTIF_REV := 72bd76a36a328c27858c80d0630a563ff2b6b3e4
 GNOTIF_P := gno/deps/p/nym-gfanton001/gnotif/trigger/v0
 GNOTIF_R := gno/deps/r/nym-gfanton001/gnotif/v1
+# tx-indexer v1.5.1 builds against gno v1.8.0-rc.1 (same tx/event encoding as v1.8.0).
+TXINDEXER_TAG := v1.5.1
+TXINDEXER := $(ROOT)/.cache/bin/tx-indexer
+DEV_RPC := 127.0.0.1:26657
+DEV_WEB := 127.0.0.1:8888
+INDEXER_ADDR := 127.0.0.1:8546
+GNODEV_FLAGS = local -home $(ROOT)/.cache/gnodev-home -chain-id dev -empty-blocks \
+	-node-rpc-listener $(DEV_RPC) -web-listener $(DEV_WEB)
+E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(INDEXER_ADDR)/graphql/query
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
-.PHONY: deps test itest tools dev
+.PHONY: deps test itest tools dev indexer bridge bridge-test e2e-up e2e-down e2e
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
 	@test -d .cache/gnotif || (git clone -q https://github.com/gfanton/gnotif .cache/gnotif && git -C .cache/gnotif checkout -q $(GNOTIF_REV))
@@ -53,5 +62,31 @@ tools: deps
 # skews deadline and expiry checks.
 dev: tools
 	@mkdir -p .cache/gnodev-home
-	cd gno && GNOROOT=$(GNO_SRC) $(GNODEV) local -home $(ROOT)/.cache/gnodev-home \
-		-chain-id dev -empty-blocks -node-rpc-listener 127.0.0.1:26657 -web-listener 127.0.0.1:8888
+	cd gno && GNOROOT=$(GNO_SRC) $(GNODEV) $(GNODEV_FLAGS)
+
+indexer:
+	@test -d .cache/tx-indexer || git clone -q --depth 1 --branch $(TXINDEXER_TAG) https://github.com/gnolang/tx-indexer .cache/tx-indexer
+	@test "$$(git -C .cache/tx-indexer describe --tags)" = $(TXINDEXER_TAG) || (echo ".cache/tx-indexer is not at $(TXINDEXER_TAG)" >&2; exit 1)
+	@test -x $(TXINDEXER) || (cd .cache/tx-indexer && GOTOOLCHAIN=auto go build -o $(TXINDEXER) ./cmd)
+
+bridge:
+	cd bridge && GOTOOLCHAIN=auto go build -o $(ROOT)/.cache/bin/behalfd ./cmd/behalfd
+
+bridge-test:
+	cd bridge && GOTOOLCHAIN=auto go test -count=1 ./...
+
+STACK = GNODEV_FLAGS="$(GNODEV_FLAGS)" RPC=$(DEV_RPC) WEB=$(DEV_WEB) INDEXER=$(INDEXER_ADDR) $(ROOT)/scripts/e2e-stack.sh
+
+e2e-up: tools indexer
+	$(STACK) up
+
+e2e-down:
+	$(STACK) down
+
+# Brings the stack up, runs the e2e tests and takes it down on exit or
+# interrupt. The trap is set only once up succeeded: a refused up (stack
+# already running) must not tear down someone else's stack.
+e2e: tools indexer
+	@$(STACK) up || exit $$?; \
+	trap '$(STACK) down' EXIT; trap 'exit 130' INT TERM; \
+	cd bridge && $(E2E_ENV) GOTOOLCHAIN=auto go test -tags e2e -count=1 -v ./e2e/...
