@@ -33,7 +33,8 @@ fi
 mkdir -p "$DIR"
 TOKEN=tck-local-token-$(date +%s)
 TOKEN_SHA=$(printf %s "$TOKEN" | shasum -a 256 | cut -d' ' -f1)
-echo "source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast" >"$DIR/test1.mnemonic"
+rm -f "$DIR/test1.mnemonic"
+(umask 077 && echo "source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast" >"$DIR/test1.mnemonic")
 cat >"$DIR/behalfd.json" <<EOF
 {
   "listen": "$LISTEN",

@@ -38,13 +38,15 @@ log() { printf '\n== %s\n' "$*"; }
 # the input must arrive in two writes.
 addkey() {
 	local name=$1 mnemonic=${2:-}
+	# behalfd refuses mnemonic files other users can read.
 	if "$GNOKEY" list -home "$KB" | grep "\. $name (local)" >/dev/null; then
+		chmod 600 "$KB/$name.mnemonic" 2>/dev/null || true
 		return
 	fi
 	if [ -z "$mnemonic" ]; then
 		mnemonic=$("$GNOKEY" generate -home "$KB" | tail -1)
 	fi
-	printf '%s\n' "$mnemonic" >"$KB/$name.mnemonic"
+	(umask 077 && printf '%s\n' "$mnemonic" >"$KB/$name.mnemonic")
 	(printf '%s\n' "$mnemonic"; sleep 0.3; printf '\n') |
 		"$GNOKEY" add -home "$KB" -recover -insecure-password-stdin -force "$name" >/dev/null 2>&1
 }
