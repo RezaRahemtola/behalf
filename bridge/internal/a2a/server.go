@@ -362,28 +362,50 @@ func (s *Server) prune(ctx context.Context, a *agent) {
 	forgetPushes(ctx, a.pushes, gone)
 }
 
+// Resubscribe delays after a failed or closed approvals feed.
+var feedBackoffMin, feedBackoffMax = time.Second, 30 * time.Second
+
 // approvalsLoop imports every approval task an r/behalf event touches, after
-// the ones still pending from before the start.
+// the ones still pending from before the start. A failed or closed feed is
+// resubscribed with capped exponential backoff; each resubscribe re-imports
+// the pending window to cover the gap.
 func (s *Server) approvalsLoop(ctx context.Context, a *agent) error {
 	if s.feed == nil {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	ch, err := s.feed.Subscribe(ctx, a.cfg.Realm, ApprovalEvents)
-	if err != nil {
-		return fmt.Errorf("approvals feed: %w", err)
-	}
-	if s.cfg.Backlog != nil {
-		// The subscription starts after the head it read; reading the head
-		// again afterwards leaves no gap between history and stream.
-		if err := s.importPending(ctx, a); err != nil && ctx.Err() == nil {
-			a.b.log.Warn("pending approvals not imported", "err", err)
+	delay := feedBackoffMin
+	for {
+		ch, err := s.feed.Subscribe(ctx, a.cfg.Realm, ApprovalEvents)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			a.b.log.Error("approvals feed subscribe failed", "err", err, "retry_in", delay)
+		} else {
+			delay = feedBackoffMin
+			if s.cfg.Backlog != nil {
+				// The subscription starts after the head it read; reading the head
+				// again afterwards leaves no gap between history and stream.
+				if err := s.importPending(ctx, a); err != nil && ctx.Err() == nil {
+					a.b.log.Warn("pending approvals not imported", "err", err)
+				}
+			}
+			for ev := range ch {
+				s.importApproval(ctx, a, ev.Attrs["task"], ev.Type)
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			a.b.log.Error("approvals feed closed", "retry_in", delay)
 		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, feedBackoffMax)
 	}
-	for ev := range ch {
-		s.importApproval(ctx, a, ev.Attrs["task"], ev.Type)
-	}
-	return ctx.Err()
 }
 
 // maxImport bounds the approval tasks imported at start.

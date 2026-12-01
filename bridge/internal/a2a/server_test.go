@@ -22,6 +22,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto/bip39"
 
 	"behalf/bridge/internal/chain"
+	"behalf/bridge/internal/events"
 )
 
 const (
@@ -866,4 +867,53 @@ func TestWatchEndsAfterTTL(t *testing.T) {
 	if w := h.watched()["t"]; !w.until.Equal(limit) || !w.limit.Equal(limit) {
 		t.Fatalf("watch %+v, limit %v", w, limit)
 	}
+}
+
+type flakyFeed struct {
+	mu    sync.Mutex
+	calls int
+	ch    chan events.Event
+}
+
+func (f *flakyFeed) Subscribe(ctx context.Context, pkg string, types []string) (<-chan events.Event, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	switch f.calls {
+	case 1:
+		return nil, errors.New("rpc down")
+	case 2:
+		c := make(chan events.Event)
+		close(c)
+		return c, nil
+	}
+	return f.ch, nil
+}
+
+func TestApprovalsFeedResubscribes(t *testing.T) {
+	feedBackoffMin, feedBackoffMax = time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { feedBackoffMin, feedBackoffMax = time.Second, 30*time.Second })
+	ff := &flakyFeed{ch: make(chan events.Event)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv, err := New(ctx, newFakeChain(), ff, Config{
+		BaseURL: "http://x", ChainID: "dev", Escrow: "r/approvals", Default: "approvals",
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Agents:  []AgentConfig{{Name: "approvals", Realm: "r/approvals", Kind: KindApprovals}},
+		Clients: []ClientConfig{{Name: "alice", TokenHash: sha256.Sum256([]byte(aliceToken)), Signer: mustSigner(t)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Run(ctx)
+	select {
+	case ff.ch <- events.Event{Type: "ApprovalRequested", Attrs: map[string]string{"task": "x"}}:
+	case <-time.After(5 * time.Second):
+		t.Fatal("feed never resubscribed")
+	}
+}
+
+func mustSigner(t *testing.T) chain.Signer {
+	a, _ := testSigners(t)
+	return a
 }
