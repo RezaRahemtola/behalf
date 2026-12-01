@@ -161,6 +161,29 @@ Deploy (contracts are immutable once deployed: review first):
    `tokenEnv`. Put it behind a TLS proxy (`trustForwardedFor: true` only then).
 5. Optionally run `behalfd reclaim` from cron with a funded sweeper key.
 
+## Trust & failure modes
+
+- **The bridge holds each external agent's session key.** It signs only
+  `SubmitTask`/`CancelTask` on the configured realms, for the client whose
+  bearer token was presented. A compromised bridge host is a compromised agent
+  key, bounded by the grant's rules and the session's `SpendLimit` and expiry.
+  Plain (non-session) keys for clients are refused off chain `dev`/`tck`.
+- **One signer process per key.** Do not also use a session key from `gnokey`,
+  gnomcp or a second bridge: concurrent txs race on the account sequence.
+- **`sessions.master` must be the grant owner's account**: sessions are
+  registered on it, and approval cancels are accepted only from that grant
+  agent's session key.
+- **Startup needs the RPC** (agent cards are read from chain). Config files with
+  secrets (session, mnemonic, password files) must be mode 0600.
+- **A web feed failure exits the process.** Run behalfd under a restart policy
+  (systemd `Restart=on-failure`, Docker `restart: unless-stopped`).
+- **Indexer or gnotif down.** The approvals event feed resubscribes with
+  capped backoff and re-imports the pending window; with `indexerWS` unset it
+  polls blocks over RPC (slow for a large `approvalsLookback`; a warning is
+  logged at start). Realm tasks are polled regardless. gnotif is the
+  primary push channel; if it is down, only the bridge's backup Web Push (when
+  configured) notifies, and approvals still work from the approve page.
+
 ## Honest limits
 
 - **State is in memory.** The task cache, push configs and SSE subscribers live
