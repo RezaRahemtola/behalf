@@ -102,7 +102,8 @@ func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 	if err != nil {
 		return "bad_request"
 	}
-	store.Move(t.ID, a2a.StateInputRequired,
+	emitTask(t, a2a.StateSubmitted)
+	move(t, a2a.StateInputRequired,
 		"payment required: "+strconv.FormatInt(price, 10)+" ugnot to "+path, now)
 	return GetTaskStatus(t.ID)
 }
@@ -129,7 +130,7 @@ func CancelTask(cur realm, taskID string) string {
 	if t.State != a2a.StateInputRequired {
 		return "bad_state"
 	}
-	store.Move(taskID, a2a.StateCanceled, "canceled by client", time.Now().Unix())
+	move(t, a2a.StateCanceled, "canceled by client", time.Now().Unix())
 	return GetTaskStatus(taskID)
 }
 
@@ -169,7 +170,7 @@ func MarkPaid(cur realm, taskID string, holdKey string) string {
 	store.SetPayment(taskID, paymentID)
 	holdTask.Set(holdKey, taskID)
 	taskHold.Set(taskID, holdKey)
-	store.Move(taskID, a2a.StateWorking, "paid", time.Now().Unix())
+	move(t, a2a.StateWorking, "paid", time.Now().Unix())
 	return GetTaskStatus(taskID)
 }
 
@@ -197,7 +198,7 @@ func Complete(cur realm, taskID, artifactHash, artifactURI string) string {
 	}
 	forward(cur, amount)
 	store.SetArtifact(taskID, artifactHash, artifactURI)
-	store.Move(taskID, a2a.StateCompleted, "done", time.Now().Unix())
+	move(t, a2a.StateCompleted, "done", time.Now().Unix())
 	return GetTaskStatus(taskID)
 }
 
@@ -223,8 +224,22 @@ func Fail(cur realm, taskID, reason string) string {
 			return r
 		}
 	}
-	store.Move(taskID, a2a.StateFailed, reason, time.Now().Unix())
+	move(t, a2a.StateFailed, reason, time.Now().Unix())
 	return GetTaskStatus(taskID)
+}
+
+// move is store.Move plus its TaskUpdated event.
+func move(t *a2a.Task, to a2a.State, note string, now int64) error {
+	if err := store.Move(t.ID, to, note, now); err != nil {
+		return err
+	}
+	emitTask(t, to)
+	return nil
+}
+
+// emitTask emits TaskUpdated; bridges re-read the task with GetTaskStatus.
+func emitTask(t *a2a.Task, s a2a.State) {
+	chain.Emit("TaskUpdated", "task", t.ID, "state", string(s), "context", t.ContextID, "client", t.Client)
 }
 
 func card() a2a.Card {

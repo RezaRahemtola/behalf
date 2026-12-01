@@ -2,6 +2,7 @@
 package names
 
 import (
+	"chain"
 	"chain/runtime"
 	"crypto/sha256"
 	"encoding/hex"
@@ -76,7 +77,8 @@ func SubmitTask(cur realm, taskID, skill, contextID, input string) string {
 		return "bad_request"
 	}
 	id := t.ID
-	store.Move(id, a2a.StateWorking, "working", now)
+	emitTask(t, a2a.StateSubmitted)
+	move(t, a2a.StateWorking, "working", now)
 	var text, failure string
 	switch skill {
 	case "lookup":
@@ -85,7 +87,7 @@ func SubmitTask(cur realm, taskID, skill, contextID, input string) string {
 		text, failure = available(input)
 	}
 	if failure != "" {
-		store.Move(id, a2a.StateFailed, failure, now)
+		move(t, a2a.StateFailed, failure, now)
 		return GetTaskStatus(id)
 	}
 	artifact := text
@@ -95,8 +97,22 @@ func SubmitTask(cur realm, taskID, skill, contextID, input string) string {
 		note = "available; register: " + txlink.Realm(nameregPath).NewLink("Register").AddArgs("username", input).URL()
 	}
 	store.SetArtifact(id, hashHex(artifact), "data:text/plain,"+artifact)
-	store.Move(id, a2a.StateCompleted, note, now)
+	move(t, a2a.StateCompleted, note, now)
 	return GetTaskStatus(id)
+}
+
+// move is store.Move plus its TaskUpdated event.
+func move(t *a2a.Task, to a2a.State, note string, now int64) error {
+	if err := store.Move(t.ID, to, note, now); err != nil {
+		return err
+	}
+	emitTask(t, to)
+	return nil
+}
+
+// emitTask emits TaskUpdated; bridges re-read the task with GetTaskStatus.
+func emitTask(t *a2a.Task, s a2a.State) {
+	chain.Emit("TaskUpdated", "task", t.ID, "state", string(s), "context", t.ContextID, "client", t.Client)
 }
 
 func lookup(input string) (text, failure string) {
@@ -143,7 +159,7 @@ func CancelTask(cur realm, taskID string) string {
 	if t.Client != callerID(cur) {
 		return "unauthorized"
 	}
-	if store.Move(taskID, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
+	if move(t, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
 		return "bad_state"
 	}
 	return GetTaskStatus(taskID)

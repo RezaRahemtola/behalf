@@ -2,6 +2,7 @@
 package echo
 
 import (
+	"chain"
 	"chain/runtime"
 	"crypto/sha256"
 	"encoding/hex"
@@ -77,8 +78,8 @@ func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 			if t.State != a2a.StateInputRequired || t.ContextID != contextID {
 				return "bad_state"
 			}
-			store.Move(taskID, a2a.StateWorking, "continued", now)
-			complete(taskID, input, now)
+			move(t, a2a.StateWorking, "continued", now)
+			complete(t, input, now)
 			return GetTaskStatus(taskID)
 		}
 	}
@@ -86,24 +87,38 @@ func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 	if err != nil {
 		return "bad_request"
 	}
-	id := t.ID
+	emitTask(t, a2a.StateSubmitted)
 	switch {
 	case strings.HasPrefix(input, "fail"):
-		store.Move(id, a2a.StateFailed, "failed as requested", now)
+		move(t, a2a.StateFailed, "failed as requested", now)
 	case strings.HasPrefix(input, "input"):
-		store.Move(id, a2a.StateInputRequired, "more input required", now)
+		move(t, a2a.StateInputRequired, "more input required", now)
 	case strings.HasPrefix(input, "reject"):
-		store.Move(id, a2a.StateRejected, "rejected as requested", now)
+		move(t, a2a.StateRejected, "rejected as requested", now)
 	default:
-		store.Move(id, a2a.StateWorking, "working", now)
-		complete(id, input, now)
+		move(t, a2a.StateWorking, "working", now)
+		complete(t, input, now)
 	}
-	return GetTaskStatus(id)
+	return GetTaskStatus(t.ID)
 }
 
-func complete(id, input string, now int64) {
-	store.SetArtifact(id, hashHex(input), "data:text/plain,"+input)
-	store.Move(id, a2a.StateCompleted, "done", now)
+func complete(t *a2a.Task, input string, now int64) {
+	store.SetArtifact(t.ID, hashHex(input), "data:text/plain,"+input)
+	move(t, a2a.StateCompleted, "done", now)
+}
+
+// move is store.Move plus its TaskUpdated event.
+func move(t *a2a.Task, to a2a.State, note string, now int64) error {
+	if err := store.Move(t.ID, to, note, now); err != nil {
+		return err
+	}
+	emitTask(t, to)
+	return nil
+}
+
+// emitTask emits TaskUpdated; bridges re-read the task with GetTaskStatus.
+func emitTask(t *a2a.Task, s a2a.State) {
+	chain.Emit("TaskUpdated", "task", t.ID, "state", string(s), "context", t.ContextID, "client", t.Client)
 }
 
 // GetTaskStatus returns the task JSON or "{}" when unknown.
@@ -125,7 +140,7 @@ func CancelTask(cur realm, taskID string) string {
 	if t.Client != callerID(cur) {
 		return "unauthorized"
 	}
-	if store.Move(taskID, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
+	if move(t, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
 		return "bad_state"
 	}
 	return GetTaskStatus(taskID)

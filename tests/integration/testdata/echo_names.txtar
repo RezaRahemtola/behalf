@@ -26,6 +26,9 @@ stdout '\\"name\\":\\"echo\\"'
 gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-1 -args echo -args ctx -args hello -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\\"state\\":\\"TASK_STATE_COMPLETED\\"'
 stdout 'data:text/plain,hello'
+stdout '\{"type":"TaskUpdated","attrs":\[\{"key":"task","value":"e-1"\},\{"key":"state","value":"TASK_STATE_SUBMITTED"\},\{"key":"context","value":"ctx"\},\{"key":"client","value":"'$alice_user_addr'"\}\],"pkg_path":"'$ECHO'"\}'
+stdout '\{"type":"TaskUpdated","attrs":\[\{"key":"task","value":"e-1"\},\{"key":"state","value":"TASK_STATE_WORKING"\},\{"key":"context","value":"ctx"\},\{"key":"client","value":"'$alice_user_addr'"\}\],"pkg_path":"'$ECHO'"\}'
+stdout '\{"type":"TaskUpdated","attrs":\[\{"key":"task","value":"e-1"\},\{"key":"state","value":"TASK_STATE_COMPLETED"\},\{"key":"context","value":"ctx"\},\{"key":"client","value":"'$alice_user_addr'"\}\],"pkg_path":"'$ECHO'"\}'
 gasline Echo-SubmitTask
 gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-2 -args echo -args ctx -args fail-now -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\\"state\\":\\"TASK_STATE_FAILED\\"'
@@ -33,6 +36,7 @@ gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-3 -args echo -args ct
 stdout '\\"state\\":\\"TASK_STATE_REJECTED\\"'
 gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-1 -args echo -args ctx -args again -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\("bad_state" string\)'
+! stdout TaskUpdated
 gnokey maketx call -pkgpath $ECHO -func SubmitTask -args e-9 -args nope -args ctx -args x -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\("bad_request" string\)'
 
@@ -53,6 +57,7 @@ gnokey maketx call -pkgpath $ECHO -func CancelTask -args e-5 -gas-fee 1000000ugn
 stdout '\("unauthorized" string\)'
 gnokey maketx call -pkgpath $ECHO -func CancelTask -args e-5 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\\"state\\":\\"TASK_STATE_CANCELED\\"'
+stdout '\{"type":"TaskUpdated","attrs":\[\{"key":"task","value":"e-5"\},\{"key":"state","value":"TASK_STATE_CANCELED"\},\{"key":"context","value":"ctx"\},\{"key":"client","value":"'$alice_user_addr'"\}\],"pkg_path":"'$ECHO'"\}'
 gnokey maketx call -pkgpath $ECHO -func CancelTask -args e-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\("bad_state" string\)'
 gnokey query vm/qeval --data "$ECHO.GetTaskStatus(\"e-2\")"
@@ -66,6 +71,7 @@ stdout OK!
 gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-1 -args lookup -args ctx -args nym-wonder123 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout '\\"state\\":\\"TASK_STATE_COMPLETED\\"'
 stdout 'nym-wonder123 -> '$alice_user_addr
+stdout '"type":"TaskUpdated","attrs":\[\{"key":"task","value":"n-1"\},\{"key":"state","value":"TASK_STATE_COMPLETED"\}.*"pkg_path":"'$NAMES'"'
 gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-2 -args lookup -args ctx -args $test1_user_addr -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout 'test1 -> '$test1_user_addr
 gnokey maketx call -pkgpath $NAMES -func SubmitTask -args n-3 -args lookup -args ctx -args nym-nobody999 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob

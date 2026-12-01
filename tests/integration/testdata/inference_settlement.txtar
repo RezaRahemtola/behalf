@@ -32,6 +32,7 @@ gnokey maketx call -pkgpath $INFER -func SubmitTask -args task-1 -args infer -ar
 stdout 'TASK_STATE_INPUT_REQUIRED'
 stdout 'payment required: 100000 ugnot'
 stdout '\\"client\\":\\"'$agent_user_addr
+stdout '"type":"TaskUpdated","attrs":\[\{"key":"task","value":"task-1"\},\{"key":"state","value":"TASK_STATE_INPUT_REQUIRED"\},\{"key":"context","value":"ctx-1"\},\{"key":"client","value":"'$agent_user_addr'"\}\],"pkg_path":"'$INFER'"'
 # The owner (direct, no session) is not the task's client.
 gnokey maketx call -pkgpath $INFER -func CancelTask -args task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\("unauthorized" string\)'
@@ -48,6 +49,7 @@ capture OP0 '"(\d+)ugnot"'
 gnokey maketx call -pkgpath $INFER -func Complete -args task-1 -args abc123 -args https://example.com/r/1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout 'TASK_STATE_COMPLETED'
 stdout '"type":"HoldCaptured"'
+stdout '"type":"TaskUpdated","attrs":\[\{"key":"task","value":"task-1"\},\{"key":"state","value":"TASK_STATE_COMPLETED"\}.*"pkg_path":"'$INFER'"'
 gasline Complete
 txcost COST 1000000
 calc OP1 $OP0 + 100000 - $COST
