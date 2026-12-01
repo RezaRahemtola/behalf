@@ -165,7 +165,7 @@ func writeConfigIn(t *testing.T, dir, body string) string {
 func TestNamespaceSafety(t *testing.T) {
 	cfg := func(chainID, extra string) string {
 		return `{"listen":"l","rpc":"r","chainId":"` + chainID + `",` + extra +
-			`"signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],"agents":[{"name":"a","realm":"gno.land/r/x/a"}]}`
+			`"signers":{"k":{"mnemonicFile":"m","master":"` + ns + `"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],"agents":[{"name":"a","realm":"gno.land/r/x/a"}]}`
 	}
 	for _, tc := range []struct{ chainID, extra, err string }{
 		{"onyx-1", `"namespace":"` + ns + `",`, "public"},
@@ -180,5 +180,25 @@ func TestNamespaceSafety(t *testing.T) {
 	c, err := loadConfig(writeConfig(t, cfg("onyx-1", `"escrow":"gno.land/r/demo/behalf/v0",`)))
 	if err != nil || c.Namespace != "" {
 		t.Fatalf("namespace %q from a non-address escrow, %v", c.Namespace, err)
+	}
+}
+
+func TestPlainKeyClientSignerRefused(t *testing.T) {
+	cfg := func(chainID, signer, agent string) string {
+		return `{"listen":"l","rpc":"r","chainId":"` + chainID + `","signers":{"k":{` + signer + `}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],"agents":[{"name":"a","realm":"gno.land/r/x/a"` + agent + `}]}`
+	}
+	for _, tc := range []struct {
+		chainID, signer, agent string
+		err                    bool
+	}{
+		{"onyx-1", `"mnemonicFile":"m"`, "", true},
+		{"onyx-1", `"mnemonicFile":"m","master":"` + ns + `"`, "", false},
+		{"onyx-1", `"mnemonicFile":"m"`, `,"tck":true`, false},
+		{"dev", `"mnemonicFile":"m"`, "", false},
+	} {
+		_, err := loadConfig(writeConfig(t, cfg(tc.chainID, tc.signer, tc.agent)))
+		if tc.err != (err != nil) || tc.err && !strings.Contains(err.Error(), "plain key") {
+			t.Errorf("%+v: %v", tc, err)
+		}
 	}
 }

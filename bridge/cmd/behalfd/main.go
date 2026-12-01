@@ -89,6 +89,9 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 		return err
 	}
 	defer c.Close()
+	if cfg.IndexerWS == "" && (cfg.ApprovalsLookback == 0 || cfg.ApprovalsLookback > 10000) {
+		log.Warn("indexerWS is empty: the approvals backlog is scanned block by block over RPC; set indexerWS or lower approvalsLookback", "approvalsLookback", max(cfg.ApprovalsLookback, 50000))
+	}
 	feed, err := events.New(events.Config{IndexerWS: cfg.IndexerWS, Blocks: events.RPCBlocks{RPC: c.RPC()}, Logger: log})
 	if err != nil {
 		return err

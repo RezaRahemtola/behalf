@@ -225,3 +225,17 @@ func TestParseSessions(t *testing.T) {
 		t.Fatal(ss, err)
 	}
 }
+
+func TestReadSecretFileRefusesOpenMode(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s")
+	if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSecretFile(p); err == nil {
+		t.Fatal("0644 accepted")
+	}
+	os.Chmod(p, 0o600)
+	if bz, err := ReadSecretFile(p); err != nil || string(bz) != "x" {
+		t.Fatalf("%q, %v", bz, err)
+	}
+}

@@ -97,8 +97,8 @@ func (k *KeyFile) Signer() (chain.Signer, error) {
 	return s.AsSession(master), nil
 }
 
-// ReadKeyFile reads a key file, refusing one other users can read.
-func ReadKeyFile(path string) (*KeyFile, error) {
+// ReadSecretFile reads a secret file, refusing one other users can access.
+func ReadSecretFile(path string) ([]byte, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -106,7 +106,12 @@ func ReadKeyFile(path string) (*KeyFile, error) {
 	if fi.Mode().Perm()&0o077 != 0 {
 		return nil, fmt.Errorf("%s: mode %v, want 0600", path, fi.Mode().Perm())
 	}
-	bz, err := os.ReadFile(path)
+	return os.ReadFile(path)
+}
+
+// ReadKeyFile reads a key file, refusing one other users can read.
+func ReadKeyFile(path string) (*KeyFile, error) {
+	bz, err := ReadSecretFile(path)
 	if err != nil {
 		return nil, err
 	}

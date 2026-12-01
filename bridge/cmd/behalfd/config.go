@@ -266,6 +266,10 @@ func (c *config) validate() error {
 			}
 		}
 	}
+	plainOK := c.ChainID == "dev"
+	for _, ac := range c.Agents {
+		plainOK = plainOK || ac.TCK
+	}
 	seen := map[string]bool{}
 	for _, cc := range c.Clients {
 		if cc.Name == "" || seen[cc.Name] {
@@ -274,6 +278,9 @@ func (c *config) validate() error {
 		seen[cc.Name] = true
 		if _, ok := c.Signers[cc.Signer]; !ok {
 			return fmt.Errorf("client %s: signer %q not configured", cc.Name, cc.Signer)
+		}
+		if sc := c.Signers[cc.Signer]; sc.SessionFile == "" && sc.Master == "" && !plainOK {
+			return fmt.Errorf("client %s: signer %q is a plain key, not a session key: set master (or use a sessionFile); plain keys are only allowed on chain dev or with a tck agent", cc.Name, cc.Signer)
 		}
 		if (cc.TokenSHA256 == "") == (cc.TokenEnv == "") {
 			return fmt.Errorf("client %s: set exactly one of tokenSHA256 and tokenEnv", cc.Name)
@@ -375,7 +382,7 @@ func (c *config) signer(name string) (chain.Signer, error) {
 		return kf.Signer()
 	case sc.MnemonicFile != "":
 		var bz []byte
-		if bz, err = os.ReadFile(c.path(sc.MnemonicFile)); err != nil {
+		if bz, err = session.ReadSecretFile(c.path(sc.MnemonicFile)); err != nil {
 			return chain.Signer{}, err
 		}
 		s, err = chain.MnemonicSigner(strings.TrimSpace(string(bz)))
@@ -386,7 +393,7 @@ func (c *config) signer(name string) (chain.Signer, error) {
 		}
 		pass := ""
 		if sc.Keybase.PasswordFile != "" {
-			bz, err := os.ReadFile(c.path(sc.Keybase.PasswordFile))
+			bz, err := session.ReadSecretFile(c.path(sc.Keybase.PasswordFile))
 			if err != nil {
 				return chain.Signer{}, err
 			}
