@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+{{- if .Refresh}}
+<meta http-equiv="refresh" content="{{.Refresh}}">
+{{- end}}
+<title>{{.Title}} · Behalf</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="/notify">Behalf</a><span class="tag">agent payments on gno.land</span></header>
+<main>
+{{template "content" .}}
+</main>
+<footer>Everything on this page is public chain data. Behalf never holds your keys.</footer>
+</body>
+</html>

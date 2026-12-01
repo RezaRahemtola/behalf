@@ -16,6 +16,8 @@ import (
 
 	"behalf/bridge/internal/a2a"
 	"behalf/bridge/internal/chain"
+	"behalf/bridge/internal/web"
+	"behalf/bridge/internal/webpush"
 )
 
 // config is the behalfd serve config file (JSON). Relative paths are
@@ -46,7 +48,75 @@ type config struct {
 	Clients []clientConfig          `json:"clients"`
 	Agents  []agentConfig           `json:"agents"`
 
+	Web *webConfig `json:"web"`
+
 	dir string
+}
+
+// webConfig enables the approval and notification pages (needs escrow).
+type webConfig struct {
+	Gnoweb string `json:"gnoweb"` // gnoweb base URL for Approve/Reject links
+	Gnotif struct {
+		Server  string `json:"server"` // e.g. https://gnotif.xyz/onyx; empty disables gnotif
+		Network string `json:"network"`
+	} `json:"gnotif"`
+	Push *struct {
+		VAPIDFile              string   `json:"vapidFile"` // written by behalfd vapid-keygen
+		Subject                string   `json:"subject"`   // mailto: or https: contact
+		StoreFile              string   `json:"storeFile"`
+		MaxSubscriptions       int      `json:"maxSubscriptions"`
+		MaxPerAddress          int      `json:"maxPerAddress"`
+		TTL                    duration `json:"ttl"` // default 60 days
+		EndpointHosts          []string `json:"endpointHosts"`
+		AllowInsecureEndpoints bool     `json:"allowInsecureEndpoints"`
+	} `json:"push"`
+	RateLimit struct {
+		PerSecond float64 `json:"perSecond"`
+		Burst     int     `json:"burst"`
+	} `json:"rateLimit"`
+	TrustForwardedFor bool `json:"trustForwardedFor"`
+}
+
+// vapidFile is the key pair behalfd vapid-keygen writes.
+type vapidFile struct {
+	PublicKey  string `json:"publicKey"`
+	PrivateKey string `json:"privateKey"`
+}
+
+func (c *config) webConfig() (*web.Config, error) {
+	w := c.Web
+	if w == nil {
+		return nil, nil
+	}
+	if w.RateLimit.PerSecond < 0 || w.RateLimit.Burst < 0 {
+		return nil, fmt.Errorf("web.rateLimit must not be negative")
+	}
+	out := &web.Config{
+		BaseURL: c.BaseURL, Escrow: c.Escrow, Gnoweb: w.Gnoweb,
+		Gnotif:            web.Gnotif{Server: w.Gnotif.Server, Network: w.Gnotif.Network},
+		RateLimit:         web.RateLimit{PerSecond: w.RateLimit.PerSecond, Burst: w.RateLimit.Burst},
+		TrustForwardedFor: w.TrustForwardedFor,
+	}
+	if p := w.Push; p != nil {
+		bz, err := os.ReadFile(c.path(p.VAPIDFile))
+		if err != nil {
+			return nil, fmt.Errorf("web.push.vapidFile: %w", err)
+		}
+		var vf vapidFile
+		if err := json.Unmarshal(bz, &vf); err != nil {
+			return nil, fmt.Errorf("web.push.vapidFile: %w", err)
+		}
+		v, err := webpush.ParseVAPID(vf.PublicKey, vf.PrivateKey)
+		if err != nil {
+			return nil, fmt.Errorf("web.push.vapidFile: %w", err)
+		}
+		out.Push = &web.Push{
+			VAPID: v, Subject: p.Subject, StoreFile: c.path(p.StoreFile),
+			MaxSubscriptions: p.MaxSubscriptions, MaxPerAddress: p.MaxPerAddress, TTL: time.Duration(p.TTL),
+			EndpointHosts: p.EndpointHosts, AllowInsecureEndpoints: p.AllowInsecureEndpoints,
+		}
+	}
+	return out, nil
 }
 
 // signerConfig is a key: a mnemonic file or a gnokey keybase entry. With

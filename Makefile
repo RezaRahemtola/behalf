@@ -14,15 +14,21 @@ TXINDEXER_TAG := v1.5.1
 TXINDEXER := $(ROOT)/.cache/bin/tx-indexer
 # a2a-tck commit (spec v1.0.1) that bridge/TCK-REPORT.md reports on.
 TCK_REV := 5e6f37c2d38eb3d7684686243c34d365c83df49b
+# npm gnotif browser client vendored into behalfd (bridge/internal/web).
+GNOTIF_JS := 0.4.0
+GNOTIF_JS_INTEGRITY := sha512-cRna3tDY+BaMp4mhh5wZrVntQ83+JO/sQgvNgQs7HIlXVke0Yfw1NtsJULpj7zM9Wi5llG5s2sGazzWbdHL8eg==
+GNOTIF_JS_DIR := bridge/internal/web/static/vendor/gnotif-$(GNOTIF_JS)
+GNOTIFD := $(ROOT)/.cache/bin/gnotifd
 DEV_RPC := 127.0.0.1:26657
 DEV_WEB := 127.0.0.1:8888
 INDEXER_ADDR := 127.0.0.1:8546
 GNODEV_FLAGS = local -home $(ROOT)/.cache/gnodev-home -chain-id dev -empty-blocks \
 	-node-rpc-listener $(DEV_RPC) -web-listener $(DEV_WEB)
-E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(INDEXER_ADDR)/graphql/query
+E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(INDEXER_ADDR)/graphql/query \
+	BEHALF_GNOTIFD=$(GNOTIFD)
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
-.PHONY: deps test itest tools dev indexer bridge bridge-test e2e-up e2e-down e2e tck
+.PHONY: deps test itest tools dev indexer bridge bridge-test e2e-up e2e-down e2e tck gnotifd gnotif-js-check
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
 	@test -d .cache/gnotif || (git clone -q https://github.com/gfanton/gnotif .cache/gnotif && git -C .cache/gnotif checkout -q $(GNOTIF_REV))
@@ -71,6 +77,25 @@ indexer:
 	@test "$$(git -C .cache/tx-indexer describe --tags)" = $(TXINDEXER_TAG) || (echo ".cache/tx-indexer is not at $(TXINDEXER_TAG)" >&2; exit 1)
 	@test -x $(TXINDEXER) || (cd .cache/tx-indexer && GOTOOLCHAIN=auto go build -o $(TXINDEXER) ./cmd)
 
+# gnotifd at the vendored registry's commit, for the gnotif e2e test (which
+# skips without it).
+gnotifd: deps
+	@test -x $(GNOTIFD) || (cd .cache/gnotif && GOTOOLCHAIN=auto go build -o $(GNOTIFD) ./cmd/gnotifd)
+
+# Checks the vendored gnotif client against the npm tarball's integrity.
+GNOTIF_TGZ := .cache/gnotif-npm/gnotif-$(GNOTIF_JS).tgz
+GNOTIF_PKG := .cache/gnotif-npm/$(GNOTIF_JS)/package
+gnotif-js-check:
+	@mkdir -p .cache/gnotif-npm/$(GNOTIF_JS)
+	@curl -fsSLo $(GNOTIF_TGZ) https://registry.npmjs.org/gnotif/-/gnotif-$(GNOTIF_JS).tgz
+	@test "sha512-$$(openssl dgst -sha512 -binary $(GNOTIF_TGZ) | openssl base64 -A)" = "$(GNOTIF_JS_INTEGRITY)" \
+		|| (echo "$(GNOTIF_TGZ): integrity mismatch" >&2; exit 1)
+	@tar xzf $(GNOTIF_TGZ) -C .cache/gnotif-npm/$(GNOTIF_JS)
+	@cmp $(GNOTIF_PKG)/dist/gnotif.js $(GNOTIF_JS_DIR)/gnotif.js
+	@cmp $(GNOTIF_PKG)/dist/sw.js $(GNOTIF_JS_DIR)/sw.js
+	@cmp $(GNOTIF_PKG)/LICENSE $(GNOTIF_JS_DIR)/LICENSE
+	@echo "vendored gnotif $(GNOTIF_JS) matches the npm tarball"
+
 bridge:
 	cd bridge && GOTOOLCHAIN=auto go build -o $(ROOT)/.cache/bin/behalfd ./cmd/behalfd
 
@@ -89,6 +114,7 @@ e2e-down:
 # interrupt. The trap is set only once up succeeded: a refused up (stack
 # already running) must not tear down someone else's stack.
 e2e: tools indexer
+	@$(MAKE) -s gnotifd || echo "gnotifd build failed: the gnotif e2e test will skip" >&2
 	@$(STACK) up || exit $$?; \
 	trap '$(STACK) down' EXIT; trap 'exit 130' INT TERM; \
 	cd bridge && $(E2E_ENV) GOTOOLCHAIN=auto go test -tags e2e -count=1 -v ./e2e/...

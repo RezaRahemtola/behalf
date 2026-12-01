@@ -1,0 +1,12 @@
+gnotif@0.4.0 (npm), files copied unmodified from the package's dist/ and root.
+
+tarball   https://registry.npmjs.org/gnotif/-/gnotif-0.4.0.tgz
+integrity sha512-cRna3tDY+BaMp4mhh5wZrVntQ83+JO/sQgvNgQs7HIlXVke0Yfw1NtsJULpj7zM9Wi5llG5s2sGazzWbdHL8eg==
+
+sha256
+5058c28d8c3c33a56c6ef6eb9ac9b1786e1fd81b51a6c5f5d28a36af45c284b8  gnotif.js   (package/dist/gnotif.js)
+5f82bbb451f89283ce5b396013bc9e299b3699cef3b68e78498281a85f158e5c  sw.js       (package/dist/sw.js, served at /sw.js)
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE     (package/LICENSE, Apache-2.0)
+
+Re-check: make gnotif-js-check (fetches the tarball, verifies the integrity
+above, diffs these files). internal/web TestVendoredGnotif pins the sha256s.

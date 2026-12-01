@@ -21,6 +21,8 @@ import (
 	"behalf/bridge/internal/a2a"
 	"behalf/bridge/internal/chain"
 	"behalf/bridge/internal/events"
+	"behalf/bridge/internal/web"
+	"behalf/bridge/internal/webpush"
 )
 
 var version = "dev"
@@ -37,6 +39,8 @@ func main() {
 		os.Exit(serve(os.Args[2:]))
 	case "verify-card":
 		os.Exit(verifyCard(os.Args[2:], os.Stdout, os.Stderr))
+	case "vapid-keygen":
+		os.Exit(vapidKeygen(os.Args[2:], os.Stdout, os.Stderr))
 	default:
 		usage()
 		os.Exit(2)
@@ -47,7 +51,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   behalfd version
   behalfd serve -config <file.json>
-  behalfd verify-card [-rpc URL] [-card URL] <realm path>`)
+  behalfd verify-card [-rpc URL] [-card URL] <realm path>
+  behalfd vapid-keygen -out <vapid.json>`)
 }
 
 func serve(args []string) int {
@@ -92,13 +97,30 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	wc, err := cfg.webConfig()
+	if err != nil {
+		return err
+	}
+	root := http.NewServeMux()
+	var pages *web.Server
+	if wc != nil {
+		wc.Logger = log
+		if pages, err = web.New(c, feed, *wc); err != nil {
+			return err
+		}
+		pages.Register(root)
+	}
+	root.Handle("/", srv.Handler())
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
 	}
-	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	errc := make(chan error, 2)
+	hs := &http.Server{Handler: root, ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 3)
 	go func() { errc <- srv.Run(ctx) }()
+	if pages != nil {
+		go func() { errc <- pages.Run(ctx) }()
+	}
 	go func() { errc <- hs.Serve(ln) }()
 	log.Info("serving", "listen", cfg.Listen, "base", cfg.BaseURL, "agents", len(cfg.Agents))
 	select {
@@ -174,4 +196,38 @@ func fetchCard(ctx context.Context, url string) (*sdk.AgentCard, error) {
 		return nil, fmt.Errorf("card %s: %w", url, err)
 	}
 	return &card, nil
+}
+
+// vapidKeygen writes a new VAPID key pair for web.push.vapidFile; it never
+// overwrites a file, since a new key silences every existing subscription.
+func vapidKeygen(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("vapid-keygen", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := fs.String("out", "", "file to create (mode 0600)")
+	if err := fs.Parse(args); err != nil || *out == "" || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: behalfd vapid-keygen -out <vapid.json>")
+		return 2
+	}
+	pub, priv, err := webpush.GenerateVAPID()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	bz, _ := json.MarshalIndent(vapidFile{PublicKey: pub, PrivateKey: priv}, "", "  ")
+	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if _, err := f.Write(append(bz, '\n')); err != nil {
+		f.Close()
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := f.Close(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "public key:", pub)
+	return 0
 }

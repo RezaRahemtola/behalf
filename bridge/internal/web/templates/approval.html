@@ -1,0 +1,39 @@
+{{define "content"}}
+<section class="card state-{{.State}}">
+  <p class="badge badge-{{.State}}">{{.Label}}</p>
+  {{- if .Task}}
+  <h1>{{if eq .State "pending"}}Approve this payment?{{else}}Payment request{{end}}</h1>
+  <p class="amount">{{.AmountGNOT}} <span>GNOT</span></p>
+  <p class="sub">to <code>{{.Payee}}</code></p>
+  <dl>
+    <dt>Grant</dt><dd>#{{.Grant}}</dd>
+    <dt>Agent</dt><dd><code>{{.Agent}}</code></dd>
+    <dt>Owner</dt><dd><code>{{.Owner}}</code></dd>
+    <dt>Approver</dt><dd><code>{{.Approver}}</code></dd>
+    <dt>Deadline</dt><dd>{{.DeadlineUTC}} <span class="muted">({{.DeadlineRel}})</span></dd>
+    <dt>Payment id</dt><dd><code>{{.PaymentID}}</code></dd>
+    <dt>Amount</dt><dd>{{.AmountUgnot}} ugnot</dd>
+    <dt>Task</dt><dd><code>{{.Task}}</code></dd>
+  </dl>
+  {{- if .ApproveURL}}
+  <div class="actions">
+    <a class="btn btn-approve" href="{{.ApproveURL}}" rel="noopener noreferrer">Approve</a>
+    <a class="btn btn-reject" href="{{.RejectURL}}" rel="noopener noreferrer">Reject</a>
+  </div>
+  <p class="hint">Each button opens gnoweb with the transaction filled in. Sign it as the approver, with that account's own key (a session key is refused).</p>
+  <details>
+    <summary>Use the command line instead</summary>
+    <pre>gnokey maketx call -pkgpath {{.Escrow}} -func Approve -args {{.Task}} \
+  -gas-fee 1000000ugnot -gas-wanted 50000000 -broadcast -chainid &lt;chain&gt; -remote &lt;rpc&gt; &lt;approver key&gt;</pre>
+    <p class="hint">Use <code>-func Reject</code> to refuse.</p>
+  </details>
+  {{- else}}
+  <p class="note">{{.Note}}</p>
+  {{- end}}
+  <p class="links"><a href="{{.TaskURL}}" rel="noopener noreferrer">View the task on gnoweb</a></p>
+  {{- else}}
+  <h1>{{if eq .State "error"}}Chain unavailable{{else}}Approval request not found{{end}}</h1>
+  <p class="note">{{.Note}}</p>
+  {{- end}}
+</section>
+{{end}}
