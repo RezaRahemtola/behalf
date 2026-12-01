@@ -58,8 +58,9 @@ func (l *lossyChain) CallWith(ctx context.Context, s chain.Signer, o chain.TxOpt
 }
 
 type bridge struct {
-	srv *a2a.Server
-	url string
+	srv  *a2a.Server
+	url  string
+	stop func()
 }
 
 func bearerToken(name string) string { return name + "-e2e-token-0123456789" }
@@ -88,6 +89,7 @@ func startBridge(t *testing.T, e env, c a2a.Chain, clients map[string]chain.Sign
 	srv, err := a2a.New(ctx, c, f, a2a.Config{
 		BaseURL: base, ChainID: "dev", Escrow: behalf, Default: agents[0].Name, Agents: agents, Clients: cc,
 		PollInterval: 500 * time.Millisecond, ResolveTimeout: 30 * time.Second, AllowPrivatePush: true,
+		Backlog: f, ApprovalsLookback: 2000,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
 	if err != nil {
@@ -97,8 +99,10 @@ func startBridge(t *testing.T, e env, c a2a.Chain, clients map[string]chain.Sign
 	hs.Start()
 	done := make(chan struct{})
 	go func() { srv.Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done; hs.Close() })
-	return &bridge{srv: srv, url: base}
+	var once sync.Once
+	stop := func() { once.Do(func() { cancel(); <-done; hs.Close() }) }
+	t.Cleanup(stop)
+	return &bridge{srv: srv, url: base, stop: stop}
 }
 
 // bearer adds a token to every request.
@@ -158,7 +162,7 @@ func TestA2AEchoCompleted(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, 2*time.Minute)
 	key := freshKey(t)
-	sess := newSession(t, ctx, e.c, e.test1, key)
+	sess := newSession(t, ctx, e.c, master(t, ctx, e), key)
 	b := startBridge(t, e, e.c, one(sess), realmAgent("echo", echo))
 	for _, tr := range []sdk.TransportProtocol{sdk.TransportProtocolJSONRPC, sdk.TransportProtocolHTTPJSON} {
 		c := b.client(t, "echo", tr)
@@ -211,7 +215,7 @@ func TestA2AEchoCompleted(t *testing.T) {
 func TestA2ANamesLookup(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, time.Minute)
-	b := startBridge(t, e, e.c, one(newSession(t, ctx, e.c, e.test1, freshKey(t))), realmAgent("names", names))
+	b := startBridge(t, e, e.c, one(newSession(t, ctx, e.c, master(t, ctx, e), freshKey(t))), realmAgent("names", names))
 	c := b.client(t, "names", sdk.TransportProtocolHTTPJSON)
 	task := sendText(t, ctx, c, "lookup: test1")
 	if task.Status.State != sdk.TaskStateCompleted || task.Artifacts[0].Parts[0].Text() != "test1 -> "+ns {
@@ -271,7 +275,8 @@ func TestA2AInferencePaymentRequired(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, 2*time.Minute)
 	key := freshKey(t)
-	sess := newSession(t, ctx, e.c, e.test1, key)
+	m := master(t, ctx, e)
+	sess := newSession(t, ctx, e.c, m, key)
 	inf := realmAgent("inference", inference)
 	inf.Paid = true
 	b := startBridge(t, e, e.c, one(sess), inf)
@@ -320,7 +325,7 @@ func TestA2AInferencePaymentRequired(t *testing.T) {
 
 	// Pay: the grant agent holds the price for the task, the operator (test1,
 	// the realm's deployer) links the hold, then completes.
-	gid, _, err := e.c.CallWith(ctx, e.test1, chain.TxOpts{Send: "2000000ugnot"}, behalf, "OpenGrant",
+	gid, _, err := e.c.CallWith(ctx, m, chain.TxOpts{Send: "2000000ugnot"}, behalf, "OpenGrant",
 		key.Key().String(), "session", "budget=2000000;max=1000000;payees="+inference, freshKey(t).Key().String(),
 		strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10))
 	if err != nil {
@@ -372,12 +377,13 @@ func TestA2AApprovalTask(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, 2*time.Minute)
 	key := freshKey(t)
-	sess := newSession(t, ctx, e.c, e.test1, key)
+	m := master(t, ctx, e)
+	sess := newSession(t, ctx, e.c, m, key)
 	b := startBridge(t, e, e.c, one(sess), a2a.AgentConfig{Name: "approvals", Realm: behalf, Kind: a2a.KindApprovals})
 	c := b.client(t, "approvals", sdk.TransportProtocolHTTPJSON)
 
 	payee := freshKey(t).Key().String()
-	gid, _, err := e.c.CallWith(ctx, e.test1, chain.TxOpts{Send: "3000000ugnot"}, behalf, "OpenGrant",
+	gid, _, err := e.c.CallWith(ctx, m, chain.TxOpts{Send: "3000000ugnot"}, behalf, "OpenGrant",
 		key.Key().String(), "session", "budget=3000000;max=2000000;approve_above=1000000;payees="+payee,
 		freshKey(t).Key().String(), strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10))
 	if err != nil {
@@ -426,8 +432,8 @@ func TestA2AApprovalTask(t *testing.T) {
 func TestA2AAgentIsolation(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, time.Minute)
-	sess := newSession(t, ctx, e.c, e.test1, freshKey(t))
-	other := newSession(t, ctx, e.c, e.test1, freshKey(t))
+	sess := newSession(t, ctx, e.c, master(t, ctx, e), freshKey(t))
+	other := newSession(t, ctx, e.c, master(t, ctx, e), freshKey(t))
 	b := startBridge(t, e, e.c, map[string]chain.Signer{"agent": sess, "other": other},
 		realmAgent("echo", echo), realmAgent("names", names))
 	ec, nc := b.client(t, "echo", sdk.TransportProtocolJSONRPC), b.client(t, "names", sdk.TransportProtocolJSONRPC)
@@ -474,7 +480,7 @@ func TestA2AFailedSubmitAfterPending(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, 2*time.Minute)
 	lossy := &lossyChain{Client: e.c}
-	b := startBridge(t, e, lossy, one(newSession(t, ctx, e.c, e.test1, freshKey(t))), realmAgent("echo", echo))
+	b := startBridge(t, e, lossy, one(newSession(t, ctx, e.c, master(t, ctx, e), freshKey(t))), realmAgent("echo", echo))
 	c := b.client(t, "echo", sdk.TransportProtocolJSONRPC)
 	lossy.lose.Store(1)
 	var trail []string

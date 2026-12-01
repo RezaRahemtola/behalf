@@ -103,24 +103,26 @@ type approvalSetup struct {
 	agent      string // the session key's address
 	sess       chain.Signer
 	approver   chain.Signer
+	owner      chain.Signer
 }
 
-// approvalGrant opens a grant (owner test1) whose agent is a session key of
-// test1 and whose approver is a fresh funded key; payments above 1 GNOT need
+// approvalGrant opens a grant (owner a fresh master) whose agent is a session
+// key of the owner and whose approver is a fresh funded key; payments above 1 GNOT need
 // approval.
 func approvalGrant(t *testing.T, ctx context.Context, e env) approvalSetup {
 	t.Helper()
 	key := freshKey(t)
-	sess := newSession(t, ctx, e.c, e.test1, key)
+	owner := master(t, ctx, e)
+	sess := newSession(t, ctx, e.c, owner, key)
 	appr := funded(t, ctx, e)
 	payee := freshKey(t).Key().String()
-	gid, _, err := e.c.CallWith(ctx, e.test1, chain.TxOpts{Send: "5000000ugnot"}, behalf, "OpenGrant",
+	gid, _, err := e.c.CallWith(ctx, owner, chain.TxOpts{Send: "5000000ugnot"}, behalf, "OpenGrant",
 		key.Key().String(), "session", "budget=5000000;max=2000000;approve_above=1000000;payees="+payee,
 		appr.Caller().String(), strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return approvalSetup{gid: gid, payee: payee, agent: key.Key().String(), sess: sess, approver: appr}
+	return approvalSetup{gid: gid, payee: payee, agent: key.Key().String(), sess: sess, approver: appr, owner: owner}
 }
 
 // request makes an over-threshold Authorize and returns its approval task id.
@@ -314,7 +316,7 @@ func TestBackupPushOnApprovalRequested(t *testing.T) {
 	p := startPages(t, ctx, e, push, "")
 	a := approvalGrant(t, ctx, e)
 	ownerB, apprB, otherB := newBrowser(), newBrowser(), newBrowser()
-	p.subscribe(t, e.test1.Caller().String(), ownerB.sub)
+	p.subscribe(t, a.owner.Caller().String(), ownerB.sub)
 	p.subscribe(t, a.approver.Caller().String(), apprB.sub)
 	p.subscribe(t, freshKey(t).Caller().String(), otherB.sub)
 
@@ -381,7 +383,7 @@ func TestGnotifLinkOpensApprovalPage(t *testing.T) {
 	}
 	defer ws.Close()
 	optins := map[string]any{"type": "optins", "optins": []map[string]string{
-		{"trigger": byParam["owner"], "value": e.test1.Caller().String()},
+		{"trigger": byParam["owner"], "value": a.owner.Caller().String()},
 		{"trigger": byParam["approver"], "value": appr},
 	}}
 	if err := ws.WriteJSON(optins); err != nil {

@@ -26,6 +26,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/bip39"
 	"github.com/gnolang/gno/tm2/pkg/sdk/auth"
+	"github.com/gnolang/gno/tm2/pkg/sdk/bank"
 	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
@@ -94,6 +95,19 @@ func freshKey(t *testing.T) chain.Signer {
 	return s
 }
 
+// master is a fresh account funded by test1, for tests that create sessions:
+// an account holds at most 16 sessions, expired ones included, and test1's
+// slots would run out over a run.
+func master(t *testing.T, ctx context.Context, e env) chain.Signer {
+	t.Helper()
+	k := freshKey(t)
+	amt, _ := std.ParseCoins("50000000ugnot")
+	if _, _, err := e.c.Broadcast(ctx, e.test1, chain.TxOpts{}, bank.MsgSend{FromAddress: e.test1.Caller(), ToAddress: k.Caller(), Amount: amt}); err != nil {
+		t.Fatalf("fund master: %v", err)
+	}
+	return k
+}
+
 // newSession registers key as a session of master, limited to the namespace.
 func newSession(t *testing.T, ctx context.Context, c *chain.Client, master, key chain.Signer) chain.Signer {
 	t.Helper()
@@ -150,8 +164,9 @@ func TestCallEchoSessionKey(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, time.Minute)
 	key := freshKey(t)
-	sess := newSession(t, ctx, e.c, e.test1, key)
-	if sess.Caller() != e.test1.Caller() || sess.Key() != key.Key() {
+	m := master(t, ctx, e)
+	sess := newSession(t, ctx, e.c, m, key)
+	if sess.Caller() != m.Caller() || sess.Key() != key.Key() {
 		t.Fatalf("session caller %s key %s", sess.Caller(), sess.Key())
 	}
 	id := token("e2e-sess")
@@ -177,13 +192,13 @@ func TestCallEchoSessionKey(t *testing.T) {
 	}
 }
 
-// openGrant opens a fresh grant and returns its id and tx hash.
-func openGrant(t *testing.T, ctx context.Context, e env, agent crypto.Address) (string, string) {
+// openGrant opens a fresh grant owned by owner and returns its id and tx hash.
+func openGrant(t *testing.T, ctx context.Context, e env, owner chain.Signer, agent crypto.Address) (string, string) {
 	t.Helper()
 	payee, approver := freshKey(t).Key(), freshKey(t).Key()
 	rules := fmt.Sprintf("budget=2000000;max=1000000;payees=%s", payee)
 	exp := strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10)
-	id, hash, err := e.c.CallWith(ctx, e.test1, chain.TxOpts{Send: "2000000ugnot"}, behalf, "OpenGrant",
+	id, hash, err := e.c.CallWith(ctx, owner, chain.TxOpts{Send: "2000000ugnot"}, behalf, "OpenGrant",
 		agent.String(), "session", rules, approver.String(), exp)
 	if err != nil {
 		t.Fatalf("OpenGrant: %v", err)
@@ -222,13 +237,14 @@ func TestSubscribeSeesGrantOpened(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, 2*time.Minute)
 	key := freshKey(t)
-	sess := newSession(t, ctx, e.c, e.test1, key)
+	m := master(t, ctx, e)
+	sess := newSession(t, ctx, e.c, m, key)
 
 	ch, err := feed(t, e, e.indexer, 0, nil).Subscribe(ctx, behalf, []string{"GrantOpened", "HoldAuthorized"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	gid, ghash := openGrant(t, ctx, e, key.Key())
+	gid, ghash := openGrant(t, ctx, e, m, key.Key())
 	payee := freshKey(t).Key()
 	// The grant's payee allowlist holds another address: refused, no event.
 	pid := token("pay")
@@ -259,10 +275,11 @@ func TestSubscribeSessionHold(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, 2*time.Minute)
 	key := freshKey(t)
-	sess := newSession(t, ctx, e.c, e.test1, key)
+	m := master(t, ctx, e)
+	sess := newSession(t, ctx, e.c, m, key)
 	payee := freshKey(t).Key()
 	exp := strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10)
-	gid, _, err := e.c.CallWith(ctx, e.test1, chain.TxOpts{Send: "2000000ugnot"}, behalf, "OpenGrant",
+	gid, _, err := e.c.CallWith(ctx, m, chain.TxOpts{Send: "2000000ugnot"}, behalf, "OpenGrant",
 		key.Key().String(), "session", "budget=2000000;max=1000000;payees="+payee.String(), freshKey(t).Key().String(), exp)
 	if err != nil {
 		t.Fatal(err)
@@ -421,7 +438,7 @@ func TestSubscribeIndexerDrop(t *testing.T) {
 	}
 	var want []string
 	open := func() string {
-		id, _ := openGrant(t, ctx, e, freshKey(t).Key())
+		id, _ := openGrant(t, ctx, e, e.test1, freshKey(t).Key())
 		want = append(want, id)
 		return id
 	}
