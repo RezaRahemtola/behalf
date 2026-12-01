@@ -7,7 +7,9 @@ runs:
       with:
         # Matches the go directive of gno v1.8.0; toolchain downloads stay off.
         go-version: 1.25.9
-        cache-dependency-path: tests/integration/go.sum
+        cache-dependency-path: |
+          tests/integration/go.sum
+          bridge/go.sum
     - uses: actions/cache@v6
       with:
         path: |
