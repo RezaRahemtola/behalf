@@ -346,6 +346,7 @@ func sessionRevoke(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "revoked session %s of %s\n", addr, ms.Caller())
+	fmt.Fprintln(stdout, "now remove its signers entry (and the clients entry using it) from the config and delete its key file in", cfg.path(cfg.Sessions.Dir))
 	return 0
 }
 

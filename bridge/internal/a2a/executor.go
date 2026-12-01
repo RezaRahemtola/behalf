@@ -103,8 +103,12 @@ func (e *emitter) emit(evs ...sdk.Event) bool {
 const reconcileWindow = 10 * time.Minute
 
 // realmExecutor runs SubmitTask/CancelTask txs for a realm agent. It only
-// emits states read back from the chain; an unknown broadcast outcome is
-// shown as WORKING with metadata.gno.pending until the tx is resolved.
+// emits states read back from the chain, with one exception: a new task
+// whose SubmitTask outcome stays unresolved (ResolveTimeout, ~2 min) is
+// reported FAILED with metadata.gno.error, though the tx may still commit
+// (the task is polled for reconcileWindow and then follows the chain).
+// Until then an unknown broadcast outcome is shown as WORKING with
+// metadata.gno.pending.
 type realmExecutor struct{ *backend }
 
 var _ a2asrv.AgentExecutor = realmExecutor{}
