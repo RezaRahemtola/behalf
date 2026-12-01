@@ -23,6 +23,12 @@ var errStall = errors.New("indexer stream stalled")
 // The selection keeps every event (by __typename) so positions match the
 // node's event indexes.
 func txQuery(pkg string, types []string) string {
+	return `subscription { getTransactions(where:{success:{eq:true}, response:{events:{GnoEvent:{` + eventFilter(pkg, types) + `}}}}) ` +
+		`{ hash index block_height response { events { __typename ... on GnoEvent { type pkg_path attrs { key value } } } } } }`
+}
+
+// eventFilter is the GnoEvent where-clause for pkg and types.
+func eventFilter(pkg string, types []string) string {
 	ev := "pkg_path:{eq:" + gqlString(pkg) + "}"
 	switch len(types) {
 	case 0:
@@ -35,8 +41,7 @@ func txQuery(pkg string, types []string) string {
 		}
 		ev += ", _or:[" + strings.Join(alts, ",") + "]"
 	}
-	return `subscription { getTransactions(where:{success:{eq:true}, response:{events:{GnoEvent:{` + ev + `}}}}) ` +
-		`{ hash index block_height response { events { __typename ... on GnoEvent { type pkg_path attrs { key value } } } } } }`
+	return ev
 }
 
 const blockQuery = `subscription { getBlocks(where:{}) { height } }`

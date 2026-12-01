@@ -13,7 +13,6 @@ import (
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv/push"
-	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
 
 	"behalf/bridge/internal/chain"
 	"behalf/bridge/internal/events"
@@ -45,6 +44,12 @@ type Subscriber interface {
 	Subscribe(ctx context.Context, pkgPath string, types []string) (<-chan events.Event, error)
 }
 
+// Backlog is the event history (events.Feed).
+type Backlog interface {
+	Head(ctx context.Context) (int64, error)
+	History(ctx context.Context, pkgPath string, types []string, from, to int64) ([]events.Event, error)
+}
+
 // Config is the server's deployment.
 type Config struct {
 	BaseURL string // public URL agents are reached at, without trailing slash
@@ -64,6 +69,16 @@ type Config struct {
 	PollInterval   time.Duration // realm task polling; default 2s
 	ResolveTimeout time.Duration // unknown tx outcome; default 2m
 	WatchTTL       time.Duration // how long open tasks are polled; default 24h
+	// TaskTTL is how long a terminal task stays cached after its last
+	// change (default 1h); MaxTasks caps cached tasks per agent (default
+	// 10000). Forgotten tasks are re-read from the chain on access.
+	TaskTTL  time.Duration
+	MaxTasks int
+	// Backlog reads past events; with it, the approvals agent imports the
+	// approval tasks still pending among the last ApprovalsLookback blocks
+	// (default 50000) at start.
+	Backlog           Backlog
+	ApprovalsLookback int64
 	// AllowPrivatePush lets push webhooks target loopback/private addresses
 	// (TCK and local tests only).
 	AllowPrivatePush bool
@@ -81,10 +96,12 @@ type Server struct {
 }
 
 type agent struct {
-	cfg  AgentConfig
-	b    *backend
-	h    *handler
-	card *sdk.AgentCard
+	cfg    AgentConfig
+	b      *backend
+	h      *handler
+	card   *sdk.AgentCard
+	store  *cacheStore
+	pushes push.ConfigStore
 }
 
 // New reads each agent's card from its realm and builds the handlers.
@@ -112,6 +129,15 @@ func New(ctx context.Context, c Chain, feed Subscriber, cfg Config) (*Server, er
 	}
 	if cfg.PushWorkers == 0 {
 		cfg.PushWorkers = 8
+	}
+	if cfg.TaskTTL == 0 {
+		cfg.TaskTTL = time.Hour
+	}
+	if cfg.MaxTasks == 0 {
+		cfg.MaxTasks = 10000
+	}
+	if cfg.ApprovalsLookback == 0 {
+		cfg.ApprovalsLookback = 50000
 	}
 	if len(cfg.Clients) == 0 {
 		return nil, errors.New("no clients configured: every A2A request needs a client's bearer token")
@@ -175,7 +201,7 @@ func (s *Server) newAgent(ctx context.Context, ac AgentConfig, sender push.Sende
 	}
 	declareBearer(card)
 	// One store per agent, tasks owned by the client that created them.
-	store := taskstore.NewInMemory(&taskstore.InMemoryStoreConfig{Authenticator: storeUser})
+	store := newCacheStore(storeUser)
 	pushes := push.NewInMemoryStore()
 	log := s.cfg.Logger.With("agent", ac.Name)
 	b := &backend{
@@ -205,7 +231,7 @@ func (s *Server) newAgent(ctx context.Context, ac AgentConfig, sender push.Sende
 	)
 	h := &handler{RequestHandler: inner, b: b, card: card, clients: s.clients, pushes: pushes,
 		maxOpen: s.cfg.MaxOpenTasks, maxPushs: s.cfg.MaxPushConfigs}
-	return &agent{cfg: ac, b: b, card: card, h: h}, nil
+	return &agent{cfg: ac, b: b, card: card, h: h, store: store, pushes: pushes}, nil
 }
 
 // mount serves an agent at /agents/<name>: JSON-RPC on the path with and
@@ -238,10 +264,11 @@ func (s *Server) Card(name string) *sdk.AgentCard {
 // Run polls open realm-agent tasks and follows approval events until ctx
 // ends.
 func (s *Server) Run(ctx context.Context) error {
-	errc := make(chan error, len(s.agents))
+	errc := make(chan error, 2*len(s.agents))
 	n := 0
 	for _, a := range s.agents {
-		n++
+		n += 2
+		go func() { errc <- s.pruneLoop(ctx, a) }()
 		switch a.cfg.Kind {
 		case KindRealm:
 			go func() { errc <- s.pollLoop(ctx, a) }()
@@ -310,7 +337,33 @@ func (s *Server) pollLoop(ctx context.Context, a *agent) error {
 	}
 }
 
-// approvalsLoop imports every approval task an r/behalf event touches.
+// pruneLoop keeps an agent's task cache bounded; tasks in an execution or
+// still polled stay.
+func (s *Server) pruneLoop(ctx context.Context, a *agent) error {
+	every := min(time.Minute, max(s.cfg.TaskTTL/4, time.Second))
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+		s.prune(ctx, a)
+	}
+}
+
+func (s *Server) prune(ctx context.Context, a *agent) {
+	watched := a.b.hub.watched()
+	gone := a.store.prune(s.cfg.TaskTTL, s.cfg.MaxTasks, func(id sdk.TaskID) bool {
+		_, w := watched[id]
+		return w || a.b.hub.isActive(id)
+	})
+	forgetPushes(ctx, a.pushes, gone)
+}
+
+// approvalsLoop imports every approval task an r/behalf event touches, after
+// the ones still pending from before the start.
 func (s *Server) approvalsLoop(ctx context.Context, a *agent) error {
 	if s.feed == nil {
 		<-ctx.Done()
@@ -320,25 +373,89 @@ func (s *Server) approvalsLoop(ctx context.Context, a *agent) error {
 	if err != nil {
 		return fmt.Errorf("approvals feed: %w", err)
 	}
+	if s.cfg.Backlog != nil {
+		// The subscription starts after the head it read; reading the head
+		// again afterwards leaves no gap between history and stream.
+		if err := s.importPending(ctx, a); err != nil && ctx.Err() == nil {
+			a.b.log.Warn("pending approvals not imported", "err", err)
+		}
+	}
 	for ev := range ch {
+		s.importApproval(ctx, a, ev.Attrs["task"], ev.Type)
+	}
+	return ctx.Err()
+}
+
+// maxImport bounds the approval tasks imported at start.
+const maxImport = 1000
+
+// importPending imports the approval tasks requested in the lookback window
+// and not closed by a later event.
+func (s *Server) importPending(ctx context.Context, a *agent) error {
+	head, err := s.cfg.Backlog.Head(ctx)
+	if err != nil {
+		return err
+	}
+	from := max(head-s.cfg.ApprovalsLookback+1, 1)
+	evs, err := s.cfg.Backlog.History(ctx, a.cfg.Realm, ApprovalEvents, from, head)
+	if err != nil {
+		return err
+	}
+	ids := pendingApprovals(evs)
+	if len(ids) > maxImport {
+		ids = ids[len(ids)-maxImport:]
+	}
+	for _, id := range ids {
+		s.importApproval(ctx, a, id, "ApprovalRequested")
+	}
+	a.b.log.Info("pending approvals imported", "count", len(ids), "from", from, "to", head)
+	return nil
+}
+
+// pendingApprovals returns, oldest first, the tasks of ApprovalRequested
+// events with no later Granted/Rejected/Cancelled/Expired event.
+func pendingApprovals(evs []events.Event) []string {
+	open := map[string]bool{}
+	var order []string
+	for _, ev := range evs {
 		id := ev.Attrs["task"]
 		if id == "" {
 			continue
 		}
-		ct, err := a.b.fetch(ctx, sdk.TaskID(id))
-		if err != nil {
-			if !errors.Is(err, errNoTask) {
-				a.b.log.Warn("approval task", "task", id, "event", ev.Type, "err", err)
+		if ev.Type == "ApprovalRequested" {
+			if _, seen := open[id]; !seen {
+				order = append(order, id)
 			}
-			continue
-		}
-		owner := s.clients.owner(ct)
-		if owner == nil {
-			continue
-		}
-		if _, err := a.b.hub.apply(withPrincipal(ctx, owner), ct, a.b.realm, nil); err != nil {
-			a.b.log.Warn("approval task", "task", id, "event", ev.Type, "err", err)
+			open[id] = true
+		} else {
+			open[id] = false
 		}
 	}
-	return ctx.Err()
+	var out []string
+	for _, id := range order {
+		if open[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (s *Server) importApproval(ctx context.Context, a *agent, id, evType string) {
+	if id == "" {
+		return
+	}
+	ct, err := a.b.fetch(ctx, sdk.TaskID(id))
+	if err != nil {
+		if !errors.Is(err, errNoTask) {
+			a.b.log.Warn("approval task", "task", id, "event", evType, "err", err)
+		}
+		return
+	}
+	owner := s.clients.owner(ct)
+	if owner == nil {
+		return
+	}
+	if _, err := a.b.hub.apply(withPrincipal(ctx, owner), ct, a.b.realm, nil); err != nil {
+		a.b.log.Warn("approval task", "task", id, "event", evType, "err", err)
+	}
 }

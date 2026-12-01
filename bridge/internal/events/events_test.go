@@ -113,7 +113,9 @@ func newFakeIndexer(t *testing.T, c *fakeChain) *fakeIndexer {
 	return f
 }
 
-func (f *fakeIndexer) url() string { return "ws" + strings.TrimPrefix(f.srv.URL, "http") + "/graphql/query" }
+func (f *fakeIndexer) url() string {
+	return "ws" + strings.TrimPrefix(f.srv.URL, "http") + "/graphql/query"
+}
 
 func (f *fakeIndexer) set(down, mute bool) {
 	f.mu.Lock()
