@@ -95,8 +95,8 @@ func validID(id string) bool {
 
 // SubmitTask records an inference request and asks for payment. Returns the
 // task JSON in INPUT_REQUIRED, or "bad_request" (empty input among others).
-// The task keeps the input's
-// lowercase hex sha256 as inputHash: the paying hold's ref must equal it.
+// The task keeps the input's lowercase hex sha256 as inputHash: the paying
+// hold's ref must equal it.
 func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 	if skillID != skill || input == "" || len(input) > maxInput || !validID(taskID) || !validID(contextID) {
 		return "bad_request"
@@ -140,10 +140,10 @@ func CancelTask(cur realm, taskID string) string {
 }
 
 // MarkPaid links a held payment to an unpaid task and starts work. Operator
-// only. The hold's ref must be the task's inputHash ("ref_mismatch"), so a
-// hold placed for another input cannot pay for, and answer, this task. Returns the task JSON or a reason code. Behalf paymentIDs are unique
-// per root grant only, so several holds may carry a taskID; holdTask keeps
-// each hold linked to at most one task. A hold key behalf reused after
+// only. Returns the task JSON or a reason code. The hold's ref must be the
+// task's inputHash, else "ref_mismatch". Behalf paymentIDs are unique per
+// root grant only, so several holds may carry a taskID; holdTask keeps each
+// hold linked to at most one task. A hold key behalf reused after
 // garbage-collecting a settled hold stays refused here.
 func MarkPaid(cur realm, taskID string, holdKey string) string {
 	if !isOperator(cur) {
