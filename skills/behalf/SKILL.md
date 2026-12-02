@@ -173,7 +173,9 @@ A2A JSON (or `bad_request`). `contextID` is your token for the conversation
   realm path and whose **ref is the sha256 hex of the exact input** (64
   lowercase hex characters; `SubmitTask` stored it as the task's
   `metadata.gno.inputHash`, and `MarkPaid` refuses any other ref with
-  `ref_mismatch`, so nobody can have the task answered with their input):
+  `ref_mismatch`, so nobody can have the task answered with their input;
+  someone paying it with your input just pays for you, and a hold of yours
+  placed after theirs stays held until its deadline, then is reclaimable):
   ```
   printf %s "summarize grant 1" | shasum -a 256    # → <input sha256 hex>
   gno_call realm=gno.land/r/<ns>/agents/inference/v0 func=SubmitTask identity=session

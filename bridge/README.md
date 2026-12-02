@@ -160,7 +160,8 @@ not it. Before any tx the service checks the same: it refuses (403) an input
 whose hash is not the task's, or a hold whose ref is not it, and (409) a hold
 that is not held, not to the realm, not for this task, under the price or too
 close to its deadline. On the x402 path the offer's `ref` is the task's input
-hash.
+hash. Anyone may pay a task with its correct input: they pay for it, and the
+owner's own hold then stays held until its deadline, reclaimable.
 
 **Crash.** If behalfd dies between the hold and `Complete`, the hold stays
 `held` (the task `WORKING`) until its deadline; then `behalfd reclaim` (or
