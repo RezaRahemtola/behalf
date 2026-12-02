@@ -257,8 +257,12 @@ func (s *Service) precheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input, ok := s.cfg.Inputs.TaskInput(s.cfg.Agent, id)
-	if !ok || InputRef(input) != inputHash {
+	if !ok {
 		writeErr(w, http.StatusConflict, "this bridge holds no input for task "+id+": submit a new task")
+		return
+	}
+	if InputRef(input) != inputHash {
+		writeErr(w, http.StatusConflict, "task "+id+" was submitted with a different input than this bridge holds")
 		return
 	}
 	if r.Header.Get("PAYMENT-SIGNATURE") != "" {

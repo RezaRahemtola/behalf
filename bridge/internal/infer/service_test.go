@@ -297,13 +297,15 @@ func TestPrecheckRefusesWhatCannotBeServed(t *testing.T) {
 		path   string
 		inputs inputs
 		code   int
+		msg    string
 	}{
 		"unknown task":         {path: "/other", code: http.StatusConflict},
 		"bad id":               {path: "/a%20b", code: http.StatusNotFound},
 		"already working":      {status: taskJSON("TASK_STATE_WORKING", "paid"), path: "/" + task, code: http.StatusConflict},
 		"other payee":          {status: taskJSON("TASK_STATE_INPUT_REQUIRED", "payment required: 1 ugnot to gno.land/r/g1x/other"), path: "/" + task, code: http.StatusConflict},
 		"no input":             {path: "/" + task, inputs: inputs{}, code: http.StatusConflict},
-		"input not the task's": {path: "/" + task, inputs: inputs{"inference/" + task: "other"}, code: http.StatusConflict},
+		"input not the task's": {path: "/" + task, inputs: inputs{"inference/" + task: "other"}, code: http.StatusConflict, msg: "different input"},
+		"no input hash":        {status: `{"id":"` + task + `","status":{"state":"TASK_STATE_INPUT_REQUIRED","message":"payment required: 100000 ugnot to ` + realm + `"}}`, path: "/" + task, code: http.StatusConflict, msg: "no input hash"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newFakeChain()
@@ -316,7 +318,7 @@ func TestPrecheckRefusesWhatCannotBeServed(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, nil))
-			if rec.Code != tc.code {
+			if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.msg) {
 				t.Fatalf("status %d %s", rec.Code, rec.Body)
 			}
 		})
