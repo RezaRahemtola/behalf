@@ -182,6 +182,12 @@ func MarkPaid(cur realm, taskID string, holdKey string) string {
 	return GetTaskStatus(taskID)
 }
 
+// TaskHold returns the hold key MarkPaid linked to taskID, "" when none.
+func TaskHold(taskID string) string {
+	hold, _ := taskHold.Get(taskID).(string)
+	return hold
+}
+
 // Complete stores the artifact, captures the task's hold and completes the
 // task. Operator only. Returns the task JSON or a reason code; a refused
 // capture leaves the task unchanged.

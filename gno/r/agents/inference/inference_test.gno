@@ -287,5 +287,8 @@ func scenarioHijackRefused(cur realm, t *testing.T) {
 	uassert.Equal(t, "ref_mismatch", MarkPaid(cross(cur), "hj1", other))
 	uassert.Equal(t, "ref_mismatch", MarkPaid(cross(cur), "hj1", none))
 	has(t, GetTaskStatus("hj1"), "TASK_STATE_INPUT_REQUIRED")
+	uassert.Equal(t, "", TaskHold("hj1"))
 	has(t, MarkPaid(cross(cur), "hj1", good), "TASK_STATE_WORKING")
+	uassert.Equal(t, good, TaskHold("hj1"))
+	uassert.Equal(t, "", TaskHold("nope"))
 }
