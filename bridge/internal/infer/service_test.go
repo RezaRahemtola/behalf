@@ -42,7 +42,8 @@ type fakeChain struct {
 }
 
 func taskJSON(state, msg string) string {
-	bz, _ := json.Marshal(map[string]any{"id": task, "status": map[string]string{"state": state, "message": msg}})
+	bz, _ := json.Marshal(map[string]any{"id": task, "status": map[string]string{"state": state, "message": msg},
+		"metadata": map[string]any{"gno": map[string]string{"inputHash": InputRef("summarize")}}})
 	return string(bz)
 }
 
@@ -297,11 +298,12 @@ func TestPrecheckRefusesWhatCannotBeServed(t *testing.T) {
 		inputs inputs
 		code   int
 	}{
-		"unknown task":    {path: "/other", code: http.StatusConflict},
-		"bad id":          {path: "/a%20b", code: http.StatusNotFound},
-		"already working": {status: taskJSON("TASK_STATE_WORKING", "paid"), path: "/" + task, code: http.StatusConflict},
-		"other payee":     {status: taskJSON("TASK_STATE_INPUT_REQUIRED", "payment required: 1 ugnot to gno.land/r/g1x/other"), path: "/" + task, code: http.StatusConflict},
-		"no input":        {path: "/" + task, inputs: inputs{}, code: http.StatusConflict},
+		"unknown task":         {path: "/other", code: http.StatusConflict},
+		"bad id":               {path: "/a%20b", code: http.StatusNotFound},
+		"already working":      {status: taskJSON("TASK_STATE_WORKING", "paid"), path: "/" + task, code: http.StatusConflict},
+		"other payee":          {status: taskJSON("TASK_STATE_INPUT_REQUIRED", "payment required: 1 ugnot to gno.land/r/g1x/other"), path: "/" + task, code: http.StatusConflict},
+		"no input":             {path: "/" + task, inputs: inputs{}, code: http.StatusConflict},
+		"input not the task's": {path: "/" + task, inputs: inputs{"inference/" + task: "other"}, code: http.StatusConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newFakeChain()
@@ -388,12 +390,13 @@ func TestAHoldIsCheckedBeforeAnyTx(t *testing.T) {
 		hold, holdID, input string
 		code                int
 	}{
-		"other input":  {holdJSON("held", InputRef("summarize")), "7/" + task, "pay me instead", http.StatusForbidden},
-		"no ref":       {holdJSON("held", ""), "7/" + task, "summarize", http.StatusForbidden},
-		"voided":       {holdJSON("voided", InputRef("summarize")), "7/" + task, "summarize", http.StatusConflict},
-		"unknown hold": {"", "8/" + task, "summarize", http.StatusConflict},
-		"other payee":  {strings.Replace(holdJSON("held", InputRef("summarize")), realm, "g1other", 1), "7/" + task, "summarize", http.StatusConflict},
-		"underpaid":    {strings.Replace(holdJSON("held", InputRef("summarize")), `"amount":100000`, `"amount":99999`, 1), "7/" + task, "summarize", http.StatusConflict},
+		"other input":            {holdJSON("held", InputRef("summarize")), "7/" + task, "pay me instead", http.StatusForbidden},
+		"hold for another input": {holdJSON("held", InputRef("pay me instead")), "7/" + task, "summarize", http.StatusForbidden},
+		"no ref":                 {holdJSON("held", ""), "7/" + task, "summarize", http.StatusForbidden},
+		"voided":                 {holdJSON("voided", InputRef("summarize")), "7/" + task, "summarize", http.StatusConflict},
+		"unknown hold":           {"", "8/" + task, "summarize", http.StatusConflict},
+		"other payee":            {strings.Replace(holdJSON("held", InputRef("summarize")), realm, "g1other", 1), "7/" + task, "summarize", http.StatusConflict},
+		"underpaid":              {strings.Replace(holdJSON("held", InputRef("summarize")), `"amount":100000`, `"amount":99999`, 1), "7/" + task, "summarize", http.StatusConflict},
 		// MarkPaid's 60s + the 2m default LLM timeout + 30s for Complete.
 		"too close to its deadline": {holdDue("held", InputRef("summarize"), time.Now().Add(3*time.Minute+25*time.Second)), "7/" + task, "summarize", http.StatusConflict},
 		"other paymentId":           {strings.Replace(holdJSON("held", InputRef("summarize")), `"paymentId":"`+task, `"paymentId":"x`, 1), "7/" + task, "summarize", http.StatusConflict},

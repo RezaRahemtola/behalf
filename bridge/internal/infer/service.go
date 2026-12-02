@@ -247,17 +247,17 @@ func (s *Service) precheck(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST /<task id>", http.StatusNotFound)
 		return
 	}
-	price, err := s.price(r.Context(), id)
+	price, inputHash, err := s.unpaid(r.Context(), id)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	if hold := r.URL.Query().Get("hold"); hold != "" && r.Header.Get("PAYMENT-SIGNATURE") == "" {
-		s.serveHeld(w, r, id, hold, price)
+		s.serveHeld(w, r, id, hold, price, inputHash)
 		return
 	}
 	input, ok := s.cfg.Inputs.TaskInput(s.cfg.Agent, id)
-	if !ok {
+	if !ok || InputRef(input) != inputHash {
 		writeErr(w, http.StatusConflict, "this bridge holds no input for task "+id+": submit a new task")
 		return
 	}
@@ -268,7 +268,7 @@ func (s *Service) precheck(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.release(id)
 	}
-	ctx := context.WithValue(context.WithValue(r.Context(), priceKey{}, price), refKey{}, InputRef(input))
+	ctx := context.WithValue(context.WithValue(r.Context(), priceKey{}, price), refKey{}, inputHash)
 	ctx, err = authcapture.WithPaymentID(ctx, id)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -284,7 +284,7 @@ const maxInput = 1024
 // Authorize outside x402) with ref = InputRef(input). The input is the one
 // submitted through this bridge, else the body's {"input": ...}; either way
 // the hold must pay for this task and this input before any tx is sent.
-func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, holdID, price string) {
+func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, holdID, price, inputHash string) {
 	input, ok := s.cfg.Inputs.TaskInput(s.cfg.Agent, id)
 	if !ok {
 		var body struct {
@@ -296,7 +296,11 @@ func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, holdID, 
 		}
 		input = body.Input
 	}
-	if status, err := s.checkHold(r.Context(), id, holdID, price, input); err != nil {
+	if InputRef(input) != inputHash {
+		writeErr(w, http.StatusForbidden, "this is not task "+id+"'s input (its sha256 is not the task's inputHash)")
+		return
+	}
+	if status, err := s.checkHold(r.Context(), id, holdID, price, inputHash); err != nil {
 		writeErr(w, status, err.Error())
 		return
 	}
@@ -311,7 +315,7 @@ func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, holdID, 
 
 // checkHold reads the hold and refuses one that does not pay price for task
 // to the realm, bound to input by its ref, with captureNeed left.
-func (s *Service) checkHold(ctx context.Context, task, holdID, price, input string) (int, error) {
+func (s *Service) checkHold(ctx context.Context, task, holdID, price, inputHash string) (int, error) {
 	raw, err := s.cfg.Chain.QEvalCall(ctx, s.cfg.Escrow, "GetHold", holdID)
 	if err != nil {
 		return http.StatusBadGateway, fmt.Errorf("read hold %s: %w", holdID, err)
@@ -332,8 +336,8 @@ func (s *Service) checkHold(ctx context.Context, task, holdID, price, input stri
 		return http.StatusConflict, fmt.Errorf("hold %s does not pay %s ugnot to %s for task %s", holdID, price, s.cfg.Realm, task)
 	case h.Deadline <= time.Now().Add(captureNeed(s.cfg.LLMTimeout)).Unix():
 		return http.StatusConflict, fmt.Errorf("hold %s is too close to its deadline", holdID)
-	case h.Ref != InputRef(input):
-		return http.StatusForbidden, fmt.Errorf("hold %s pays for another input (its ref is not the input's sha256)", holdID)
+	case h.Ref != inputHash:
+		return http.StatusForbidden, fmt.Errorf("hold %s pays for another input (its ref is not the task's inputHash)", holdID)
 	}
 	return 0, nil
 }
@@ -354,29 +358,39 @@ func (s *Service) release(id string) {
 	s.mu.Unlock()
 }
 
-// price is the realm's price for an unpaid task, from its payment note.
-func (s *Service) price(ctx context.Context, id string) (string, error) {
+// unpaid reads a task waiting for payment: the realm's price, from its
+// payment note, and the input hash the realm stored at SubmitTask, which the
+// paying hold's ref must equal.
+func (s *Service) unpaid(ctx context.Context, id string) (price, inputHash string, err error) {
 	raw, err := s.cfg.Chain.QEvalCall(ctx, s.cfg.Realm, "GetTaskStatus", id)
 	if err != nil {
-		return "", fmt.Errorf("read task %s: %w", id, err)
+		return "", "", fmt.Errorf("read task %s: %w", id, err)
 	}
 	var t struct {
 		Status struct {
 			State   string `json:"state"`
 			Message string `json:"message"`
 		} `json:"status"`
+		Metadata struct {
+			Gno struct {
+				InputHash string `json:"inputHash"`
+			} `json:"gno"`
+		} `json:"metadata"`
 	}
 	if raw == "{}" || json.Unmarshal([]byte(raw), &t) != nil {
-		return "", fmt.Errorf("no task %s on %s", id, s.cfg.Realm)
+		return "", "", fmt.Errorf("no task %s on %s", id, s.cfg.Realm)
 	}
 	if t.Status.State != "TASK_STATE_INPUT_REQUIRED" {
-		return "", fmt.Errorf("task %s is %s, not waiting for payment", id, t.Status.State)
+		return "", "", fmt.Errorf("task %s is %s, not waiting for payment", id, t.Status.State)
 	}
 	g := payRe.FindStringSubmatch(t.Status.Message)
 	if g == nil || g[2] != s.cfg.Realm {
-		return "", fmt.Errorf("task %s asks for no payment to %s", id, s.cfg.Realm)
+		return "", "", fmt.Errorf("task %s asks for no payment to %s", id, s.cfg.Realm)
 	}
-	return g[1], nil
+	if t.Metadata.Gno.InputHash == "" {
+		return "", "", fmt.Errorf("task %s has no input hash", id)
+	}
+	return g[1], t.Metadata.Gno.InputHash, nil
 }
 
 // serveHTTP runs behind the middleware, once the hold is placed.

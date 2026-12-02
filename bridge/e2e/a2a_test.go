@@ -29,6 +29,7 @@ import (
 	"behalf/bridge/internal/a2a"
 	"behalf/bridge/internal/chain"
 	"behalf/bridge/internal/events"
+	"behalf/bridge/internal/infer"
 )
 
 const (
@@ -358,7 +359,7 @@ func TestA2AInferencePaymentRequired(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
-	if r, _, err := e.c.Call(ctx, sess, behalf, "Authorize", gid, inference, "100000", string(task.ID), deadline, ""); err != nil || r != "ok:"+gid+"/"+string(task.ID) {
+	if r, _, err := e.c.Call(ctx, sess, behalf, "Authorize", gid, inference, "100000", string(task.ID), deadline, infer.InputRef("summarize the grant")); err != nil || r != "ok:"+gid+"/"+string(task.ID) {
 		t.Fatalf("Authorize %q, %v", r, err)
 	}
 	if r, _, err := e.c.Call(ctx, e.test1, inference, "MarkPaid", string(task.ID), gid+"/"+string(task.ID)); err != nil || !strings.Contains(r, "TASK_STATE_WORKING") {

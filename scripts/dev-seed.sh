@@ -201,11 +201,13 @@ log "inference agent (paid A2A task)"
 IT=infer-$G
 r=$(call agent $INFER SubmitTask "$IT" infer ctx-$G "summarize the grant" "${AS[@]}")
 show "agent SubmitTask $IT" "$(echo "$r" | grep -oE 'TASK_STATE_[A-Z_]+' | head -1)"
-r=$(call agent $BEHALF Authorize "$G" "$INFER" 100000 "$IT" "$DL" "" "${AS[@]}")
+# The hold's ref is the task input's sha256: the realm refuses any other.
+r=$(call agent $BEHALF Authorize "$G" "$INFER" 100000 "$IT" "$DL" "$(printf %s "summarize the grant" | shasum -a 256 | cut -d' ' -f1)" "${AS[@]}")
 show "Authorize 0.1 GNOT -> inference" "$r"
 expect Authorize "$r" "\"ok:$G/$IT\""
 r=$(call test1 $INFER MarkPaid "$IT" "$G/$IT")
 show "operator MarkPaid" "$(echo "$r" | grep -oE 'TASK_STATE_[A-Z_]+' | head -1)"
+expect MarkPaid "$r" '*TASK_STATE_WORKING*'
 r=$(call test1 $INFER Complete "$IT" sha256-demo https://example.com/result/$G)
 show "operator Complete" "$(echo "$r" | grep -oE 'TASK_STATE_[A-Z_]+' | head -1)"
 
