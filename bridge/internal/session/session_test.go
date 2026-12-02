@@ -23,14 +23,14 @@ func TestSpendLimit(t *testing.T) {
 		want int64
 		err  bool
 	}{
-		{Sizing{Authorizes: 1}, 360_000, false},
+		{Sizing{Authorizes: 1}, 370_000, false},
 		{Sizing{Approvals: 1}, 410_000, false},
-		{Sizing{Authorizes: 10, Approvals: 2, GasFee: 100_000}, 10*460_000 + 2*510_000, false},
+		{Sizing{Authorizes: 10, Approvals: 2, GasFee: 100_000}, 10*470_000 + 2*510_000, false},
 		{Sizing{Calls: 3, CallBytes: 1000, GasFee: 100_000}, 3 * 200_000, false},
 		{Sizing{Authorizes: 20, Approvals: 5, Calls: 20, CallBytes: 2000, GasFee: 100_000, MarginPct: 20},
-			(20*460_000 + 5*510_000 + 20*300_000) * 120 / 100, false},
+			(20*470_000 + 5*510_000 + 20*300_000) * 120 / 100, false},
 		{Sizing{Authorizes: 2, Approvals: 1, Calls: 1, GasFee: 100_000, AuthorizeFee: 25_000},
-			2*385_000 + 435_000 + 100_000, false},
+			2*395_000 + 435_000 + 100_000, false},
 		{Sizing{}, 0, true},
 		{Sizing{Authorizes: -1, Calls: 2}, 0, true},
 		{Sizing{Authorizes: 1, AuthorizeFee: -1}, 0, true},

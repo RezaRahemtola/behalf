@@ -24,10 +24,11 @@ import (
 )
 
 // Storage deposits per call in ugnot at 100 ugnot/byte, rounded up from the
-// local stack (an Authorize ~354k on a fresh grant, an approval request ~400k).
+// local stack (an Authorize with a 64-character ref ~365k on a fresh grant, an
+// approval request ~400k).
 // Storage deposits count against SpendUsed and are never re-credited.
 const (
-	StorageAuthorize = 360_000
+	StorageAuthorize = 370_000
 	StorageApproval  = 410_000
 	DepositPerByte   = 100
 )

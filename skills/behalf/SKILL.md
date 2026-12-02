@@ -30,7 +30,7 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
   are the user's (or the approver's) acts, signed with their own key. `Approve`
   and `Withdraw` refuse session keys anyway; do not try.
 - **Never pass `send`** with these calls. The grant's vault pays; your session's
-  spend limit only covers gas and storage deposits (about 0.36 GNOT per
+  spend limit only covers gas and storage deposits (about 0.37 GNOT per
   `Authorize`).
 - Every write goes through `gno_call` with `identity=session`, after
   `gno_auth_status` confirmed the session. Never `identity=agent` for Behalf.
@@ -47,7 +47,7 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
 1. `gno_auth_status` (with the user's `profile`). You need an active, confirmed
    session whose scope covers `vm/exec:gno.land/r/<ns>`. If there is none, call
    `gno_session_propose` with `allow_paths: ["vm/exec:gno.land/r/<ns>"]` and a
-   `spend_limit` sized for the calls you expect (each `Authorize` locks ~0.36 GNOT
+   `spend_limit` sized for the calls you expect (each `Authorize` locks ~0.37 GNOT
    of storage deposit, each approval request ~0.41 GNOT, plus gas), and give the
    user the command it returns. The user must then open the grant with this
    session's address as the agent, key type `session` (their own tx, e.g. from
