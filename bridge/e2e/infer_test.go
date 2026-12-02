@@ -606,6 +606,9 @@ func TestHeldInferenceServedOnRequest(t *testing.T) {
 	if code, body := ask(evil.gid+"/"+id, evilInput); code != http.StatusForbidden {
 		t.Fatalf("attacker hold: %d %s", code, body)
 	}
+	if code, body := ask(evil.gid+"/"+id, input); code != http.StatusForbidden || !strings.Contains(string(body), "ref") {
+		t.Fatalf("attacker hold with the owner's input: %d %s", code, body)
+	}
 	if r, _, err := e.c.Call(ctx, e.test1, inference, "MarkPaid", id, evil.gid+"/"+id); err != nil || r != "ref_mismatch" {
 		t.Fatalf("realm MarkPaid of the attacker hold: %q, %v", r, err)
 	}
