@@ -64,7 +64,7 @@ func sessionCmd(args []string, stdout, stderr io.Writer) int {
 
 type sizingFlags struct {
 	authorizes, approvals, calls *int
-	callBytes, margin            *int64
+	callBytes, margin, authFee   *int64
 }
 
 func addSizing(fs *flag.FlagSet) sizingFlags {
@@ -74,17 +74,22 @@ func addSizing(fs *flag.FlagSet) sizingFlags {
 		calls:      fs.Int("calls", 20, "expected other txs (SubmitTask, CancelTask, ...)"),
 		callBytes:  fs.Int64("call-bytes", 2000, "state growth per other tx, in bytes"),
 		margin:     fs.Int64("margin", 20, "percent added on top"),
+		authFee:    fs.Int64("authorize-gas-fee", 0, "ugnot fee of an Authorize tx signed by another client, e.g. an x402 client's gasWanted × gas price (default: the gas fee)"),
 	}
 }
 
 func (f sizingFlags) sizing(gasFee int64) session.Sizing {
 	return session.Sizing{Authorizes: *f.authorizes, Approvals: *f.approvals, Calls: *f.calls,
-		CallBytes: *f.callBytes, GasFee: gasFee, MarginPct: *f.margin}
+		CallBytes: *f.callBytes, GasFee: gasFee, AuthorizeFee: *f.authFee, MarginPct: *f.margin}
 }
 
 func (f sizingFlags) describe(gasFee int64) string {
-	return fmt.Sprintf("%d Authorize, %d approval requests, %d other calls of %d bytes, %dugnot gas each, +%d%%",
+	d := fmt.Sprintf("%d Authorize, %d approval requests, %d other calls of %d bytes, %dugnot gas each, +%d%%",
 		*f.authorizes, *f.approvals, *f.calls, *f.callBytes, gasFee, *f.margin)
+	if *f.authFee != 0 {
+		d += fmt.Sprintf(" (Authorize gas %dugnot)", *f.authFee)
+	}
+	return d
 }
 
 func gnot(ugnot int64) string { return fmt.Sprintf("%d.%06d GNOT", ugnot/1e6, ugnot%1e6) }
