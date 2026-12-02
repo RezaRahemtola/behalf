@@ -22,13 +22,18 @@ GNOTIFD := $(ROOT)/.cache/bin/gnotifd
 DEV_RPC := 127.0.0.1:26657
 DEV_WEB := 127.0.0.1:8888
 INDEXER_ADDR := 127.0.0.1:8546
+# x402 facilitator (the gnolang/x402 fork's gnofacilitator, pinned by
+# bridge/go.mod); approval links point at the demo bridge.
+FACILITATOR_ADDR := 127.0.0.1:8402
+APPROVAL_ORIGIN := http://127.0.0.1:8090
+FACILITATOR := $(ROOT)/.cache/bin/gnofacilitator
 GNODEV_FLAGS = local -home $(ROOT)/.cache/gnodev-home -chain-id dev -empty-blocks \
 	-node-rpc-listener $(DEV_RPC) -web-listener $(DEV_WEB)
 E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(INDEXER_ADDR)/graphql/query \
-	BEHALF_GNOTIFD=$(GNOTIFD)
+	BEHALF_GNOTIFD=$(GNOTIFD) BEHALF_FACILITATOR=http://$(FACILITATOR_ADDR) BEHALF_APPROVAL_ORIGIN=$(APPROVAL_ORIGIN)
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
-.PHONY: deps test itest tools dev indexer bridge bridge-test e2e-up e2e-down e2e tck gnotifd gnotif-js-check \
+.PHONY: deps test itest tools dev indexer bridge bridge-test facilitator e2e-up e2e-down e2e tck gnotifd gnotif-js-check \
 	demo-adk demo-approval demo-e2e clients-test
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
@@ -103,9 +108,13 @@ bridge:
 bridge-test:
 	cd bridge && GOTOOLCHAIN=auto go test -count=1 ./...
 
-STACK = GNODEV_FLAGS="$(GNODEV_FLAGS)" RPC=$(DEV_RPC) WEB=$(DEV_WEB) INDEXER=$(INDEXER_ADDR) $(ROOT)/scripts/e2e-stack.sh
+facilitator:
+	cd bridge && GOTOOLCHAIN=auto go build -o $(FACILITATOR) github.com/gnolang/x402/cmd/gnofacilitator
 
-e2e-up: tools indexer
+STACK = GNODEV_FLAGS="$(GNODEV_FLAGS)" RPC=$(DEV_RPC) WEB=$(DEV_WEB) INDEXER=$(INDEXER_ADDR) \
+	FACILITATOR=$(FACILITATOR_ADDR) APPROVAL_ORIGIN=$(APPROVAL_ORIGIN) $(ROOT)/scripts/e2e-stack.sh
+
+e2e-up: tools indexer facilitator
 	$(STACK) up
 
 e2e-down:
@@ -114,7 +123,7 @@ e2e-down:
 # Brings the stack up, runs the e2e tests and takes it down on exit or
 # interrupt. The trap is set only once up succeeded: a refused up (stack
 # already running) must not tear down someone else's stack.
-e2e: tools indexer
+e2e: tools indexer facilitator
 	@$(MAKE) -s gnotifd || echo "gnotifd build failed: the gnotif e2e test will skip" >&2
 	@$(STACK) up || exit $$?; \
 	trap '$(STACK) down' EXIT; trap 'exit 130' INT TERM; \
@@ -122,7 +131,7 @@ e2e: tools indexer
 
 # Runs a2a-tck against behalfd's echo agent on a fresh local stack; same
 # trap rule as e2e.
-tck: tools indexer bridge
+tck: tools indexer facilitator bridge
 	@$(STACK) up || exit $$?; \
 	trap '$(STACK) down' EXIT; trap 'exit 130' INT TERM; \
 	TCK_REV=$(TCK_REV) RPC=$(DEV_RPC) INDEXER=$(INDEXER_ADDR) $(ROOT)/scripts/tck.sh
@@ -137,7 +146,7 @@ demo-approval: bridge
 
 # Fresh stack + behalfd, both demo steps headless, then teardown; same trap
 # rule as e2e. Kept out of e2e: it needs uv and, on first run, PyPI.
-demo-e2e: tools indexer bridge
+demo-e2e: tools indexer facilitator bridge
 	@$(STACK) up || exit $$?; \
 	trap '$(STACK) down' EXIT; trap 'exit 130' INT TERM; \
 	$(ROOT)/scripts/demo.sh e2e
@@ -145,3 +154,4 @@ demo-e2e: tools indexer bridge
 clients-test:
 	@for d in clients/adk clients/a2a-cli; do \
 		(cd $$d && uv run --locked -q ruff format --check . && uv run --locked -q ruff check . && uv run --locked -q pytest -q) || exit 1; done
+	node --check clients/x402-pay/pay.mjs

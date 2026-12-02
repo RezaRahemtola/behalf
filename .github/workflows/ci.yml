@@ -69,7 +69,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       # gnodev, gnokey and tx-indexer are pinned by the Makefile; with the
-      # binaries restored, nothing is built or downloaded for them.
+      # binaries restored, nothing is built or downloaded for them. The x402
+      # facilitator is built from bridge/go.mod's pin on every run.
       - uses: actions/cache@v6
         with:
           path: |

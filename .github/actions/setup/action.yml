@@ -5,8 +5,9 @@ runs:
   steps:
     - uses: actions/setup-go@v7
       with:
-        # a2a-go v2 needs go >= 1.26 (bridge/go.mod); gno v1.8.0 builds with it.
-        go-version: 1.26.0
+        # The gnolang/x402 fork needs go >= 1.26.5 (bridge/go.mod); gno v1.8.0
+        # and a2a-go v2 build with it.
+        go-version: 1.26.5
         cache-dependency-path: |
           tests/integration/go.sum
           bridge/go.sum

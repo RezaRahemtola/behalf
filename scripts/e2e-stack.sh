@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local e2e stack: gnodev (the `make dev` flags, from GNODEV_FLAGS) + tx-indexer
-# on it + scripts/dev-seed.sh.
+# on it + the x402 facilitator (auth-capture into r/behalf) + scripts/dev-seed.sh.
 # usage: e2e-stack.sh up|down|status   (run through `make e2e-up` / `make e2e-down`)
 # The chain is in-memory: every `up` starts a fresh chain and indexer db.
 set -euo pipefail
@@ -11,6 +11,8 @@ BIN=$ROOT/.cache/bin
 RPC=${RPC:-127.0.0.1:26657}
 WEB=${WEB:-127.0.0.1:8888}
 INDEXER=${INDEXER:-127.0.0.1:8546}
+FACILITATOR=${FACILITATOR:-127.0.0.1:8402}
+APPROVAL_ORIGIN=${APPROVAL_ORIGIN:-http://127.0.0.1:8090}
 SEED=${SEED:-1}
 NS=g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
 BEHALF=gno.land/r/$NS/behalf/v0
@@ -24,6 +26,7 @@ alive() {
 	pid=$(cat "$STATE/$1.pid")
 	case $1 in
 	indexer) bin=tx-indexer ;;
+	facilitator) bin=gnofacilitator ;;
 	*) bin=$1 ;;
 	esac
 	[ "$(basename "$(ps -p "$pid" -o comm= 2>/dev/null)")" = "$bin" ]
@@ -62,6 +65,8 @@ indexer_ready() {
 	[ -n "$idx" ] && [ -n "$node" ] && [ "$idx" -ge $((node - 1)) ]
 }
 
+facilitator_ready() { curl -fsS "http://$FACILITATOR/supported" | grep -q "$BEHALF"; }
+
 # port_free HOST:PORT: nothing accepts TCP there. gnodev's p2p listeners use
 # ephemeral ports, so RPC, web and indexer are the only fixed ones.
 port_free() { ! (exec 3<>"/dev/tcp/${1%:*}/${1##*:}") 2>/dev/null; }
@@ -93,11 +98,11 @@ stop() {
 up() {
 	: "${GNODEV_FLAGS:?GNODEV_FLAGS unset: run make e2e-up}"
 	mkdir -p "$STATE"
-	if alive gnodev || alive indexer; then
+	if alive gnodev || alive indexer || alive facilitator; then
 		echo "stack already up (make e2e-down first)" >&2
 		exit 1
 	fi
-	for a in "$RPC" "$WEB" "$INDEXER"; do
+	for a in "$RPC" "$WEB" "$INDEXER" "$FACILITATOR"; do
 		port_free "$a" || {
 			echo "$a is in use (make dev running?)" >&2
 			exit 1
@@ -117,6 +122,11 @@ up() {
 		-listen-address "$INDEXER" -log-level warn
 	wait_for indexer 60 indexer_ready
 
+	log "x402 facilitator on $FACILITATOR"
+	start facilitator "$BIN/gnofacilitator" -listen "$FACILITATOR" -rpc "http://$RPC" -chain-id dev \
+		-escrow-realm "$BEHALF" -approval-url "$APPROVAL_ORIGIN"
+	wait_for facilitator 30 facilitator_ready
+
 	if [ "$SEED" = 1 ]; then
 		log "seeding (log: $STATE/seed.log)"
 		RPC=$RPC "$ROOT/scripts/dev-seed.sh" >"$STATE/seed.log" 2>&1 || {
@@ -125,16 +135,17 @@ up() {
 		}
 	fi
 	trap - ERR INT TERM
-	log "up: rpc http://$RPC, indexer ws://$INDEXER/graphql/query"
+	log "up: rpc http://$RPC, indexer ws://$INDEXER/graphql/query, facilitator http://$FACILITATOR"
 }
 
 down() {
+	stop facilitator
 	stop indexer
 	stop gnodev
 }
 
 status() {
-	for n in gnodev indexer; do
+	for n in gnodev indexer facilitator; do
 		if alive "$n"; then echo "$n up (pid $(cat "$STATE/$n.pid"))"; else echo "$n down"; fi
 	done
 }
