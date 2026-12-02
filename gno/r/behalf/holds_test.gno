@@ -423,6 +423,11 @@ func TestHoldInfo(cur realm, t *testing.T) {
 	uassert.Equal(t, now()+3600, dl)
 	_, _, _, _, _, _, ok = HoldInfo("999999/x")
 	uassert.False(t, ok)
+	uassert.Equal(t, "", HoldRef(id))
+	uassert.Equal(t, "", HoldRef("999999/x"))
+	testing.SetRealm(testing.NewUserRealm(ag))
+	ref := hid(t, Authorize(cross(cur), root, payee.String(), 10, "pay-ref", now()+3600, "abc123"))
+	uassert.Equal(t, "abc123", HoldRef(ref))
 }
 
 func TestHoldReplayWithinGrace(cur realm, t *testing.T) {

@@ -1,4 +1,5 @@
 # Inference agent: a task paid through a behalf hold, settled by the operator (test1, the deployer).
+# A hold pays for a task only with the task's input hash (lowercase hex sha256) as ref.
 
 loadpkg gno.land/p/nt/avl/v0
 loadpkg gno.land/p/nt/seqid/v0
@@ -31,17 +32,20 @@ now DL 3600
 gnokey maketx call -pkgpath $INFER -func SubmitTask -args task-1 -args infer -args ctx-1 -args hello -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout 'TASK_STATE_INPUT_REQUIRED'
 stdout 'payment required: 100000 ugnot'
+stdout '\\"inputHash\\":\\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\\"'
 stdout '\\"client\\":\\"'$agent_user_addr
 stdout '"type":"TaskUpdated","attrs":\[\{"key":"task","value":"task-1"\},\{"key":"state","value":"TASK_STATE_INPUT_REQUIRED"\},\{"key":"context","value":"ctx-1"\},\{"key":"client","value":"'$agent_user_addr'"\}\],"pkg_path":"'$INFER'"'
+gasline SubmitTask
 # The owner (direct, no session) is not the task's client.
 gnokey maketx call -pkgpath $INFER -func CancelTask -args task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
 stdout '\("unauthorized" string\)'
-gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args task-1 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args task-1 -args $DL -args 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824 -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\("ok:1/task-1" string\)'
 gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1/task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stdout '\("unauthorized" string\)'
 gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1/task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout 'TASK_STATE_WORKING'
+gasline MarkPaid
 gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1/task-1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout '\("bad_state" string\)'
 gnokey query bank/balances/$test1_user_addr
@@ -63,7 +67,7 @@ stdout '\\"state\\":\\"captured\\"'
 # Paid task, failed: the hold is voided and the budget restored.
 gnokey maketx call -pkgpath $INFER -func SubmitTask -args task-2 -args infer -args ctx-1 -args again -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout 'TASK_STATE_INPUT_REQUIRED'
-gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args task-2 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args task-2 -args $DL -args b4c9e14061c2fd453b36700e3b0da008db2189c711ac629f0f583089164e267d -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\("ok:1/task-2" string\)'
 gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-2 -args 1/task-2 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout 'TASK_STATE_WORKING'
@@ -80,10 +84,26 @@ stdout '"900000ugnot"'
 
 # A hold whose paymentID is not the task id cannot pay for it.
 gnokey maketx call -pkgpath $INFER -func SubmitTask -args task-3 -args infer -args ctx-1 -args third -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
-gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args other-id -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args other-id -args $DL -args b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927 -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\("ok:1/other-id" string\)'
 gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-3 -args 1/other-id -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
 stdout '\("unauthorized" string\)'
+
+# Hijack: bob holds the price for agent's task under a grant of his own, with the
+# hash of his own input as ref; the operator cannot link it. The owner's hold,
+# ref = the task's input hash, pays for it.
+gnokey maketx call -pkgpath $INFER -func SubmitTask -args task-4 -args infer -args ctx-1 -args fourth -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout 'TASK_STATE_INPUT_REQUIRED'
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $bob_user_addr -args account -args 'budget=1000000;payees='$INFER -args '' -args 0 -send 1000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(2 uint64\)'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 2 -args $INFER -args 100000 -args task-4 -args $DL -args 93a0ed67e9ec25098f2ecd8d0b14864887861acc02138903c6db013ec5b98d84 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\("ok:2/task-4" string\)'
+gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-4 -args 2/task-4 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+stdout '\("ref_mismatch" string\)'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args task-4 -args $DL -args dc81b1d371a4072be7fcfc3e1939f5bddae8bdc168846a50a78face975b9af63 -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("ok:1/task-4" string\)'
+gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-4 -args 1/task-4 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test test1
+stdout 'TASK_STATE_WORKING'
 
 # SetOperator: refused through the operator's session, accepted when signed directly.
 gnokey maketx session create -pubkey $opsess_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 1h -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test test1

@@ -413,6 +413,14 @@ func GetHold(key string) string {
 		`","at":` + i(h.At) + `}`
 }
 
+// HoldRef returns a hold's ref, "" for an unknown hold or one without.
+func HoldRef(key string) string {
+	if h := getHold(key); h != nil {
+		return h.Ref
+	}
+	return ""
+}
+
 // HoldInfo is the typed form of GetHold for realm callers; ok is false for an
 // unknown hold.
 func HoldInfo(key string) (grant uint64, payee string, amount int64, paymentID string, state string, deadline int64, ok bool) {

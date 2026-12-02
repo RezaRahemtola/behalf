@@ -8,6 +8,8 @@ import (
 	"chain/banker"
 	"chain/runtime"
 	"chain/runtime/unsafe"
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"time"
@@ -92,13 +94,15 @@ func validID(id string) bool {
 }
 
 // SubmitTask records an inference request and asks for payment. Returns the
-// task JSON in INPUT_REQUIRED, or "bad_request".
+// task JSON in INPUT_REQUIRED, or "bad_request". The task keeps the input's
+// lowercase hex sha256 as inputHash: the paying hold's ref must equal it.
 func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 	if skillID != skill || len(input) > maxInput || !validID(taskID) || !validID(contextID) {
 		return "bad_request"
 	}
 	now := time.Now().Unix()
-	t, err := store.Submit(taskID, callerID(cur), path, skill, contextID, "", "", 0, now)
+	sum := sha256.Sum256([]byte(input))
+	t, err := store.Submit(taskID, callerID(cur), path, skill, contextID, hex.EncodeToString(sum[:]), "", 0, now)
 	if err != nil {
 		return "bad_request"
 	}
@@ -135,7 +139,8 @@ func CancelTask(cur realm, taskID string) string {
 }
 
 // MarkPaid links a held payment to an unpaid task and starts work. Operator
-// only. Returns the task JSON or a reason code. Behalf paymentIDs are unique
+// only. The hold's ref must be the task's inputHash ("ref_mismatch"), so a
+// hold placed for another input cannot pay for, and answer, this task. Returns the task JSON or a reason code. Behalf paymentIDs are unique
 // per root grant only, so several holds may carry a taskID; holdTask keeps
 // each hold linked to at most one task. A hold key behalf reused after
 // garbage-collecting a settled hold stays refused here.
@@ -166,6 +171,8 @@ func MarkPaid(cur realm, taskID string, holdKey string) string {
 		return "unauthorized"
 	case deadline <= time.Now().Unix()+minHoldLife:
 		return "expired"
+	case behalf.HoldRef(holdKey) != t.InputHash:
+		return "ref_mismatch"
 	}
 	store.SetPayment(taskID, paymentID)
 	holdTask.Set(holdKey, taskID)
@@ -292,6 +299,6 @@ func priceMarkdown() string {
 	p := strconv.FormatInt(price, 10)
 	return "\n## Price\n\n**" + p + " ugnot** (" + a2a.GNOT(price) + " GNOT) per task, paid through a Behalf hold to this realm:\n\n" +
 		"1. `SubmitTask` answers `input required` with the price.\n" +
-		"2. The client's grant agent calls Behalf `Authorize` for " + p + " ugnot to `" + path + "`, with the task id as paymentID.\n" +
+		"2. The client's grant agent calls Behalf `Authorize` for " + p + " ugnot to `" + path + "`, with the task id as paymentID and the task's input hash as ref.\n" +
 		"3. The operator links the hold (`MarkPaid`), runs the request off-chain and calls `Complete`, which captures the hold; `Fail` voids it.\n"
 }

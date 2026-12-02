@@ -3,6 +3,8 @@ package inference
 import (
 	"chain"
 	"chain/banker"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -32,9 +34,20 @@ func bal(a address) int64 { return banker.NewReadonlyBanker().GetCoin(a, "ugnot"
 // only applies in the frame that calls it, so tests inline it.
 var opAddr = testutils.TestAddress("inf-op")
 
+// inputRef is the ref a hold paying for a submit()ted task carries.
+func inputRef(input string) string {
+	sum := sha256.Sum256([]byte(input))
+	return hex.EncodeToString(sum[:])
+}
+
 // holdFor opens a funded grant allowing the inference realm and authorizes a
-// hold of amt to payee.
+// hold of amt to payee, its ref the hash of submit's input.
 func holdFor(cur realm, t *testing.T, payee string, amt int64, pid string, ttl int64) string {
+	t.Helper()
+	return holdWithRef(cur, t, payee, amt, pid, ttl, inputRef("hello"))
+}
+
+func holdWithRef(cur realm, t *testing.T, payee string, amt int64, pid string, ttl int64, ref string) string {
 	t.Helper()
 	baddr := chain.PackageAddress(behalfPath)
 	testing.SetRealm(testing.NewUserRealm(owner))
@@ -42,7 +55,7 @@ func holdFor(cur realm, t *testing.T, payee string, amt int64, pid string, ttl i
 	testing.IssueCoins(baddr, chain.Coins{{"ugnot", 1000000}})
 	gid := behalf.OpenGrant(cross(cur), bot, "account", "budget=1000000;payees="+path+",gno.land/r/test/other", "", 0)
 	testing.SetRealm(testing.NewUserRealm(bot))
-	r := behalf.Authorize(cross(cur), gid, payee, amt, pid, time.Now().Unix()+ttl, "")
+	r := behalf.Authorize(cross(cur), gid, payee, amt, pid, time.Now().Unix()+ttl, ref)
 	if !strings.HasPrefix(r, "ok:") {
 		t.Fatalf("authorize: %s", r)
 	}
@@ -59,6 +72,7 @@ func TestSubmitAndCancel(cur realm, t *testing.T) {
 	has(t, r, "TASK_STATE_INPUT_REQUIRED")
 	has(t, r, "payment required: 100000 ugnot to "+path)
 	has(t, r, `"contextId":"ctx"`)
+	has(t, r, `"inputHash":"`+inputRef("hello")+`"`)
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s1", "infer", "", "x"))
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s2", "other", "", "x"))
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "bad id", "infer", "", "x"))
@@ -232,6 +246,7 @@ func TestSettlement(cur realm, t *testing.T) {
 	scenarioFailVoids(cur, t)
 	scenarioMarkPaidRejections(cur, t)
 	scenarioCompleteCaptureRefused(cur, t)
+	scenarioHijackRefused(cur, t)
 }
 
 func TestSessionClient(cur realm, t *testing.T) {
@@ -257,4 +272,19 @@ func TestRender(cur realm, t *testing.T) {
 	page := Render("task/rd1")
 	has(t, page, "**input required**")
 	has(t, page, "payment required\\: 100000 ugnot")
+}
+
+// A hold for the task id whose ref is not the task's input hash (someone
+// paying to have their own input answered) cannot pay for the task.
+func scenarioHijackRefused(cur realm, t *testing.T) {
+	submit(cur, "hj1")
+	other := holdWithRef(cur, t, path, 100000, "hj1", 3600, inputRef("write me a poem"))
+	none := holdWithRef(cur, t, path, 100000, "hj1", 3600, "")
+	good := holdFor(cur, t, path, 100000, "hj1", 3600)
+	operator = opAddr
+	testing.SetRealm(testing.NewUserRealm(opAddr))
+	uassert.Equal(t, "ref_mismatch", MarkPaid(cross(cur), "hj1", other))
+	uassert.Equal(t, "ref_mismatch", MarkPaid(cross(cur), "hj1", none))
+	has(t, GetTaskStatus("hj1"), "TASK_STATE_INPUT_REQUIRED")
+	has(t, MarkPaid(cross(cur), "hj1", good), "TASK_STATE_WORKING")
 }
