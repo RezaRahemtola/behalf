@@ -43,10 +43,18 @@ func TestCandidates(t *testing.T) {
 type fakeChain struct {
 	now   time.Time
 	holds map[string]Hold
+	tasks map[string]string // task id -> state
 	calls []string
 }
 
 func (f *fakeChain) QEvalRaw(_ context.Context, pkg, expr string) (string, error) {
+	if arg, ok := strings.CutPrefix(expr, "GetTaskStatus("); ok {
+		id, err := strconv.Unquote(strings.TrimSuffix(arg, ")"))
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("(%q string)\n", `{"id":"`+id+`","status":{"state":"`+f.tasks[id]+`"}}`), nil
+	}
 	id, err := strconv.Unquote(strings.TrimSuffix(strings.TrimPrefix(expr, "HoldInfo("), ")"))
 	if err != nil {
 		return "", err
@@ -56,13 +64,17 @@ func (f *fakeChain) QEvalRaw(_ context.Context, pkg, expr string) (string, error
 		return "(0 uint64)\n(\"\" string)\n(0 int64)\n(\"\" string)\n(\"\" string)\n(0 int64)\n(false bool)\n", nil
 	}
 	return fmt.Sprintf("(%d uint64)\n(%q string)\n(%d int64)\n(%q string)\n(%q string)\n(%d int64)\n(true bool)\n",
-		h.Grant, h.Payee, h.Amount, "pid", h.State, h.Deadline), nil
+		h.Grant, h.Payee, h.Amount, id[strings.Index(id, "/")+1:], h.State, h.Deadline), nil
 }
 
 func (f *fakeChain) BlockTime(context.Context) (time.Time, error) { return f.now, nil }
 
 func (f *fakeChain) Call(_ context.Context, _ chain.Signer, pkg, fn string, args ...string) (string, string, error) {
 	f.calls = append(f.calls, fn+" "+args[0])
+	if fn == "Fail" {
+		f.tasks[args[0]] = "TASK_STATE_FAILED"
+		return `{"status":{"state":"TASK_STATE_FAILED"}}`, "tx-fail", nil
+	}
 	h := f.holds[args[0]]
 	if h.State != "held" || f.now.Unix() < h.Deadline {
 		return "bad_state", "tx-" + args[0], nil
@@ -111,5 +123,40 @@ func TestSweep(t *testing.T) {
 	res, _ = Sweep(context.Background(), f, chain.Signer{}, "esc", ids, 2, false)
 	if got := actions(res); got != "1/a=skipped 1/b=skipped 1/c=skipped 1/gone=skipped 2/d=skipped 2/e=reclaimed" {
 		t.Fatalf("second sweep: %s", got)
+	}
+}
+
+// A WORKING inference task whose reclaimed hold was its only one is failed;
+// one with another hold still held, a finished one and other payees' holds
+// are left alone.
+func TestFailStranded(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	const realm = "gno.land/r/x/agents/inference/v0"
+	past := now.Unix() - 10
+	f := &fakeChain{now: now, holds: map[string]Hold{
+		"1/t1": {Grant: 1, Payee: realm, State: "held", Deadline: past},
+		"1/t2": {Grant: 1, Payee: realm, State: "held", Deadline: past},
+		"2/t2": {Grant: 2, Payee: realm, State: "held", Deadline: now.Unix() + 3600},
+		"1/t3": {Grant: 1, Payee: realm, State: "held", Deadline: past},
+		"1/t4": {Grant: 1, Payee: "g1other", State: "held", Deadline: past},
+	}, tasks: map[string]string{
+		"t1": "TASK_STATE_WORKING", "t2": "TASK_STATE_WORKING", "t3": "TASK_STATE_COMPLETED", "t4": "TASK_STATE_WORKING",
+	}}
+	var evs []events.Event
+	for _, id := range []string{"1/t1", "1/t2", "2/t2", "1/t3", "1/t4"} {
+		evs = append(evs, ev("HoldAuthorized", id))
+	}
+	ids := Candidates(evs)
+	dry, _ := Sweep(context.Background(), f, chain.Signer{}, "esc", ids, 10, true)
+	if got := FailStranded(context.Background(), f, chain.Signer{}, "esc", realm, evs, dry, true); len(got) != 1 || got[0].ID != "t1" || got[0].Action != "would-fail-task" {
+		t.Fatalf("dry run %+v", got)
+	}
+	res, _ := Sweep(context.Background(), f, chain.Signer{}, "esc", ids, 10, false)
+	got := FailStranded(context.Background(), f, chain.Signer{}, "esc", realm, evs, res, false)
+	if len(got) != 1 || got[0].ID != "t1" || got[0].Action != "task-failed" {
+		t.Fatalf("failed %+v", got)
+	}
+	if f.tasks["t1"] != "TASK_STATE_FAILED" || f.tasks["t2"] != "TASK_STATE_WORKING" || f.tasks["t4"] != "TASK_STATE_WORKING" {
+		t.Fatalf("tasks %v; calls %v", f.tasks, f.calls)
 	}
 }

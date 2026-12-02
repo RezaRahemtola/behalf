@@ -426,6 +426,16 @@ func reclaimCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if ic := cfg.Inference; ic != nil {
+		var op chain.Signer
+		if !*dry {
+			if op, err = cfg.signer(ic.Operator); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 2
+			}
+		}
+		res = append(res, reclaim.FailStranded(ctx, c, op, cfg.Escrow, cfg.agentRealm(ic.Agent), evs, res, *dry)...)
+	}
 	failed := 0
 	for _, r := range res {
 		line := fmt.Sprintf("%-13s %s", r.Action, r.ID)

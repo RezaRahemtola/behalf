@@ -566,6 +566,13 @@ func TestPaidInferenceCrashReclaim(t *testing.T) {
 	if held := grantField(t, ctx, e, gid, "held"); held != 0 {
 		t.Fatalf("held %d after reclaim", held)
 	}
+	// The same run fails the task the crash left WORKING.
+	if !regexp.MustCompile(`task-failed\s+`+regexp.QuoteMeta(string(task.ID))).MatchString(out) {
+		t.Fatalf("reclaim output:\n%s%s", out, errOut)
+	}
+	if s := taskState(t, ctx, e, string(task.ID)); s != "TASK_STATE_FAILED" {
+		t.Fatalf("task %s after reclaim", s)
+	}
 }
 
 // A client without x402 (a gnomcp session) submits the task and places the

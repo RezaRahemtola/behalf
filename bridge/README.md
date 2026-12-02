@@ -168,7 +168,10 @@ owner's own hold then stays held until its deadline, reclaimable.
 
 **Crash.** If behalfd dies between the hold and `Complete`, the hold stays
 `held` (the task `WORKING`) until its deadline; then `behalfd reclaim` (or
-anyone) returns it to the grant. Two holds for one task (two grants paying at
+anyone) returns it to the grant. With an `inference` section, `behalfd
+reclaim` then has the operator `Fail` each task it stranded that way: a
+`WORKING` task whose reclaimed hold paid it, while no other hold for it seen
+in the lookback is still held. Two holds for one task (two grants paying at
 once) leave the second unlinked, likewise reclaimable after its deadline.
 
 ## Running locally

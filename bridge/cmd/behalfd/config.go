@@ -411,6 +411,16 @@ func (c *config) validateInference() error {
 	return nil
 }
 
+// agentRealm is the realm of the named agent, "" when none.
+func (c *config) agentRealm(name string) string {
+	for _, a := range c.Agents {
+		if a.Name == name {
+			return a.Realm
+		}
+	}
+	return ""
+}
+
 // payURL is the paid endpoint of agent, or "" when it has none.
 func (c *config) payURL(agent string) string {
 	if c.Inference == nil || c.Inference.Agent != agent {
@@ -440,12 +450,7 @@ func (c *config) receiptPub() (string, error) {
 // are the caller's.
 func (c *config) inferConfig() (infer.Config, error) {
 	ic := c.Inference
-	var realm string
-	for _, a := range c.Agents {
-		if a.Name == ic.Agent {
-			realm = a.Realm
-		}
-	}
+	realm := c.agentRealm(ic.Agent)
 	op, err := c.signer(ic.Operator)
 	if err != nil {
 		return infer.Config{}, fmt.Errorf("inference.operator: %w", err)
