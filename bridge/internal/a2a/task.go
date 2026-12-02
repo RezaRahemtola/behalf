@@ -263,7 +263,8 @@ func (c *chainTask) toTask(realm string, history []*sdk.Message, pay *payInfo) *
 			Timestamp: parseTime(c.Status.Timestamp),
 		},
 	}
-	pay.decorate(t.Status.Message)
+	inputHash, _ := t.Metadata["gno"].(map[string]any)["inputHash"].(string)
+	pay.decorate(t.Status.Message, inputHash)
 	return t
 }
 
@@ -365,8 +366,10 @@ type payInfo struct {
 }
 
 // decorate adds the a2a-x402 payment-required metadata to an agent message
-// whose text is the realm's payment request.
-func (p *payInfo) decorate(m *sdk.Message) {
+// whose text is the realm's payment request. extra.ref is the task's input
+// hash, which the paying hold's ref must equal; the 402 at resource carries
+// the binding offer.
+func (p *payInfo) decorate(m *sdk.Message, inputHash string) {
 	if p == nil || m == nil || len(m.Parts) != 1 {
 		return
 	}
@@ -400,6 +403,7 @@ func (p *payInfo) decorate(m *sdk.Message) {
 					"escrow":              p.Escrow,
 					"func":                "Authorize",
 					"paymentId":           string(m.TaskID),
+					"ref":                 inputHash,
 				},
 			}},
 		},

@@ -208,6 +208,13 @@ func TestPaymentRequiredMetadata(t *testing.T) {
 		acc["network"] != "gno:dev" || extra["paymentId"] != "t9" || extra["escrow"] != "gno.land/r/test/behalf/v0" {
 		t.Fatalf("accepts %v", acc)
 	}
+	if extra["ref"] != "" {
+		t.Fatalf("ref %v without an input hash", extra["ref"])
+	}
+	hashed := strings.Replace(js, `"inputHash":""`, `"inputHash":"ab12"`, 1)
+	if r := mustParse(t, hashed).toTask(testRealm, nil, pay).Status.Message.Metadata["x402.payment.required"].(map[string]any)["accepts"].([]any)[0].(map[string]any)["extra"].(map[string]any)["ref"]; r != "ab12" {
+		t.Fatalf("ref %v", r)
+	}
 	if acc["resource"] != "http://bridge/agents/inference" || extra["escrowRealm"] != "gno.land/r/test/behalf/v0" ||
 		extra["operatorType"] != "custom" || extra["captureMode"] != "deferred" {
 		t.Fatalf("accepts %v", acc)
