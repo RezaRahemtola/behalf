@@ -434,7 +434,7 @@ func reclaimCmd(args []string, stdout, stderr io.Writer) int {
 				return 2
 			}
 		}
-		res = append(res, reclaim.FailStranded(ctx, c, op, cfg.Escrow, cfg.agentRealm(ic.Agent), evs, res, *dry)...)
+		res = append(res, reclaim.FailStranded(ctx, c, op, cfg.agentRealm(ic.Agent), res, *dry)...)
 	}
 	failed := 0
 	for _, r := range res {

@@ -170,8 +170,7 @@ owner's own hold then stays held until its deadline, reclaimable.
 `held` (the task `WORKING`) until its deadline; then `behalfd reclaim` (or
 anyone) returns it to the grant. With an `inference` section, `behalfd
 reclaim` then has the operator `Fail` each task it stranded that way: a
-`WORKING` task whose reclaimed hold paid it, while no other hold for it seen
-in the lookback is still held. Two holds for one task (two grants paying at
+`WORKING` task whose linked hold (the realm's `TaskHold`) it just reclaimed. Two holds for one task (two grants paying at
 once) leave the second unlinked, likewise reclaimable after its deadline.
 
 ## Running locally
