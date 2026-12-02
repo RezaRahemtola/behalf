@@ -292,6 +292,19 @@ func TestSendGetListPerTransport(t *testing.T) {
 	}
 }
 
+func TestTaskInput(t *testing.T) {
+	ts := newTestServer(t, newFakeChain(), nil)
+	task := send(t, ts.client(t, "echo", sdk.TransportProtocolJSONRPC), "hello")
+	if in, ok := ts.srv.TaskInput("echo", string(task.ID)); !ok || in != "hello" {
+		t.Fatalf("TaskInput %q %v", in, ok)
+	}
+	for _, c := range [][2]string{{"names", string(task.ID)}, {"echo", "nope"}, {"nope", string(task.ID)}} {
+		if _, ok := ts.srv.TaskInput(c[0], c[1]); ok {
+			t.Fatalf("TaskInput%v found", c)
+		}
+	}
+}
+
 func TestAuthRequired(t *testing.T) {
 	ts := newTestServer(t, newFakeChain(), nil, func(c *Config) { c.RateLimit = RateLimit{PerSecond: 1, Burst: 2} })
 	base := ts.srv.URL("echo")

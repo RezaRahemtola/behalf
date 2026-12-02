@@ -7,7 +7,8 @@
   page and the backup Web Push channel.
 - `session create|list|revoke|size`: the session keys external agents sign with.
 - `reclaim`: returns expired held payments to their grant vaults.
-- `verify-card`, `vapid-keygen`.
+- the paid inference service at `/pay/<agent>/<task>` (x402 `auth-capture`).
+- `verify-card`, `vapid-keygen`, `receipt-keygen`.
 
 Everything reads one JSON config file. Two examples (no secrets) load in the
 unit tests: [`behalfd.local.example.json`](behalfd.local.example.json) for the
@@ -51,6 +52,7 @@ every Behalf realm), an expiry and a lifetime `SpendLimit`.
 ```sh
 behalfd session size -authorizes 20 -approvals 5 -calls 20     # just the number
 behalfd session create -config behalfd.json -name demo-agent -authorizes 20 -approvals 5 -ttl 168h
+behalfd session create -config behalfd.json -name x402-payer -authorize-gas-fee 50000 -authorizes 10 -approvals 2 -calls 0
 behalfd session list   -config behalfd.json
 behalfd session revoke -config behalfd.json -name demo-agent   # or -address g1…
 ```
@@ -60,9 +62,15 @@ behalfd session revoke -config behalfd.json -name demo-agent   # or -address g1�
   add, and never prints the key.
 - **SpendLimit sizing.** Storage deposits count against SpendUsed and are never
   re-credited, so the limit is
-  `(authorizes × (0.35 GNOT + fee) + approvals × (0.33 GNOT + fee) + calls × (call-bytes × 100 ugnot + fee)) × (1 + margin)`,
-  with the fee from `gas.fee` (spec §5.4, §6c). Defaults: 2000 bytes per other
-  call, 20 % margin. `-spend-limit <ugnot>` overrides it.
+  `(authorizes × (0.36 GNOT + auth fee) + approvals × (0.41 GNOT + auth fee) + calls × (call-bytes × 100 ugnot + fee)) × (1 + margin)`,
+  with the fee from `gas.fee` (spec §5.4, §6c). The storage figures are
+  measured on the local stack, rounded up (an Authorize locked ~354k ugnot on
+  a fresh grant, an approval request ~400k). The auth fee is `gas.fee`, or
+  `-authorize-gas-fee` when another client signs the Authorize: for an x402
+  payer that is the TypeScript client's fee, `2 × gasWanted × gas price`
+  (`50000` for `gasWanted` 25M at 1ugnot/1000gas, gnodev and onyx-1).
+  Defaults: 2000 bytes per other call, 20 % margin. `-spend-limit <ugnot>`
+  overrides it.
 - **At most 16 sessions per account, expired ones included.** `create` reads the
   account's sessions on chain first and refuses the 17th with the list of
   `behalfd session revoke -address …` commands to run, expired sessions first.
@@ -87,14 +95,81 @@ block time) and sends at most `-max` `Reclaim` txs. Exit status 1 if any
 failed. Run it from cron if you want a sweeper; holds older than the lookback
 are not seen.
 
+## Paid inference service
+
+With an `inference` section, `serve` also runs the paid inference service for
+one paid realm agent (spec §5.3.6): an HTTP endpoint behind x402
+`auth-capture` (the gnolang/x402 fork, `server/authcapture`), settling through
+the fork's facilitator with r/behalf as the escrow realm.
+
+```json
+"inference": {
+  "agent": "inference",
+  "operator": "operator",
+  "facilitator": "http://127.0.0.1:8402",
+  "receiptKeyFile": "keys/receipt.key",
+  "secretFile": "secrets/x402-offer.secret",
+  "holdWindow": "1h",
+  "llm": {"baseURL": "https://api.openai.com/v1", "model": "gpt-4o-mini",
+          "apiKeyEnv": "OPENAI_API_KEY", "maxTokens": 256, "timeout": "2m"}
+}
+```
+
+| Field | |
+|---|---|
+| `agent` | a configured `paid` realm agent (default `inference`) |
+| `operator` | signer of the realm's operator (the deployer, or the key `SetOperator` named): it signs `MarkPaid`, `Complete`, `Fail` |
+| `facilitator` | the fork's `gnofacilitator`, started with `-escrow-realm <escrow> -approval-url <baseURL>` |
+| `receiptKeyFile` | ed25519 key signing every answer: `behalfd receipt-keygen -out keys/receipt.key` (0600, prints the public key) |
+| `secretFile` | optional offer HMAC key (≥ 32 bytes, 0600); unset, offers do not survive a restart |
+| `holdWindow` | capture deadline after the offer (default 1h); must exceed the realm's 60 s `MarkPaid` margin plus the LLM's time |
+| `llm` | any OpenAI-compatible `/chat/completions`; the key from `apiKeyEnv` or `apiKeyFile` (0600), never in the config |
+
+The paid agent's INPUT_REQUIRED status carries a2a-x402 `payment-required`
+metadata whose `resource` is `<baseURL>/pay/<agent>/<task>`. Paying a task:
+
+1. `POST /pay/<agent>/<task>` answers 402 with the offer: the realm's price to
+   the realm, `paymentId` = the task id, a capture deadline bound to it by the
+   seller's MAC (`extra.offerMac`). A task not waiting for payment, or whose
+   input this bridge does not hold (submitted elsewhere, or before a restart),
+   is refused before any payment (409).
+2. The client signs r/behalf `Authorize` for the offer (the fork's TypeScript
+   client `@gnolang/x402/auth-capture/client`, secp256k1 session key, escrow
+   allowlist = r/behalf) and posts it again. The facilitator places the hold.
+3. The operator links it (`MarkPaid(task, hold)`), the LLM answers the task's
+   A2A input, the answer is signed (ed25519 over the domain, task, hold and
+   sha256 of the answer) and `Complete(task, receipt, uri)` stores the receipt
+   as the artifact's hash, captures the hold and forwards it to the operator.
+   The answer is the artifact (`data:text/plain,…`, or
+   `GET /pay/<agent>/<task>/result` when over the realm's 512 bytes). The 200
+   body is `{task, output, receipt, hold, payer, authorizeTx}`; the A2A task
+   completes through the usual events, with `metadata.gno.receipt` on its
+   artifact.
+4. An LLM failure calls `Fail`: the realm voids the hold and the grant has its
+   budget back (502). A payment above the grant's `approve_above` is refused
+   with `invalid_auth_capture_gno_approval_required` and
+   `extra.approvalUrl` = `<baseURL>/a/<grant>/<task>`; once approved, the same
+   offer paid again is served.
+
+A client that placed the hold with its own `Authorize` (a gnomcp session, no
+x402) asks for it with `POST /pay/<agent>/<task>?hold=<root>/<task>`, body
+`{"input": "..."}` when the task was not submitted through this bridge;
+`MarkPaid` refuses a hold that is not that task's.
+
+**Crash.** If behalfd dies between the hold and `Complete`, the hold stays
+`held` (the task `WORKING`) until its deadline; then `behalfd reclaim` (or
+anyone) returns it to the grant. Two holds for one task (two grants paying at
+once) leave the second unlinked, likewise reclaimable after its deadline.
+
 ## Running locally
 
 ```sh
 make dev          # gnodev only, for the realms (gnoweb on 127.0.0.1:8888)
-make e2e-up       # gnodev + tx-indexer + dev seed, in the background
+make e2e-up       # gnodev + tx-indexer + x402 facilitator + dev seed, in the background
 make e2e          # fresh stack, bridge e2e tests, teardown
 make bridge       # .cache/bin/behalfd
-make demo-e2e     # stack + behalfd + the stock ADK and a2a-python clients
+make facilitator  # .cache/bin/gnofacilitator, the fork version bridge/go.mod pins
+make demo-e2e     # stack + behalfd + the stock ADK, a2a-python and x402 clients
 ```
 
 `behalfd serve` on the running stack with your own session key:
@@ -109,7 +184,15 @@ export BEHALF_TOKEN=$(openssl rand -hex 24)
 
 The local example signs session creation and reclaims with gnodev's `test1`
 (`.cache/dev-keys/test1.mnemonic`, written by the dev seed). A grant must name
-the session key as its agent before that key can `Authorize` on it.
+the session key as its agent before that key can `Authorize` on it. Its
+`inference` section expects `behalfd receipt-keygen -out keys/receipt.key` and
+an LLM on `127.0.0.1:8091` (`scripts/fake-llm.py` answers deterministically).
+
+The e2e stack's facilitator listens on `127.0.0.1:8402` and sends approvers to
+`http://127.0.0.1:8090`. `scripts/demo.sh adk` pays the inference task with
+the TypeScript client (`clients/x402-pay`, node ≥ 22; `npm ci` there installs
+the fork's client from GitHub and builds it), as an `x402-payer` session made
+by `behalfd session create -authorize-gas-fee 50000`.
 
 ## Running against onyx
 
@@ -168,6 +251,9 @@ Deploy (contracts are immutable once deployed: review first):
   bearer token was presented. A compromised bridge host is a compromised agent
   key, bounded by the grant's rules and the session's `SpendLimit` and expiry.
   Plain (non-session) keys for clients are refused off chain `dev`/`tck`.
+- **The paid service holds the realm operator's key** and an ed25519 receipt
+  key. Every paid request gets an LLM call only after its hold is linked.
+  The prompt is the A2A input this bridge recorded, not the paying request's.
 - **One signer process per key.** Do not also use a session key from `gnokey`,
   gnomcp or a second bridge: concurrent txs race on the account sequence.
 - **`sessions.master` must be the grant owner's account**: sessions are

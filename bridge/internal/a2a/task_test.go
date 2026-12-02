@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -205,10 +206,37 @@ func TestPaymentRequiredMetadata(t *testing.T) {
 		acc["network"] != "gno:dev" || extra["paymentId"] != "t9" || extra["escrow"] != "gno.land/r/test/behalf/v0" {
 		t.Fatalf("accepts %v", acc)
 	}
+	if acc["resource"] != "http://bridge/agents/inference" || extra["escrowRealm"] != "gno.land/r/test/behalf/v0" ||
+		extra["operatorType"] != "custom" || extra["captureMode"] != "deferred" {
+		t.Fatalf("accepts %v", acc)
+	}
+	pay.PayURL = "http://bridge/pay/inference"
+	paid := mustParse(t, js).toTask(testRealm, nil, pay)
+	acc = paid.Status.Message.Metadata["x402.payment.required"].(map[string]any)["accepts"].([]any)[0].(map[string]any)
+	if acc["resource"] != "http://bridge/pay/inference/t9" {
+		t.Fatalf("resource %v", acc["resource"])
+	}
 	// Other agents' input requests are not payments.
 	plain := mustParse(t, realmJSON("t8", "c8", "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED")).toTask(testRealm, nil, pay)
 	if plain.Status.Message.Metadata != nil {
 		t.Fatalf("plain input request decorated: %v", plain.Status.Message.Metadata)
+	}
+}
+
+// A delivery receipt recorded as the artifact's hash is exposed as
+// metadata.gno.receipt, with the plain hash beside it.
+func TestArtifactReceipt(t *testing.T) {
+	receipt := `{"v":1,"task":"t9","hold":"1/t9","sha256":"ab12","key":"k","sig":"s"}`
+	js := realmJSON("t9", "c9", "the answer", "TASK_STATE_SUBMITTED", "TASK_STATE_WORKING", "TASK_STATE_COMPLETED")
+	js = strings.Replace(js, `"metadata":{"hash":"abc"}`, `"metadata":{"hash":`+strconv.Quote(receipt)+`}`, 1)
+	g := mustParse(t, js).toTask(testRealm, nil, nil).Artifacts[0].Metadata["gno"].(map[string]any)
+	r, _ := g["receipt"].(map[string]any)
+	if g["hash"] != "sha256:ab12" || r["sig"] != "s" || r["hold"] != "1/t9" {
+		t.Fatalf("artifact metadata %v", g)
+	}
+	plain := mustParse(t, realmJSON("t8", "c8", "x", "TASK_STATE_SUBMITTED", "TASK_STATE_COMPLETED")).toTask(testRealm, nil, nil)
+	if g := plain.Artifacts[0].Metadata["gno"].(map[string]any); g["hash"] != "abc" || g["receipt"] != nil {
+		t.Fatalf("plain artifact metadata %v", g)
 	}
 }
 

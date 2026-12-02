@@ -23,5 +23,11 @@
   ],
   "sessions": {"master": "test1", "dir": "sessions"},
   "reclaim": {"signer": "test1", "lookback": 5000, "max": 20},
-  "web": {"gnoweb": "http://127.0.0.1:8888"}
+  "web": {"gnoweb": "http://127.0.0.1:8888"},
+  "inference": {
+    "operator": "test1",
+    "facilitator": "http://127.0.0.1:8402",
+    "receiptKeyFile": "keys/receipt.key",
+    "llm": {"baseURL": "http://127.0.0.1:8091/v1", "model": "fake"}
+  }
 }

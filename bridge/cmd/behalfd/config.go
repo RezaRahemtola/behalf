@@ -13,9 +13,11 @@ import (
 
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/keys"
+	x402http "github.com/x402-foundation/x402/go/v2/http"
 
 	"behalf/bridge/internal/a2a"
 	"behalf/bridge/internal/chain"
+	"behalf/bridge/internal/infer"
 	"behalf/bridge/internal/session"
 	"behalf/bridge/internal/web"
 	"behalf/bridge/internal/webpush"
@@ -71,8 +73,28 @@ type config struct {
 	Agents  []agentConfig           `json:"agents"`
 
 	Web *webConfig `json:"web"`
+	// Inference enables the paid inference service at /pay/<agent>/<task>.
+	Inference *inferenceConfig `json:"inference"`
 
 	dir string
+}
+
+// inferenceConfig is the paid inference service of one paid realm agent.
+type inferenceConfig struct {
+	Agent          string   `json:"agent"`          // paid realm agent; default "inference"
+	Operator       string   `json:"operator"`       // signer: the realm's operator
+	Facilitator    string   `json:"facilitator"`    // x402 facilitator base URL
+	ReceiptKeyFile string   `json:"receiptKeyFile"` // behalfd receipt-keygen (mode 0600)
+	SecretFile     string   `json:"secretFile"`     // offer HMAC key, >= 32 bytes; empty draws one per start
+	HoldWindow     duration `json:"holdWindow"`     // default 1h
+	LLM            struct {
+		BaseURL    string   `json:"baseURL"` // OpenAI-compatible, e.g. https://api.openai.com/v1
+		Model      string   `json:"model"`
+		APIKeyEnv  string   `json:"apiKeyEnv"`
+		APIKeyFile string   `json:"apiKeyFile"` // mode 0600
+		MaxTokens  int      `json:"maxTokens"`
+		Timeout    duration `json:"timeout"` // default 2m
+	} `json:"llm"`
 }
 
 // webConfig enables the approval and notification pages (needs escrow).
@@ -323,6 +345,9 @@ func (c *config) validate() error {
 			return fmt.Errorf("%s: signer %q not configured", ref.field, ref.name)
 		}
 	}
+	if err := c.validateInference(); err != nil {
+		return err
+	}
 	if c.BaseURL == "" {
 		c.BaseURL = "http://" + c.Listen
 	}
@@ -336,6 +361,105 @@ func (c *config) validate() error {
 		c.Reclaim.Max = 20
 	}
 	return nil
+}
+
+func (c *config) validateInference() error {
+	ic := c.Inference
+	if ic == nil {
+		return nil
+	}
+	if ic.Agent == "" {
+		ic.Agent = "inference"
+	}
+	var agent *agentConfig
+	for i := range c.Agents {
+		if c.Agents[i].Name == ic.Agent {
+			agent = &c.Agents[i]
+		}
+	}
+	switch {
+	case agent == nil || agent.Kind != a2a.KindRealm || !agent.Paid:
+		return fmt.Errorf("inference.agent %q: want a configured paid realm agent", ic.Agent)
+	case ic.Operator == "":
+		return fmt.Errorf("inference.operator: set the signer of the realm's operator")
+	case ic.Facilitator == "" || ic.ReceiptKeyFile == "":
+		return fmt.Errorf("inference: facilitator and receiptKeyFile are required")
+	case ic.LLM.BaseURL == "" || ic.LLM.Model == "":
+		return fmt.Errorf("inference.llm: baseURL and model are required")
+	case ic.LLM.APIKeyEnv != "" && ic.LLM.APIKeyFile != "":
+		return fmt.Errorf("inference.llm: set at most one of apiKeyEnv and apiKeyFile")
+	case ic.HoldWindow < 0 || ic.LLM.Timeout < 0 || ic.LLM.MaxTokens < 0:
+		return fmt.Errorf("inference: holdWindow, llm.timeout and llm.maxTokens must not be negative")
+	}
+	if _, ok := c.Signers[ic.Operator]; !ok {
+		return fmt.Errorf("inference.operator: signer %q not configured", ic.Operator)
+	}
+	return nil
+}
+
+// payURL is the paid endpoint of agent, or "" when it has none.
+func (c *config) payURL(agent string) string {
+	if c.Inference == nil || c.Inference.Agent != agent {
+		return ""
+	}
+	return strings.TrimSuffix(c.BaseURL, "/") + "/pay/" + agent
+}
+
+// inferConfig reads the inference service's keys; Chain, Inputs and Logger
+// are the caller's.
+func (c *config) inferConfig() (infer.Config, error) {
+	ic := c.Inference
+	var realm string
+	for _, a := range c.Agents {
+		if a.Name == ic.Agent {
+			realm = a.Realm
+		}
+	}
+	op, err := c.signer(ic.Operator)
+	if err != nil {
+		return infer.Config{}, fmt.Errorf("inference.operator: %w", err)
+	}
+	bz, err := session.ReadSecretFile(c.path(ic.ReceiptKeyFile))
+	if err != nil {
+		return infer.Config{}, fmt.Errorf("inference.receiptKeyFile: %w", err)
+	}
+	key, err := infer.ParseKey(string(bz))
+	if err != nil {
+		return infer.Config{}, fmt.Errorf("inference.receiptKeyFile: %w", err)
+	}
+	var secret []byte
+	if ic.SecretFile != "" {
+		if secret, err = session.ReadSecretFile(c.path(ic.SecretFile)); err != nil {
+			return infer.Config{}, fmt.Errorf("inference.secretFile: %w", err)
+		}
+		if secret = []byte(strings.TrimSpace(string(secret))); len(secret) < 32 {
+			return infer.Config{}, fmt.Errorf("inference.secretFile: want at least 32 bytes")
+		}
+	}
+	apiKey := ""
+	switch {
+	case ic.LLM.APIKeyEnv != "":
+		apiKey = os.Getenv(ic.LLM.APIKeyEnv)
+		if apiKey == "" {
+			return infer.Config{}, fmt.Errorf("inference.llm: $%s is empty", ic.LLM.APIKeyEnv)
+		}
+	case ic.LLM.APIKeyFile != "":
+		bz, err := session.ReadSecretFile(c.path(ic.LLM.APIKeyFile))
+		if err != nil {
+			return infer.Config{}, fmt.Errorf("inference.llm.apiKeyFile: %w", err)
+		}
+		apiKey = strings.TrimSpace(string(bz))
+	}
+	opts := chain.TxOpts{GasFee: c.Gas.Fee, GasWanted: c.Gas.Wanted}
+	return infer.Config{
+		Agent: ic.Agent, Realm: realm, Escrow: c.Escrow, Network: "gno:" + c.ChainID,
+		Operator: op, TxOpts: opts, ReceiptKey: key,
+		LLM:         &infer.OpenAI{BaseURL: ic.LLM.BaseURL, Model: ic.LLM.Model, APIKey: apiKey, MaxTokens: ic.LLM.MaxTokens},
+		LLMTimeout:  time.Duration(ic.LLM.Timeout),
+		Facilitator: x402http.NewHTTPFacilitatorClient(&x402http.FacilitatorConfig{URL: ic.Facilitator}),
+		HoldWindow:  time.Duration(ic.HoldWindow), Secret: secret,
+		ResultURL: c.payURL(ic.Agent),
+	}, nil
 }
 
 // devNamespace is gnodev's test1 account, the local deployer.
@@ -437,7 +561,8 @@ func (c *config) serverConfig() (a2a.Config, error) {
 		out.Clients = append(out.Clients, a2a.ClientConfig{Name: cc.Name, TokenHash: h, Signer: s})
 	}
 	for _, ac := range c.Agents {
-		out.Agents = append(out.Agents, a2a.AgentConfig{Name: ac.Name, Realm: ac.Realm, Kind: ac.Kind, Paid: ac.Paid, TCK: ac.TCK})
+		out.Agents = append(out.Agents, a2a.AgentConfig{Name: ac.Name, Realm: ac.Realm, Kind: ac.Kind, Paid: ac.Paid, TCK: ac.TCK,
+			PayURL: c.payURL(ac.Name)})
 	}
 	return out, nil
 }

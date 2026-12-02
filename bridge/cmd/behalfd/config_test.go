@@ -1,10 +1,15 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"behalf/bridge/internal/infer"
 )
 
 func TestRateLimitBurstDefault(t *testing.T) {
@@ -138,14 +143,14 @@ func TestExampleConfigs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ChainID != "onyx-1" || c.Namespace != deployer || c.Escrow != "gno.land/r/"+deployer+"/behalf/v0" || c.Web == nil {
+	if c.ChainID != "onyx-1" || c.Namespace != deployer || c.Escrow != "gno.land/r/"+deployer+"/behalf/v0" || c.Web == nil || c.payURL("inference") != "https://behalf.example.org/pay/inference" {
 		t.Fatalf("onyx: %+v", c)
 	}
 	c, err = loadConfig("../../behalfd.local.example.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ChainID != "dev" || c.Namespace != ns || strings.Contains(c.Escrow, "{ns}") || c.Web == nil {
+	if c.ChainID != "dev" || c.Namespace != ns || strings.Contains(c.Escrow, "{ns}") || c.Web == nil || c.Inference == nil {
 		t.Fatalf("local: %+v", c)
 	}
 }
@@ -200,5 +205,62 @@ func TestPlainKeyClientSignerRefused(t *testing.T) {
 		if tc.err != (err != nil) || tc.err && !strings.Contains(err.Error(), "plain key") {
 			t.Errorf("%+v: %v", tc, err)
 		}
+	}
+}
+
+func TestInferenceConfig(t *testing.T) {
+	dir := t.TempDir()
+	var out, errb strings.Builder
+	if code := receiptKeygen([]string{"-out", filepath.Join(dir, "receipt.key")}, &out, &errb); code != 0 {
+		t.Fatalf("keygen %d: %s", code, errb.String())
+	}
+	if code := receiptKeygen([]string{"-out", filepath.Join(dir, "receipt.key")}, &out, &errb); code == 0 {
+		t.Fatal("keygen overwrote an existing file")
+	}
+	os.WriteFile(filepath.Join(dir, "op.mnemonic"), []byte("source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "llm.key"), []byte("sk-test\n"), 0o600)
+	cfg := func(inference string) string {
+		return `{"listen":"127.0.0.1:1","rpc":"r","chainId":"dev","escrow":"gno.land/r/x/behalf/v0",
+			"signers":{"op":{"mnemonicFile":"op.mnemonic"}},"clients":[{"name":"c","signer":"op","tokenEnv":"T"}],
+			"agents":[{"name":"inference","realm":"gno.land/r/x/agents/inference/v0","paid":true},{"name":"echo","realm":"gno.land/r/x/echo"}],
+			"inference":` + inference + `}`
+	}
+	good := `{"operator":"op","facilitator":"http://127.0.0.1:8402","receiptKeyFile":"receipt.key","holdWindow":"30m",
+		"llm":{"baseURL":"http://llm/v1","model":"m","apiKeyFile":"llm.key"}}`
+	p := filepath.Join(dir, "c.json")
+	os.WriteFile(p, []byte(cfg(good)), 0o600)
+	c, err := loadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ic, err := c.inferConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	llm := ic.LLM.(*infer.OpenAI)
+	if ic.Agent != "inference" || ic.Realm != "gno.land/r/x/agents/inference/v0" || ic.Network != "gno:dev" ||
+		llm.APIKey != "sk-test" || ic.HoldWindow != 30*time.Minute || ic.ResultURL != "http://127.0.0.1:1/pay/inference" ||
+		!strings.Contains(out.String(), base64.StdEncoding.EncodeToString(ic.ReceiptKey.Public().(ed25519.PublicKey))) {
+		t.Fatalf("%+v", ic)
+	}
+	t.Setenv("T", "a-token-of-16-chars")
+	sc, err := c.serverConfig()
+	if err != nil || sc.Agents[0].PayURL != "http://127.0.0.1:1/pay/inference" || sc.Agents[1].PayURL != "" {
+		t.Fatalf("server config %+v %v", sc.Agents, err)
+	}
+	for _, bad := range []string{
+		`{"agent":"echo","operator":"op","facilitator":"f","receiptKeyFile":"r","llm":{"baseURL":"b","model":"m"}}`,
+		`{"operator":"nope","facilitator":"f","receiptKeyFile":"r","llm":{"baseURL":"b","model":"m"}}`,
+		`{"operator":"op","receiptKeyFile":"r","llm":{"baseURL":"b","model":"m"}}`,
+		`{"operator":"op","facilitator":"f","receiptKeyFile":"r","llm":{"model":"m"}}`,
+		`{"operator":"op","facilitator":"f","receiptKeyFile":"r","llm":{"baseURL":"b","model":"m","apiKeyEnv":"E","apiKeyFile":"k"}}`,
+	} {
+		if _, err := loadConfig(writeConfig(t, cfg(bad))); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	os.Chmod(filepath.Join(dir, "llm.key"), 0o644)
+	if _, err := c.inferConfig(); err == nil {
+		t.Fatal("world-readable api key file accepted")
 	}
 }

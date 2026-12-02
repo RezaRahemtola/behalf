@@ -226,11 +226,28 @@ func (c *Client) Broadcast(ctx context.Context, s Signer, o TxOpts, msgs ...std.
 	return bres.DeliverTx.Data, txHash, nil
 }
 
+// Sign signs msgs with s at its current account sequence and returns the
+// amino-encoded tx, for another party (an x402 facilitator) to broadcast.
+func (c *Client) Sign(s Signer, o TxOpts, msgs ...std.Msg) ([]byte, error) {
+	fee, err := std.ParseCoin(o.GasFee)
+	if err != nil {
+		return nil, fmt.Errorf("gas fee: %w", err)
+	}
+	tx := std.Tx{Msgs: msgs, Fee: std.NewFee(o.GasWanted, fee), Memo: o.Memo}
+	gc := &gnoclient.Client{Signer: s.gno(c.chainID), RPCClient: c.rpc}
+	signed, err := gc.SignTx(tx, 0, 0)
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
+	return amino.Marshal(signed)
+}
+
 // TxStatus is a committed tx.
 type TxStatus struct {
-	Height int64
-	Data   []byte
-	Err    *TxError // set when DeliverTx failed
+	Height  int64
+	Data    []byte
+	GasUsed int64
+	Err     *TxError // set when DeliverTx failed
 }
 
 // TxResult looks up a committed tx by base64 hash; (nil, nil) when the node
@@ -248,7 +265,7 @@ func (c *Client) TxResult(ctx context.Context, hash string) (*TxStatus, error) {
 		}
 		return nil, err
 	}
-	st := &TxStatus{Height: res.Height, Data: res.TxResult.Data}
+	st := &TxStatus{Height: res.Height, Data: res.TxResult.Data, GasUsed: res.TxResult.GasUsed}
 	if res.TxResult.IsErr() {
 		st.Err = &TxError{Hash: hash, Phase: "deliver", Log: res.TxResult.Log, Err: res.TxResult.Error}
 	}

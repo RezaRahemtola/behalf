@@ -211,11 +211,35 @@ func (c *chainTask) artifacts() []*sdk.Artifact {
 		}
 		if a.Metadata != nil {
 			art.Metadata["hash"] = a.Metadata["hash"]
+			if r, ok := receiptOf(a.Metadata["hash"]); ok {
+				art.Metadata["hash"] = "sha256:" + r["sha256"].(string)
+				art.Metadata["receipt"] = r
+			}
 		}
 		art.Metadata = map[string]any{"gno": art.Metadata}
 		out = append(out, art)
 	}
 	return out
+}
+
+// receiptOf reads a signed delivery receipt (infer.Receipt) recorded as an
+// artifact's hash.
+func receiptOf(v any) (map[string]any, bool) {
+	s, ok := v.(string)
+	if !ok || !strings.HasPrefix(s, "{") {
+		return nil, false
+	}
+	var r map[string]any
+	if json.Unmarshal([]byte(s), &r) != nil {
+		return nil, false
+	}
+	if _, ok := r["sha256"].(string); !ok {
+		return nil, false
+	}
+	if _, ok := r["sig"].(string); !ok {
+		return nil, false
+	}
+	return r, true
 }
 
 // toTask maps the chain task to A2A. history is the A2A message history the
@@ -330,6 +354,9 @@ type payInfo struct {
 	Network  string // "gno:<chain id>"
 	Escrow   string // Behalf realm path
 	Resource string // the agent's A2A URL
+	// PayURL, when set, is the x402 endpoint a task is paid at:
+	// PayURL + "/" + task id.
+	PayURL string
 }
 
 // decorate adds the a2a-x402 payment-required metadata to an agent message
@@ -342,6 +369,10 @@ func (p *payInfo) decorate(m *sdk.Message) {
 	if g == nil {
 		return
 	}
+	resource := p.Resource
+	if p.PayURL != "" {
+		resource = p.PayURL + "/" + string(m.TaskID)
+	}
 	m.Metadata = map[string]any{
 		"x402.payment.status": "payment-required",
 		"x402.payment.required": map[string]any{
@@ -352,12 +383,15 @@ func (p *payInfo) decorate(m *sdk.Message) {
 				"maxAmountRequired": g[1],
 				"asset":             "ugnot",
 				"payTo":             g[2],
-				"resource":          p.Resource,
+				"resource":          resource,
 				"description":       m.Parts[0].Text(),
 				"mimeType":          "text/plain",
 				"maxTimeoutSeconds": 86400,
 				"extra": map[string]any{
 					"assetTransferMethod": "realm-call",
+					"operatorType":        "custom",
+					"captureMode":         "deferred",
+					"escrowRealm":         p.Escrow,
 					"escrow":              p.Escrow,
 					"func":                "Authorize",
 					"paymentId":           string(m.TaskID),

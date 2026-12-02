@@ -39,5 +39,12 @@
     },
     "rateLimit": {"perSecond": 2, "burst": 10},
     "trustForwardedFor": true
+  },
+  "inference": {
+    "operator": "owner",
+    "facilitator": "http://127.0.0.1:8402",
+    "receiptKeyFile": "keys/receipt.key",
+    "secretFile": "secrets/x402-offer.secret",
+    "llm": {"baseURL": "https://api.openai.com/v1", "model": "gpt-4o-mini", "apiKeyEnv": "OPENAI_API_KEY", "maxTokens": 256}
   }
 }

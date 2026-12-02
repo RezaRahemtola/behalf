@@ -21,6 +21,7 @@ import (
 	"behalf/bridge/internal/a2a"
 	"behalf/bridge/internal/chain"
 	"behalf/bridge/internal/events"
+	"behalf/bridge/internal/infer"
 	"behalf/bridge/internal/web"
 	"behalf/bridge/internal/webpush"
 )
@@ -41,6 +42,8 @@ func main() {
 		os.Exit(verifyCard(os.Args[2:], os.Stdout, os.Stderr))
 	case "vapid-keygen":
 		os.Exit(vapidKeygen(os.Args[2:], os.Stdout, os.Stderr))
+	case "receipt-keygen":
+		os.Exit(receiptKeygen(os.Args[2:], os.Stdout, os.Stderr))
 	case "session":
 		os.Exit(sessionCmd(os.Args[2:], os.Stdout, os.Stderr))
 	case "reclaim":
@@ -57,6 +60,7 @@ func usage() {
   behalfd serve -config <file.json>
   behalfd verify-card [-rpc URL] [-card URL] <realm path>
   behalfd vapid-keygen -out <vapid.json>
+  behalfd receipt-keygen -out <receipt.key>
   behalfd session create -config <file> -name <agent> [-master <signer>] [-ttl 168h] [sizing flags]
   behalfd session list -config <file> [-master <signer> | -account <g1...>]
   behalfd session revoke -config <file> (-address <g1...> | -name <agent>) [-master <signer>]
@@ -118,6 +122,19 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 			return err
 		}
 		pages.Register(root)
+	}
+	if cfg.Inference != nil {
+		ic, err := cfg.inferConfig()
+		if err != nil {
+			return err
+		}
+		ic.Chain, ic.Inputs, ic.Logger = c, srv, log.With("service", "inference")
+		svc, err := infer.New(ic)
+		if err != nil {
+			return err
+		}
+		prefix := "/pay/" + ic.Agent
+		root.Handle(prefix+"/", http.StripPrefix(prefix, svc.Handler()))
 	}
 	root.Handle("/", srv.Handler())
 	ln, err := net.Listen("tcp", cfg.Listen)
@@ -205,6 +222,25 @@ func fetchCard(ctx context.Context, url string) (*sdk.AgentCard, error) {
 		return nil, fmt.Errorf("card %s: %w", url, err)
 	}
 	return &card, nil
+}
+
+// receiptKeygen writes a new ed25519 key for inference.receiptKeyFile; it
+// never overwrites a file, since receipts are verified against its public key.
+func receiptKeygen(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("receipt-keygen", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := fs.String("out", "", "file to create (mode 0600)")
+	if err := fs.Parse(args); err != nil || *out == "" || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: behalfd receipt-keygen -out <receipt.key>")
+		return 2
+	}
+	pub, err := infer.WriteKeyFile(*out)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "public key:", pub)
+	return 0
 }
 
 // vapidKeygen writes a new VAPID key pair for web.push.vapidFile; it never

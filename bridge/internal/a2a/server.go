@@ -39,6 +39,9 @@ type AgentConfig struct {
 	TxOpts chain.TxOpts
 	// Paid agents ask for payment in INPUT_REQUIRED (a2a-x402 metadata).
 	Paid bool
+	// PayURL is the x402 endpoint paid tasks are paid at (PayURL/<task>);
+	// empty leaves the client to Authorize on chain itself.
+	PayURL string
 	// TCK maps a2a-tck scenario message ids onto the echo realm's inputs.
 	TCK bool
 }
@@ -217,7 +220,7 @@ func (s *Server) newAgent(ctx context.Context, ac AgentConfig, sender push.Sende
 		b.skills = append(b.skills, sk.ID)
 	}
 	if ac.Paid {
-		b.pay = &payInfo{Network: "gno:" + s.cfg.ChainID, Escrow: s.cfg.Escrow, Resource: url}
+		b.pay = &payInfo{Network: "gno:" + s.cfg.ChainID, Escrow: s.cfg.Escrow, Resource: url, PayURL: ac.PayURL}
 	}
 	var exec a2asrv.AgentExecutor = realmExecutor{b}
 	if ac.Kind == KindApprovals {
@@ -263,6 +266,35 @@ func (s *Server) Card(name string) *sdk.AgentCard {
 		return a.card
 	}
 	return nil
+}
+
+// TaskInput is the text input a task of the named agent was submitted with
+// through this bridge: its first user message. False when the bridge holds
+// no such task or message (submitted elsewhere, or before a restart).
+func (s *Server) TaskInput(agent, id string) (string, bool) {
+	a := s.agent(agent)
+	if a == nil {
+		return "", false
+	}
+	a.store.mu.RLock()
+	defer a.store.mu.RUnlock()
+	c, ok := a.store.tasks[sdk.TaskID(id)]
+	if !ok {
+		return "", false
+	}
+	for _, m := range c.task.History {
+		if m.Role != sdk.MessageRoleUser {
+			continue
+		}
+		var texts []string
+		for _, p := range m.Parts {
+			if t, ok := p.Content.(sdk.Text); ok {
+				texts = append(texts, string(t))
+			}
+		}
+		return strings.Join(texts, "\n"), len(texts) > 0
+	}
+	return "", false
 }
 
 // Run follows realm-agent task events, polls open realm-agent tasks and
