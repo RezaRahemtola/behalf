@@ -94,10 +94,11 @@ func validID(id string) bool {
 }
 
 // SubmitTask records an inference request and asks for payment. Returns the
-// task JSON in INPUT_REQUIRED, or "bad_request". The task keeps the input's
+// task JSON in INPUT_REQUIRED, or "bad_request" (empty input among others).
+// The task keeps the input's
 // lowercase hex sha256 as inputHash: the paying hold's ref must equal it.
 func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
-	if skillID != skill || len(input) > maxInput || !validID(taskID) || !validID(contextID) {
+	if skillID != skill || input == "" || len(input) > maxInput || !validID(taskID) || !validID(contextID) {
 		return "bad_request"
 	}
 	now := time.Now().Unix()

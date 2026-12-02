@@ -78,6 +78,7 @@ func TestSubmitAndCancel(cur realm, t *testing.T) {
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "bad id", "infer", "", "x"))
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), strings.Repeat("a", 65), "infer", "", "x"))
 	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s2", "infer", "", strings.Repeat("x", 1025)))
+	uassert.Equal(t, "bad_request", SubmitTask(cross(cur), "s2", "infer", "", ""))
 	testing.SetRealm(testing.NewUserRealm(owner))
 	uassert.Equal(t, "unauthorized", CancelTask(cross(cur), "s1"))
 	uassert.Equal(t, "not_found", CancelTask(cross(cur), "nope"))
