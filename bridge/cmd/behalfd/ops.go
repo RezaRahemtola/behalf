@@ -74,7 +74,7 @@ func addSizing(fs *flag.FlagSet) sizingFlags {
 		calls:      fs.Int("calls", 20, "expected other txs (SubmitTask, CancelTask, ...)"),
 		callBytes:  fs.Int64("call-bytes", 2000, "state growth per other tx, in bytes"),
 		margin:     fs.Int64("margin", 20, "percent added on top"),
-		authFee:    fs.Int64("authorize-gas-fee", 0, "ugnot fee of an Authorize tx signed by another client, e.g. an x402 client's gasWanted × gas price (default: the gas fee)"),
+		authFee:    fs.Int64("authorize-gas-fee", 0, "ugnot fee of an Authorize tx signed by another client, e.g. the x402 TypeScript client's 2 × gasWanted × gas price (default: the gas fee)"),
 	}
 }
 

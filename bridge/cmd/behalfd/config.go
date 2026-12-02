@@ -15,6 +15,8 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto/keys"
 	x402http "github.com/x402-foundation/x402/go/v2/http"
 
+	"github.com/gnolang/x402/server/authcapture"
+
 	"behalf/bridge/internal/a2a"
 	"behalf/bridge/internal/chain"
 	"behalf/bridge/internal/infer"
@@ -393,6 +395,16 @@ func (c *config) validateInference() error {
 	}
 	if _, ok := c.Signers[ic.Operator]; !ok {
 		return fmt.Errorf("inference.operator: signer %q not configured", ic.Operator)
+	}
+	window, timeout := time.Duration(ic.HoldWindow), time.Duration(ic.LLM.Timeout)
+	if window == 0 {
+		window = authcapture.DefaultHoldWindow
+	}
+	if timeout == 0 {
+		timeout = infer.DefaultLLMTimeout
+	}
+	if min := infer.MinHoldWindow(timeout); window < min {
+		return fmt.Errorf("inference.holdWindow %s: want at least %s, twice the realm's 60s MarkPaid margin plus llm.timeout", window, min)
 	}
 	return nil
 }

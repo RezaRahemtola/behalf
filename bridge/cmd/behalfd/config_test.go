@@ -254,6 +254,7 @@ func TestInferenceConfig(t *testing.T) {
 		`{"operator":"op","receiptKeyFile":"r","llm":{"baseURL":"b","model":"m"}}`,
 		`{"operator":"op","facilitator":"f","receiptKeyFile":"r","llm":{"model":"m"}}`,
 		`{"operator":"op","facilitator":"f","receiptKeyFile":"r","llm":{"baseURL":"b","model":"m","apiKeyEnv":"E","apiKeyFile":"k"}}`,
+		`{"operator":"op","facilitator":"f","receiptKeyFile":"r","holdWindow":"4m","llm":{"baseURL":"b","model":"m"}}`,
 	} {
 		if _, err := loadConfig(writeConfig(t, cfg(bad))); err == nil {
 			t.Errorf("accepted %s", bad)

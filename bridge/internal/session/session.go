@@ -44,7 +44,7 @@ type Sizing struct {
 	CallBytes  int64 // state growth per other tx
 	GasFee     int64 // ugnot paid per tx
 	// AuthorizeFee is the ugnot fee of an Authorize tx when another client
-	// signs it (an x402 client's gasWanted × gas price); 0 means GasFee.
+	// signs it (the x402 TypeScript client offers 2 × gasWanted × gas price); 0 means GasFee.
 	AuthorizeFee int64
 	MarginPct    int64 // added on top
 }

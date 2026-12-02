@@ -122,7 +122,7 @@ the fork's facilitator with r/behalf as the escrow realm.
 | `facilitator` | the fork's `gnofacilitator`, started with `-escrow-realm <escrow> -approval-url <baseURL>` |
 | `receiptKeyFile` | ed25519 key signing every answer: `behalfd receipt-keygen -out keys/receipt.key` (0600, prints the public key) |
 | `secretFile` | optional offer HMAC key (≥ 32 bytes, 0600); unset, offers do not survive a restart |
-| `holdWindow` | capture deadline after the offer (default 1h); must exceed the realm's 60 s `MarkPaid` margin plus the LLM's time |
+| `holdWindow` | capture deadline after the offer (default 1h); at least 2 × (60 s `MarkPaid` margin + `llm.timeout`) |
 | `llm` | any OpenAI-compatible `/chat/completions`; the key from `apiKeyEnv` or `apiKeyFile` (0600), never in the config |
 
 The paid agent's INPUT_REQUIRED status carries a2a-x402 `payment-required`
@@ -130,17 +130,17 @@ metadata whose `resource` is `<baseURL>/pay/<agent>/<task>`. Paying a task:
 
 1. `POST /pay/<agent>/<task>` answers 402 with the offer: the realm's price to
    the realm, `paymentId` = the task id, a capture deadline bound to it by the
-   seller's MAC (`extra.offerMac`). A task not waiting for payment, or whose
+   seller's MAC (`extra.offerMac`), `ref` = sha256 hex of the task's input. A task not waiting for payment, or whose
    input this bridge does not hold (submitted elsewhere, or before a restart),
    is refused before any payment (409).
 2. The client signs r/behalf `Authorize` for the offer (the fork's TypeScript
    client `@gnolang/x402/auth-capture/client`, secp256k1 session key, escrow
    allowlist = r/behalf) and posts it again. The facilitator places the hold.
 3. The operator links it (`MarkPaid(task, hold)`), the LLM answers the task's
-   A2A input, the answer is signed (ed25519 over the domain, task, hold and
-   sha256 of the answer) and `Complete(task, receipt, uri)` stores the receipt
+   A2A input, the answer is signed (ed25519 over the domain, chain id,
+   realm, task, hold and sha256 of the answer) and `Complete(task, receipt, uri)` stores the receipt
    as the artifact's hash, captures the hold and forwards it to the operator.
-   The answer is the artifact (`data:text/plain,…`, or
+   The answer is the artifact (`data:text/plain;charset=utf-8,<percent-encoded>`, or
    `GET /pay/<agent>/<task>/result` when over the realm's 512 bytes). The 200
    body is `{task, output, receipt, hold, payer, authorizeTx}`; the A2A task
    completes through the usual events, with `metadata.gno.receipt` on its
@@ -153,8 +153,12 @@ metadata whose `resource` is `<baseURL>/pay/<agent>/<task>`. Paying a task:
 
 A client that placed the hold with its own `Authorize` (a gnomcp session, no
 x402) asks for it with `POST /pay/<agent>/<task>?hold=<root>/<task>`, body
-`{"input": "..."}` when the task was not submitted through this bridge;
-`MarkPaid` refuses a hold that is not that task's.
+`{"input": "..."}` when the task was not submitted through this bridge. The
+hold's `ref` must be the input's sha256 hex: before any tx the service reads
+the hold and refuses (403) another input, and (409) a hold that is not held,
+not to the realm, not for this task, under the price or under a minute from
+its deadline. On the x402 path the offer's `ref` is the same hash, so every
+hold names the input it pays for.
 
 **Crash.** If behalfd dies between the hold and `Complete`, the hold stays
 `held` (the task `WORKING`) until its deadline; then `behalfd reclaim` (or
