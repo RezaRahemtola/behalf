@@ -171,8 +171,9 @@ A2A JSON (or `bad_request`). `contextID` is your token for the conversation
   with `status.message` `payment required: 100000 ugnot to gno.land/r/<ns>/agents/inference/v0`.
   Pay it with a hold whose **paymentID is the task id**, whose payee is the
   realm path and whose **ref is the sha256 hex of the exact input** (64
-  characters; it binds the hold to your input, so nobody else can have it
-  answered with theirs):
+  lowercase hex characters; `SubmitTask` stored it as the task's
+  `metadata.gno.inputHash`, and `MarkPaid` refuses any other ref with
+  `ref_mismatch`, so nobody can have the task answered with their input):
   ```
   printf %s "summarize grant 1" | shasum -a 256    # → <input sha256 hex>
   gno_call realm=gno.land/r/<ns>/agents/inference/v0 func=SubmitTask identity=session
@@ -191,8 +192,9 @@ A2A JSON (or `bad_request`). `contextID` is your token for the conversation
   The operator links the hold (`WORKING`), then completes (`COMPLETED`, the
   output in `artifacts`, the signed receipt as the artifact's hash, hold
   captured) or fails it (hold voided; the call answers 502). A 403 means the
-  input is not the one the hold's ref binds; a 409 that the hold is not this
-  task's (wrong paymentID, payee or amount, not held, under a minute left) or
+  input is not the task's (its sha256 is not the task's `inputHash`) or the
+  hold's ref is not that hash; a 409 that the hold is not this
+  task's (wrong paymentID, payee or amount, not held, too close to its deadline) or
   the task is not waiting for payment. Either way nothing ran and no tx was
   sent; the hold is reclaimable after its deadline.
   Poll `GetTaskStatus("infer-7f3a")` on the inference realm if the call was

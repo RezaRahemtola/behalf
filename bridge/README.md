@@ -154,11 +154,13 @@ metadata whose `resource` is `<baseURL>/pay/<agent>/<task>`. Paying a task:
 A client that placed the hold with its own `Authorize` (a gnomcp session, no
 x402) asks for it with `POST /pay/<agent>/<task>?hold=<root>/<task>`, body
 `{"input": "..."}` when the task was not submitted through this bridge. The
-hold's `ref` must be the input's sha256 hex: before any tx the service reads
-the hold and refuses (403) another input, and (409) a hold that is not held,
-not to the realm, not for this task, under the price or under a minute from
-its deadline. On the x402 path the offer's `ref` is the same hash, so every
-hold names the input it pays for.
+inference realm stores each task's input hash (lowercase hex sha256) at
+`SubmitTask` and `MarkPaid` refuses (`ref_mismatch`) a hold whose `ref` is
+not it. Before any tx the service checks the same: it refuses (403) an input
+whose hash is not the task's, or a hold whose ref is not it, and (409) a hold
+that is not held, not to the realm, not for this task, under the price or too
+close to its deadline. On the x402 path the offer's `ref` is the task's input
+hash.
 
 **Crash.** If behalfd dies between the hold and `Complete`, the hold stays
 `held` (the task `WORKING`) until its deadline; then `behalfd reclaim` (or
