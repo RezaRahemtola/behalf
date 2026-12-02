@@ -16,6 +16,8 @@ import (
 // task's hold. Its compact JSON is the task artifact's hash on chain.
 type Receipt struct {
 	Version int    `json:"v"`
+	Chain   string `json:"chain"` // chain id
+	Realm   string `json:"realm"` // inference realm the task is on
 	Task    string `json:"task"`
 	Hold    string `json:"hold"`
 	SHA256  string `json:"sha256"` // hex sha256 of the response bytes
@@ -25,17 +27,19 @@ type Receipt struct {
 
 const receiptDomain = "behalf-inference-receipt/v1"
 
-// Message is the signed bytes: the domain, task, hold and response hash, one
-// per line. Task and hold ids carry no newline (realm id charset).
+// Message is the signed bytes: the domain, chain id, realm, task, hold and
+// response hash, one per line. None of them carries a newline (chain id and
+// realm path syntax, realm id charset).
 func (r Receipt) Message() []byte {
-	return []byte(receiptDomain + "\n" + r.Task + "\n" + r.Hold + "\n" + r.SHA256)
+	return []byte(receiptDomain + "\n" + r.Chain + "\n" + r.Realm + "\n" + r.Task + "\n" + r.Hold + "\n" + r.SHA256)
 }
 
-// Sign returns the receipt for response, delivered for task under hold.
-func Sign(key ed25519.PrivateKey, task, hold string, response []byte) Receipt {
+// Sign returns the receipt for response, delivered for task on realm (chain
+// chainID) under hold.
+func Sign(key ed25519.PrivateKey, chainID, realm, task, hold string, response []byte) Receipt {
 	sum := sha256.Sum256(response)
 	r := Receipt{
-		Version: 1, Task: task, Hold: hold, SHA256: hex.EncodeToString(sum[:]),
+		Version: 1, Chain: chainID, Realm: realm, Task: task, Hold: hold, SHA256: hex.EncodeToString(sum[:]),
 		Key: base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)),
 	}
 	r.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(key, r.Message()))

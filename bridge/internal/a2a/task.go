@@ -169,7 +169,12 @@ func artifactParts(uri string) []*sdk.Part {
 			name, _ = url.PathUnescape(prm[len("name="):])
 		}
 	}
+	// RFC 2397: non-base64 data is percent-encoded; raw text that is not
+	// valid escaping is taken as is.
 	content := []byte(data)
+	if u, err := url.PathUnescape(data); err == nil && !b64 {
+		content = []byte(u)
+	}
 	if b64 {
 		dec, err := base64.StdEncoding.DecodeString(data)
 		if err != nil {

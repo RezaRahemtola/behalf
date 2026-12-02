@@ -8,9 +8,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	x402 "github.com/x402-foundation/x402/go/v2"
 
@@ -25,13 +27,16 @@ const (
 	task   = "6f9619ff-8b86-d011-b42d-00cf4fc964ff"
 )
 
-// fakeChain plays the inference realm: GetTaskStatus answers status, and
-// each operator call answers from answers (default: the task in the state
-// the call leads to).
+// fakeChain plays the inference realm and r/behalf: GetTaskStatus answers
+// status, GetHold answers hold, and each operator call answers from answers
+// (default: the task in the state the call leads to), which a task answer
+// also makes the status. A call in lost commits but reports an error.
 type fakeChain struct {
 	mu      sync.Mutex
 	status  string
+	hold    string
 	answers map[string]string
+	lost    map[string]bool
 	calls   []string
 	args    map[string][]string
 }
@@ -49,8 +54,16 @@ func newFakeChain() *fakeChain {
 			"Complete": taskJSON("TASK_STATE_COMPLETED", "done"),
 			"Fail":     taskJSON("TASK_STATE_FAILED", "upstream failure"),
 		},
+		hold: holdJSON("held", InputRef("summarize")),
+		lost: map[string]bool{},
 		args: map[string][]string{},
 	}
+}
+
+func holdJSON(state, ref string) string {
+	bz, _ := json.Marshal(map[string]any{"id": "7/" + task, "grant": 7, "payee": realm, "amount": 100000, "paymentId": task,
+		"deadline": time.Now().Add(time.Hour).Unix(), "ref": ref, "state": state})
+	return string(bz)
 }
 
 func (c *fakeChain) CallWith(_ context.Context, _ chain.Signer, _ chain.TxOpts, pkg, fn string, args ...string) (string, string, error) {
@@ -61,14 +74,27 @@ func (c *fakeChain) CallWith(_ context.Context, _ chain.Signer, _ chain.TxOpts, 
 	}
 	c.calls = append(c.calls, fn)
 	c.args[fn] = args
+	if a := c.answers[fn]; strings.HasPrefix(a, "{") {
+		c.status = a
+	}
+	if c.lost[fn] {
+		return "", "hash-" + fn, errors.New("connection reset")
+	}
 	return c.answers[fn], "hash-" + fn, nil
 }
 
 func (c *fakeChain) QEvalCall(_ context.Context, pkg, fn string, args ...string) (string, error) {
-	if pkg != realm || fn != "GetTaskStatus" || len(args) != 1 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case pkg == escrow && fn == "GetHold" && len(args) == 1:
+		if args[0] != "7/"+task {
+			return "{}", nil
+		}
+		return c.hold, nil
+	case pkg != realm || fn != "GetTaskStatus" || len(args) != 1:
 		return "", errors.New("unexpected qeval")
-	}
-	if args[0] != task {
+	case args[0] != task:
 		return "{}", nil
 	}
 	return c.status, nil
@@ -140,7 +166,7 @@ func TestServeCompletesWithASignedReceipt(t *testing.T) {
 	if err != nil || onChain != res.Receipt {
 		t.Fatalf("recorded receipt %q: %v", a[1], err)
 	}
-	if a[2] != "data:text/plain,answer to summarize" {
+	if a[2] != "data:text/plain;charset=utf-8,answer%20to%20summarize" {
 		t.Fatalf("artifact uri %q", a[2])
 	}
 }
@@ -251,7 +277,8 @@ func TestTheOfferIsTheTasksPrice(t *testing.T) {
 	}
 	a := req.Accepts[0]
 	if a.Scheme != "auth-capture" || a.Network != "gno:dev" || a.Amount != "100000" || a.Asset != "ugnot" || a.PayTo != realm ||
-		a.Extra["paymentId"] != task || a.Extra["escrowRealm"] != escrow || a.Extra["offerMac"] == nil {
+		a.Extra["paymentId"] != task || a.Extra["escrowRealm"] != escrow || a.Extra["offerMac"] == nil ||
+		a.Extra["ref"] != InputRef("summarize") {
 		t.Fatalf("offer %+v", a)
 	}
 	if c.called() != "" {
@@ -293,7 +320,7 @@ func TestPrecheckRefusesWhatCannotBeServed(t *testing.T) {
 func TestReceiptVerify(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(nil)
 	other, _, _ := ed25519.GenerateKey(nil)
-	r := Sign(key, task, hold.ID, []byte("out"))
+	r := Sign(key, "dev", realm, task, hold.ID, []byte("out"))
 	if err := r.Verify([]byte("out"), key.Public().(ed25519.PublicKey)); err != nil {
 		t.Fatal(err)
 	}
@@ -303,45 +330,129 @@ func TestReceiptVerify(t *testing.T) {
 	if r.Verify([]byte("out"), other) == nil {
 		t.Fatal("other key accepted")
 	}
-	forged := r
-	forged.Hold = "8/" + task
-	if forged.Verify([]byte("out"), nil) == nil {
-		t.Fatal("forged hold verified")
+	for name, forge := range map[string]func(*Receipt){
+		"hold":  func(f *Receipt) { f.Hold = "8/" + task },
+		"chain": func(f *Receipt) { f.Chain = "onyx-1" },
+		"realm": func(f *Receipt) { f.Realm = "gno.land/r/g1x/agents/other/v0" },
+	} {
+		forged := r
+		forge(&forged)
+		if forged.Verify([]byte("out"), nil) == nil {
+			t.Fatalf("forged %s verified", name)
+		}
 	}
-	if len(r.JSON()) > maxField {
-		t.Fatalf("receipt %d bytes", len(r.JSON()))
+	long := strings.Repeat("a", 64)
+	big := Sign(key, "onyx-1", "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/inference/v0", long, "18446744073709551615/"+long, []byte("out"))
+	if len(big.JSON()) > maxField {
+		t.Fatalf("receipt %d bytes", len(big.JSON()))
 	}
 	if back, err := ParseReceipt(r.JSON()); err != nil || back != r {
 		t.Fatalf("round trip %+v %v", back, err)
 	}
 }
 
-// A hold the client placed with its own Authorize is served on request:
-// MarkPaid decides whether it pays for the task.
+// A hold the client placed with its own Authorize, ref = the input's hash,
+// is served on request.
 func TestAHeldTaskIsServedOnRequest(t *testing.T) {
 	c := newFakeChain()
 	s := newService(t, c, &fakeLLM{out: "answer to "}, supportOnly{t})
 	s.cfg.Inputs = inputs{}
 
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/"+task+"?hold=7/"+task, nil))
-	if rec.Code != http.StatusBadRequest {
+	if rec := postHeld(s, "7/"+task, ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("no input: %d %s", rec.Code, rec.Body)
 	}
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/"+task+"?hold=7/"+task, strings.NewReader(`{"input":"from the body"}`)))
+	rec := postHeld(s, "7/"+task, `{"input":"summarize"}`)
 	var res Result
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &res) != nil || res.Output != "answer to from the body" {
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &res) != nil || res.Output != "answer to summarize" {
 		t.Fatalf("held: %d %s", rec.Code, rec.Body)
 	}
 	if a := c.args["MarkPaid"]; a[1] != "7/"+task || c.called() != "MarkPaid,Complete" {
 		t.Fatalf("calls %s %v", c.called(), a)
 	}
+}
 
-	c.answers["MarkPaid"] = "unauthorized"
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/"+task+"?hold=7/other", strings.NewReader(`{"input":"x"}`)))
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("foreign hold: %d %s", rec.Code, rec.Body)
+func postHeld(s *Service, hold, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/"+task+"?hold="+hold, strings.NewReader(body)))
+	return rec
+}
+
+// Another input than the one the hold's ref binds, or a hold that does not
+// pay for this task, is refused before any tx.
+func TestAHoldIsCheckedBeforeAnyTx(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hold, holdID, input string
+		code                int
+	}{
+		"other input":     {holdJSON("held", InputRef("summarize")), "7/" + task, "pay me instead", http.StatusForbidden},
+		"no ref":          {holdJSON("held", ""), "7/" + task, "summarize", http.StatusForbidden},
+		"voided":          {holdJSON("voided", InputRef("summarize")), "7/" + task, "summarize", http.StatusConflict},
+		"unknown hold":    {"", "8/" + task, "summarize", http.StatusConflict},
+		"other payee":     {strings.Replace(holdJSON("held", InputRef("summarize")), realm, "g1other", 1), "7/" + task, "summarize", http.StatusConflict},
+		"underpaid":       {strings.Replace(holdJSON("held", InputRef("summarize")), `"amount":100000`, `"amount":99999`, 1), "7/" + task, "summarize", http.StatusConflict},
+		"other paymentId": {strings.Replace(holdJSON("held", InputRef("summarize")), `"paymentId":"`+task, `"paymentId":"x`, 1), "7/" + task, "summarize", http.StatusConflict},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newFakeChain()
+			if tc.hold != "" {
+				c.hold = tc.hold
+			}
+			llm := &fakeLLM{}
+			s := newService(t, c, llm, supportOnly{t})
+			s.cfg.Inputs = inputs{}
+			rec := postHeld(s, tc.holdID, `{"input":`+strconv.Quote(tc.input)+`}`)
+			if rec.Code != tc.code || c.called() != "" || llm.called {
+				t.Fatalf("%d %s; calls %q", rec.Code, rec.Body, c.called())
+			}
+		})
+	}
+}
+
+// A MarkPaid or Complete whose outcome was lost is settled by the task's
+// state read back.
+func TestALostCallIsReadBack(t *testing.T) {
+	c := newFakeChain()
+	c.lost["MarkPaid"], c.lost["Complete"] = true, true
+	s := newService(t, c, &fakeLLM{out: "x"}, supportOnly{t})
+
+	res, err := s.Serve(context.Background(), task, "summarize", hold)
+	if err != nil || c.called() != "MarkPaid,Complete" || s.results.get(task) != res {
+		t.Fatalf("%v; calls %s", err, c.called())
+	}
+
+	c = newFakeChain()
+	c.lost["Complete"] = true
+	c.answers["Complete"] = "expired"
+	s = newService(t, c, &fakeLLM{out: "x"}, supportOnly{t})
+	if _, err := s.Serve(context.Background(), task, "summarize", hold); err == nil || c.called() != "MarkPaid,Complete,Fail" {
+		t.Fatalf("%v; calls %s", err, c.called())
+	}
+}
+
+type panicLLM struct{}
+
+func (panicLLM) Complete(context.Context, string) (string, error) { panic("boom") }
+
+func TestALLMPanicFailsTheTask(t *testing.T) {
+	c := newFakeChain()
+	s := newService(t, c, panicLLM{}, supportOnly{t})
+	if _, err := s.Serve(context.Background(), task, "summarize", hold); err == nil || c.called() != "MarkPaid,Fail" {
+		t.Fatalf("%v; calls %s", err, c.called())
+	}
+}
+
+func TestTheHoldWindowCoversMarkPaidAndTheLLM(t *testing.T) {
+	_, key, _ := ed25519.GenerateKey(nil)
+	cfg := Config{
+		Agent: "inference", Realm: realm, Escrow: escrow, Network: "gno:dev", Chain: newFakeChain(),
+		ReceiptKey: key, LLM: &fakeLLM{}, Facilitator: supportOnly{t}, Inputs: inputs{},
+		HoldWindow: 4*time.Minute - time.Second, LLMTimeout: time.Minute,
+	}
+	if _, err := New(cfg); err == nil {
+		t.Fatal("a window under 2×(60s+1m) accepted")
+	}
+	cfg.HoldWindow = 4 * time.Minute
+	if _, err := New(cfg); err != nil {
+		t.Fatal(err)
 	}
 }

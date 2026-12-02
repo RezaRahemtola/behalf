@@ -155,6 +155,8 @@ func TestArtifactParts(t *testing.T) {
 		data                         any
 	}{
 		{uri: "data:text/plain,hello, world", kind: "text", text: "hello, world"},
+		{uri: "data:text/plain;charset=utf-8,caf%C3%A9%20%2F%20100%25", kind: "text", text: "café / 100%"},
+		{uri: "data:text/plain,100% raw", kind: "text", text: "100% raw"},
 		{uri: "data:,plain", kind: "text", text: "plain"},
 		{uri: "data:text/plain;base64,aGk=", kind: "text", text: "hi"},
 		{uri: `data:application/json,{"key":"value","count":42}`, kind: "data", data: map[string]any{"key": "value", "count": float64(42)}},

@@ -169,13 +169,16 @@ A2A JSON (or `bad_request`). `contextID` is your token for the conversation
   it to the user (registration is a user tx).
 - Inference (paid, skill `infer`): the task answers `TASK_STATE_INPUT_REQUIRED`
   with `status.message` `payment required: 100000 ugnot to gno.land/r/<ns>/agents/inference/v0`.
-  Pay it with a hold whose **paymentID is the task id** and whose payee is the
-  realm path:
+  Pay it with a hold whose **paymentID is the task id**, whose payee is the
+  realm path and whose **ref is the sha256 hex of the exact input** (64
+  characters; it binds the hold to your input, so nobody else can have it
+  answered with theirs):
   ```
+  printf %s "summarize grant 1" | shasum -a 256    # → <input sha256 hex>
   gno_call realm=gno.land/r/<ns>/agents/inference/v0 func=SubmitTask identity=session
     args=["infer-7f3a", "infer", "chat-1", "summarize grant 1"]
   gno_call realm=gno.land/r/<ns>/behalf/v0 func=Authorize identity=session
-    args=["1", "gno.land/r/<ns>/agents/inference/v0", "100000", "infer-7f3a", "<now+3600>", ""]
+    args=["1", "gno.land/r/<ns>/agents/inference/v0", "100000", "infer-7f3a", "<now+3600>", "<input sha256 hex>"]
   → "ok:1/infer-7f3a"
   ```
   Leave at least a few minutes before the deadline. Then ask the bridge's paid
@@ -187,9 +190,11 @@ A2A JSON (or `bad_request`). `contextID` is your token for the conversation
   ```
   The operator links the hold (`WORKING`), then completes (`COMPLETED`, the
   output in `artifacts`, the signed receipt as the artifact's hash, hold
-  captured) or fails it (hold voided; the call answers 502). A 409 means the
-  hold is not this task's (wrong paymentID, payee or amount) or the task is not
-  waiting for payment: nothing ran; the hold is reclaimable after its deadline.
+  captured) or fails it (hold voided; the call answers 502). A 403 means the
+  input is not the one the hold's ref binds; a 409 that the hold is not this
+  task's (wrong paymentID, payee or amount, not held, under a minute left) or
+  the task is not waiting for payment. Either way nothing ran and no tx was
+  sent; the hold is reclaimable after its deadline.
   Poll `GetTaskStatus("infer-7f3a")` on the inference realm if the call was
   cut. An unpaid task can be cancelled with that realm's
   `CancelTask("infer-7f3a")`. (Clients with a secp256k1 session key can instead

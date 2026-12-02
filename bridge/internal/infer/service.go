@@ -10,12 +10,17 @@ package infer
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +28,7 @@ import (
 	x402 "github.com/x402-foundation/x402/go/v2"
 	x402http "github.com/x402-foundation/x402/go/v2/http"
 	nethttpmw "github.com/x402-foundation/x402/go/v2/http/nethttp"
+	"github.com/x402-foundation/x402/go/v2/types"
 
 	"github.com/gnolang/x402/server/authcapture"
 
@@ -68,8 +74,8 @@ type Config struct {
 }
 
 // Service serves POST /{task} (x402), POST /{task}?hold=<hold id> (a hold
-// placed on chain outside x402) and GET /{task}/result; mount it under a
-// prefix with StripPrefix.
+// placed on chain outside x402, its ref the input's InputRef) and
+// GET /{task}/result; mount it under a prefix with StripPrefix.
 type Service struct {
 	cfg     Config
 	handler http.Handler
@@ -101,15 +107,23 @@ func New(cfg Config) (*Service, error) {
 		return nil, errors.New("infer: chain, llm, facilitator and inputs are required")
 	}
 	if cfg.LLMTimeout == 0 {
-		cfg.LLMTimeout = 2 * time.Minute
+		cfg.LLMTimeout = DefaultLLMTimeout
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	scheme, err := authcapture.NewScheme(authcapture.Config{EscrowRealm: cfg.Escrow, HoldWindow: cfg.HoldWindow, Secret: cfg.Secret})
+	window := cfg.HoldWindow
+	if window == 0 {
+		window = authcapture.DefaultHoldWindow
+	}
+	if min := MinHoldWindow(cfg.LLMTimeout); window < min {
+		return nil, fmt.Errorf("infer: hold window %s is under %s, twice the realm's MarkPaid margin plus the LLM timeout", window, min)
+	}
+	inner, err := authcapture.NewScheme(authcapture.Config{EscrowRealm: cfg.Escrow, HoldWindow: cfg.HoldWindow, Secret: cfg.Secret})
 	if err != nil {
 		return nil, err
 	}
+	server := refScheme{inner}
 	s := &Service{cfg: cfg, inflight: map[string]bool{}, results: newResultStore(1000)}
 	accepts := x402http.PaymentOptions{{
 		Scheme: "auth-capture", Network: x402.Network(cfg.Network), PayTo: cfg.Realm,
@@ -128,7 +142,7 @@ func New(cfg Config) (*Service, error) {
 			Accepts: accepts, Description: "Behalf inference task", MimeType: "application/json",
 		}},
 		Facilitator:            authcapture.RelayApprovals(cfg.Facilitator),
-		Schemes:                []nethttpmw.SchemeConfig{{Network: x402.Network(cfg.Network), Server: scheme}},
+		Schemes:                []nethttpmw.SchemeConfig{{Network: x402.Network(cfg.Network), Server: server}},
 		SyncFacilitatorOnStart: true,
 		Timeout:                time.Minute,
 	})(mux)
@@ -137,6 +151,58 @@ func New(cfg Config) (*Service, error) {
 }
 
 type priceKey struct{}
+
+type refKey struct{}
+
+// DefaultLLMTimeout is Config.LLMTimeout when left zero.
+const DefaultLLMTimeout = 2 * time.Minute
+
+// markPaidMargin is the inference realm's minHoldLife: MarkPaid refuses a
+// hold with less left before its deadline.
+const markPaidMargin = 60 * time.Second
+
+// MinHoldWindow is the shortest hold window that leaves an offer paid late in
+// its MinCaptureSlack room for MarkPaid's margin and the LLM call.
+func MinHoldWindow(llmTimeout time.Duration) time.Duration {
+	return 2 * (markPaidMargin + llmTimeout)
+}
+
+// InputRef is the Authorize ref binding a hold to the input it pays for: the
+// hex sha256 of the input, 64 characters (r/behalf's ref limit).
+func InputRef(input string) string {
+	sum := sha256.Sum256([]byte(input))
+	return hex.EncodeToString(sum[:])
+}
+
+// refScheme offers each request's input hash as extra.ref, so the payer's
+// Authorize binds the hold to that input on chain.
+type refScheme struct{ *scheme }
+
+// The middleware finds the hold-keeping hooks by type assertion on refScheme.
+var (
+	_ x402.SchemeNetworkServer              = refScheme{}
+	_ x402.BeforeSettleHookProvider         = refScheme{}
+	_ x402.AfterSettleHookProvider          = refScheme{}
+	_ x402.SettleOnCancelProvider           = refScheme{}
+	_ x402.FacilitatorSupportValidator      = refScheme{}
+	_ x402.EnrichSettlementResponseProvider = refScheme{}
+)
+
+// scheme names the embedded field so authcapture.Scheme's Scheme method is
+// promoted rather than shadowed by it.
+type scheme = authcapture.Scheme
+
+func (s refScheme) EnhancePaymentRequirements(ctx context.Context, req types.PaymentRequirements, kind types.SupportedKind, ext []string) (types.PaymentRequirements, error) {
+	if ref, ok := ctx.Value(refKey{}).(string); ok {
+		extra := maps.Clone(req.Extra)
+		if extra == nil {
+			extra = map[string]any{}
+		}
+		extra["ref"] = ref
+		req.Extra = extra
+	}
+	return s.scheme.EnhancePaymentRequirements(ctx, req, kind, ext)
+}
 
 // Handler serves the paths Service lists.
 func (s *Service) Handler() http.Handler {
@@ -154,7 +220,8 @@ var payRe = regexp.MustCompile(`^payment required: ([0-9]+) ugnot to (\S+)$`)
 
 // precheck refuses, before any payment, a request for a task this service
 // cannot serve: unknown, not waiting for payment, priced for another payee,
-// with no known input, or already being paid for.
+// with no known input, or already being paid for. The offer's ref is the
+// input's hash.
 func (s *Service) precheck(w http.ResponseWriter, r *http.Request) {
 	id := strings.Trim(r.URL.Path, "/")
 	if r.Method != http.MethodPost || !validToken(id) || id == "" {
@@ -167,10 +234,11 @@ func (s *Service) precheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hold := r.URL.Query().Get("hold"); hold != "" && r.Header.Get("PAYMENT-SIGNATURE") == "" {
-		s.serveHeld(w, r, id, hold)
+		s.serveHeld(w, r, id, hold, price)
 		return
 	}
-	if _, ok := s.cfg.Inputs.TaskInput(s.cfg.Agent, id); !ok {
+	input, ok := s.cfg.Inputs.TaskInput(s.cfg.Agent, id)
+	if !ok {
 		writeErr(w, http.StatusConflict, "this bridge holds no input for task "+id+": submit a new task")
 		return
 	}
@@ -181,7 +249,8 @@ func (s *Service) precheck(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.release(id)
 	}
-	ctx, err := authcapture.WithPaymentID(context.WithValue(r.Context(), priceKey{}, price), id)
+	ctx := context.WithValue(context.WithValue(r.Context(), priceKey{}, price), refKey{}, InputRef(input))
+	ctx, err = authcapture.WithPaymentID(ctx, id)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -193,10 +262,10 @@ func (s *Service) precheck(w http.ResponseWriter, r *http.Request) {
 const maxInput = 1024
 
 // serveHeld serves a task whose hold the client placed on chain itself (an
-// Authorize outside x402): MarkPaid checks the hold is this task's. The
-// input is the one submitted through this bridge, else the body's
-// {"input": ...}.
-func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, hold string) {
+// Authorize outside x402) with ref = InputRef(input). The input is the one
+// submitted through this bridge, else the body's {"input": ...}; either way
+// the hold must pay for this task and this input before any tx is sent.
+func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, holdID, price string) {
 	input, ok := s.cfg.Inputs.TaskInput(s.cfg.Agent, id)
 	if !ok {
 		var body struct {
@@ -208,13 +277,46 @@ func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, hold str
 		}
 		input = body.Input
 	}
+	if status, err := s.checkHold(r.Context(), id, holdID, price, input); err != nil {
+		writeErr(w, status, err.Error())
+		return
+	}
 	if !s.claim(id) {
 		writeErr(w, http.StatusConflict, "task "+id+" is being paid for")
 		return
 	}
 	defer s.release(id)
-	res, err := s.Serve(context.WithoutCancel(r.Context()), id, input, authcapture.Hold{ID: hold, PaymentID: id})
+	res, err := s.Serve(context.WithoutCancel(r.Context()), id, input, authcapture.Hold{ID: holdID, PaymentID: id})
 	writeResult(w, res, err)
+}
+
+// checkHold reads the hold and refuses one that does not pay price for task
+// to the realm, bound to input by its ref, with time left for MarkPaid.
+func (s *Service) checkHold(ctx context.Context, task, holdID, price, input string) (int, error) {
+	raw, err := s.cfg.Chain.QEvalCall(ctx, s.cfg.Escrow, "GetHold", holdID)
+	if err != nil {
+		return http.StatusBadGateway, fmt.Errorf("read hold %s: %w", holdID, err)
+	}
+	var h struct {
+		Payee     string `json:"payee"`
+		Amount    int64  `json:"amount"`
+		PaymentID string `json:"paymentId"`
+		Deadline  int64  `json:"deadline"`
+		Ref       string `json:"ref"`
+		State     string `json:"state"`
+	}
+	want, _ := strconv.ParseInt(price, 10, 64)
+	switch {
+	case raw == "{}" || json.Unmarshal([]byte(raw), &h) != nil:
+		return http.StatusConflict, fmt.Errorf("no hold %s", holdID)
+	case h.State != "held" || h.Payee != s.cfg.Realm || h.PaymentID != task || h.Amount < want:
+		return http.StatusConflict, fmt.Errorf("hold %s does not pay %s ugnot to %s for task %s", holdID, price, s.cfg.Realm, task)
+	case h.Deadline <= time.Now().Add(markPaidMargin).Unix():
+		return http.StatusConflict, fmt.Errorf("hold %s is too close to its deadline", holdID)
+	case h.Ref != InputRef(input):
+		return http.StatusForbidden, fmt.Errorf("hold %s pays for another input (its ref is not the input's sha256)", holdID)
+	}
+	return 0, nil
 }
 
 func (s *Service) claim(id string) bool {
@@ -300,33 +402,35 @@ func (e *serveError) Error() string { return e.msg }
 
 // Serve links hold to task, answers input and settles: Complete (capture)
 // with a signed receipt on success, Fail (void) when the LLM fails. A refused
-// MarkPaid leaves the hold to its deadline.
+// MarkPaid leaves the hold to its deadline. A call whose outcome is unknown
+// is settled by the task's state read back.
 func (s *Service) Serve(ctx context.Context, task, input string, hold authcapture.Hold) (*Result, error) {
 	log := s.cfg.Logger.With("task", task, "hold", hold.ID)
 	res, _, err := s.call(ctx, "MarkPaid", task, hold.ID)
-	if err != nil {
+	if err != nil && s.state(ctx, task) != "TASK_STATE_WORKING" {
 		return nil, &serveError{http.StatusBadGateway, "MarkPaid: " + err.Error()}
 	}
-	if !strings.Contains(res, `"TASK_STATE_WORKING"`) {
+	if err == nil && !strings.Contains(res, `"TASK_STATE_WORKING"`) {
 		log.Warn("MarkPaid refused; the hold is reclaimable after its deadline", "reason", res)
 		return nil, &serveError{http.StatusConflict, "MarkPaid refused: " + res + "; hold " + hold.ID + " is reclaimable after its deadline"}
 	}
-	lctx, cancel := context.WithTimeout(ctx, s.cfg.LLMTimeout)
-	out, err := s.cfg.LLM.Complete(lctx, input)
-	cancel()
+	out, err := s.complete(ctx, input)
 	if err != nil {
 		log.Warn("upstream failed; failing the task", "err", err)
 		s.fail(ctx, task, "upstream failure")
 		return nil, &serveError{http.StatusBadGateway, "upstream failure; hold " + hold.ID + " voided"}
 	}
-	rc := Sign(s.cfg.ReceiptKey, task, hold.ID, []byte(out))
-	uri := "data:text/plain," + out
+	rc := Sign(s.cfg.ReceiptKey, s.chainID(), s.cfg.Realm, task, hold.ID, []byte(out))
+	uri := "data:text/plain;charset=utf-8," + url.PathEscape(out)
 	if len(uri) > maxField {
 		uri = strings.TrimSuffix(s.cfg.ResultURL, "/") + "/" + task + "/result"
 	}
 	result := &Result{Task: task, Output: out, Receipt: rc, Hold: hold.ID, Payer: hold.Payer, AuthorizeTx: hold.Transaction}
 	s.results.put(task, result)
 	res, _, err = s.call(ctx, "Complete", task, rc.JSON(), uri)
+	if err != nil && s.state(ctx, task) == "TASK_STATE_COMPLETED" {
+		return result, nil
+	}
 	if err != nil || !strings.Contains(res, `"TASK_STATE_COMPLETED"`) {
 		log.Error("Complete failed; failing the task", "res", res, "err", err)
 		s.results.del(task)
@@ -335,6 +439,35 @@ func (s *Service) Serve(ctx context.Context, task, input string, hold authcaptur
 	}
 	return result, nil
 }
+
+// complete calls the LLM; a panic is an error.
+func (s *Service) complete(ctx context.Context, input string) (out string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("llm panic: %v", p)
+		}
+	}()
+	lctx, cancel := context.WithTimeout(ctx, s.cfg.LLMTimeout)
+	defer cancel()
+	return s.cfg.LLM.Complete(lctx, input)
+}
+
+// state is the task's state on chain, "" when unreadable.
+func (s *Service) state(ctx context.Context, task string) string {
+	raw, err := s.cfg.Chain.QEvalCall(ctx, s.cfg.Realm, "GetTaskStatus", task)
+	if err != nil {
+		return ""
+	}
+	var t struct {
+		Status struct {
+			State string `json:"state"`
+		} `json:"status"`
+	}
+	_ = json.Unmarshal([]byte(raw), &t)
+	return t.Status.State
+}
+
+func (s *Service) chainID() string { return strings.TrimPrefix(s.cfg.Network, "gno:") }
 
 // maxField is the inference realm's artifact field limit.
 const maxField = 512
