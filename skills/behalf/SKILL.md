@@ -30,7 +30,7 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
   are the user's (or the approver's) acts, signed with their own key. `Approve`
   and `Withdraw` refuse session keys anyway; do not try.
 - **Never pass `send`** with these calls. The grant's vault pays; your session's
-  spend limit only covers gas and storage deposits (about 0.35 GNOT per
+  spend limit only covers gas and storage deposits (about 0.36 GNOT per
   `Authorize`).
 - Every write goes through `gno_call` with `identity=session`, after
   `gno_auth_status` confirmed the session. Never `identity=agent` for Behalf.
@@ -47,8 +47,8 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
 1. `gno_auth_status` (with the user's `profile`). You need an active, confirmed
    session whose scope covers `vm/exec:gno.land/r/<ns>`. If there is none, call
    `gno_session_propose` with `allow_paths: ["vm/exec:gno.land/r/<ns>"]` and a
-   `spend_limit` sized for the calls you expect (each `Authorize` locks ~0.35 GNOT
-   of storage deposit, each approval request ~0.33 GNOT, plus gas), and give the
+   `spend_limit` sized for the calls you expect (each `Authorize` locks ~0.36 GNOT
+   of storage deposit, each approval request ~0.41 GNOT, plus gas), and give the
    user the command it returns. The user must then open the grant with this
    session's address as the agent, key type `session` (their own tx, e.g. from
    the Behalf page on gnoweb). Ask the user for the grant id.
@@ -178,11 +178,23 @@ A2A JSON (or `bad_request`). `contextID` is your token for the conversation
     args=["1", "gno.land/r/<ns>/agents/inference/v0", "100000", "infer-7f3a", "<now+3600>", ""]
   → "ok:1/infer-7f3a"
   ```
-  Leave at least a few minutes before the deadline: the operator links the hold
-  (`WORKING`), then completes (`COMPLETED`, result in `artifacts`, hold
-  captured) or fails it (hold voided). Poll `GetTaskStatus("infer-7f3a")` on the
-  inference realm. An unpaid task can be cancelled with that realm's
-  `CancelTask("infer-7f3a")`.
+  Leave at least a few minutes before the deadline. Then ask the bridge's paid
+  inference service to serve it, with the hold id and the same input (Bash):
+  ```
+  curl -sS -X POST '<bridge>/pay/inference/infer-7f3a?hold=1/infer-7f3a' \
+    -H 'Content-Type: application/json' -d '{"input": "summarize grant 1"}'
+  → {"task":"infer-7f3a","output":"…","receipt":{"sha256":"…","key":"…","sig":"…",…},"hold":"1/infer-7f3a",…}
+  ```
+  The operator links the hold (`WORKING`), then completes (`COMPLETED`, the
+  output in `artifacts`, the signed receipt as the artifact's hash, hold
+  captured) or fails it (hold voided; the call answers 502). A 409 means the
+  hold is not this task's (wrong paymentID, payee or amount) or the task is not
+  waiting for payment: nothing ran; the hold is reclaimable after its deadline.
+  Poll `GetTaskStatus("infer-7f3a")` on the inference realm if the call was
+  cut. An unpaid task can be cancelled with that realm's
+  `CancelTask("infer-7f3a")`. (Clients with a secp256k1 session key can instead
+  pay the task's x402 offer at the same URL with the gnolang/x402 fork's
+  `auth-capture` client; gnomcp sessions are ed25519, so use the hold path.)
 
 ## If anything fails
 
