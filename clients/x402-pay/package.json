@@ -1,0 +1,18 @@
+{
+  "name": "behalf-x402-pay",
+  "private": true,
+  "type": "module",
+  "description": "Pays a Behalf paid endpoint with the gnolang/x402 fork's auth-capture client",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node --check pay.mjs"
+  },
+  "dependencies": {
+    "@gnolang/gno-js-client": "3.1.0",
+    "@gnolang/x402": "git+https://github.com/RezaRahemtola/x402.git#12348e93043521c5c75d65fb316c5380e71076a6",
+    "@x402/core": "2.28.0",
+    "@x402/fetch": "2.28.0"
+  }
+}

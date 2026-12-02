@@ -1,3 +1,4 @@
+import pytest
 from google.adk.events import Event
 from google.genai import types
 
@@ -76,3 +77,13 @@ def test_overall_timeout(monkeypatch, capsys):
     args = demo.parser().parse_args(["--timeout", "0.05"])
     assert asyncio.run(demo.bounded(args)) == 1
     assert "did not finish within 0.05s" in capsys.readouterr().err
+
+
+def test_pay_report_is_the_last_json_report():
+    out = '{"event": "approval-required", "task": "1.t.1"}\n{"status": 200, "body": "{}"}\n'
+    assert demo.pay_report(out) == {"status": 200, "body": "{}"}
+
+
+def test_pay_report_missing():
+    with pytest.raises(ValueError):
+        demo.pay_report("not json\n")

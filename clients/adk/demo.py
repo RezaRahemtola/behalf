@@ -1,5 +1,8 @@
 """Demo §5.6 step 3: a stock ADK agent looks a name up on the names realm agent,
-then hires the paid inference agent and stops at "payment required".
+then hires the paid inference agent and stops at "payment required". With
+--pay it pays the task's x402 offer with the gnolang/x402 fork's TypeScript
+auth-capture client (clients/x402-pay, run with node; its BEHALF_* environment
+names the payer) and waits for the A2A task to complete with a signed receipt.
 
 Deterministic mode (default, no LLM key): each prompt goes straight to the
 remote agent through ADK's own A2A client (an ADK Runner whose root is the
@@ -7,23 +10,30 @@ RemoteA2aAgent). --llm instead lets an LLM root agent (behalf_agent) pick the
 remote agent. Exit status 0 iff the lookup completed and the inference task is
 waiting for payment.
 
-    BEHALF_TOKEN=... uv run demo.py [--lookup test1] [--prompt "summarize ..."] [--llm] [--timeout 120]
+    BEHALF_TOKEN=... uv run demo.py [--lookup test1] [--prompt "summarize ..."] [--llm] [--pay] [--timeout 120]
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import os
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
+import httpx
+from a2a.client import A2ACardResolver, ClientConfig, create_client
+from a2a.types import GetTaskRequest, TaskState
 from google.adk.agents import BaseAgent
 from google.adk.events import Event
 from google.adk.runners import InMemoryRunner
 from google.genai import types
+from google.protobuf.json_format import MessageToDict
 
-from behalf_remote import client_factory, remote
+from behalf_remote import bridge, client_factory, remote
 
 X402_STATUS = "x402.payment.status"
 X402_REQUIRED = "x402.payment.required"
@@ -94,6 +104,50 @@ def report_payment(p: dict[str, Any]) -> str:
     )
 
 
+PAY_SCRIPT = Path(__file__).resolve().parent.parent / "x402-pay" / "pay.mjs"
+
+
+def pay_report(stdout: str) -> dict[str, Any]:
+    """The last JSON line pay.mjs printed: status, body, settle, approval."""
+    for line in reversed(stdout.strip().splitlines()):
+        try:
+            report = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(report, dict) and "status" in report:
+            return report
+    raise ValueError("pay.mjs printed no report")
+
+
+async def pay_task(resource: str) -> dict[str, Any]:
+    """Runs the TypeScript x402 client against the task's paid endpoint."""
+    proc = await asyncio.create_subprocess_exec(
+        "node", str(PAY_SCRIPT), resource, stdout=asyncio.subprocess.PIPE
+    )
+    out, _ = await proc.communicate()
+    return pay_report(out.decode())
+
+
+async def completed_task(name: str, task_id: str, timeout: float) -> dict[str, Any]:
+    """Reads the A2A task through the bridge until it is COMPLETED."""
+    headers = {"Authorization": f"Bearer {os.environ['BEHALF_TOKEN']}"}
+    async with httpx.AsyncClient(headers=headers, timeout=30) as http:
+        card = await A2ACardResolver(http, f"{bridge()}/agents/{name}").get_agent_card()
+        client = await create_client(card, client_config=ClientConfig(httpx_client=http))
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        try:
+            while True:
+                task = await client.get_task(GetTaskRequest(id=task_id))
+                if task.status.state == TaskState.TASK_STATE_COMPLETED:
+                    return MessageToDict(task)
+                if loop.time() > deadline:
+                    raise TimeoutError(f"task {task_id} is {TaskState.Name(task.status.state)}")
+                await asyncio.sleep(0.5)
+        finally:
+            await client.close()
+
+
 async def main(args: argparse.Namespace) -> int:
     factory = client_factory()
     lookup_prompt = f"lookup: {args.lookup}"
@@ -130,7 +184,25 @@ async def main(args: argparse.Namespace) -> int:
         print("inference task is not waiting for payment", file=sys.stderr)
         return 1
     print(f"   {report_payment(pay)}")
-    print("   stopped: paying is not part of this demo")
+    if not args.pay:
+        print("   stopped: pass --pay to pay")
+        return 0
+    print(f"== pay {pay.get('resource')} (x402 auth-capture, TypeScript client)")
+    paid = await pay_task(pay.get("resource", ""))
+    if paid.get("status") != 200:
+        print(f"payment not served: {paid}", file=sys.stderr)
+        return 1
+    result = json.loads(paid["body"])
+    print(f"   served: {result['output']}")
+    print(f"   hold {result['hold']} authorized in tx {paid['settle'].get('transaction')}")
+    task = await completed_task("inference", inf.task_id, 60)
+    art = task["artifacts"][0]
+    receipt = art.get("metadata", {}).get("gno", {}).get("receipt", {})
+    if receipt.get("sig") != result["receipt"]["sig"]:
+        print(f"artifact receipt {receipt} is not the served one", file=sys.stderr)
+        return 1
+    print(f"   task {inf.task_id} COMPLETED: {art['parts'][0].get('text', '')}")
+    print(f"   receipt: sha256 {receipt['sha256'][:16]}… signed by {receipt['key']}")
     return 0
 
 
@@ -141,6 +213,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--lookup", default="test1", help="name or address for the names agent")
     p.add_argument("--prompt", default="summarize the grant", help="inference request")
     p.add_argument("--llm", action="store_true", help="route through an LLM root agent")
+    p.add_argument("--pay", action="store_true", help="pay the inference task (x402, node)")
     p.add_argument(
         "--timeout", type=float, default=120, help="seconds for the whole demo before giving up"
     )
