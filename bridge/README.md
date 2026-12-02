@@ -120,7 +120,7 @@ the fork's facilitator with r/behalf as the escrow realm.
 | `agent` | a configured `paid` realm agent (default `inference`) |
 | `operator` | signer of the realm's operator (the deployer, or the key `SetOperator` named): it signs `MarkPaid`, `Complete`, `Fail` |
 | `facilitator` | the fork's `gnofacilitator`, started with `-escrow-realm <escrow> -approval-url <baseURL>` |
-| `receiptKeyFile` | ed25519 key signing every answer: `behalfd receipt-keygen -out keys/receipt.key` (0600, prints the public key) |
+| `receiptKeyFile` | ed25519 key signing every answer: `behalfd receipt-keygen -out keys/receipt.key` (0600, prints the public key). The public key is published on the agent's card, in the x402 extension's `params` (`receiptKey`, `receiptAlg`, `receiptDomain`) |
 | `secretFile` | optional offer HMAC key (≥ 32 bytes, 0600); unset, offers do not survive a restart |
 | `holdWindow` | capture deadline after the offer (default 1h); at least 2 × (60 s `MarkPaid` margin + `llm.timeout`) |
 | `llm` | any OpenAI-compatible `/chat/completions`; the key from `apiKeyEnv` or `apiKeyFile` (0600), never in the config |

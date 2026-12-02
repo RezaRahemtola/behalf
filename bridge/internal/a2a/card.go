@@ -33,9 +33,15 @@ func ParseRealmCard(s string) (*sdk.AgentCard, []string, error) {
 	return &c, ext, nil
 }
 
+// ReceiptDomain is the first line of the message a delivery receipt signs
+// (infer.Receipt).
+const ReceiptDomain = "behalf-inference-receipt/v1"
+
 // bridgeCard is the realm card served by the bridge: the realm's identity
-// and skills, the bridge's interfaces and capabilities.
-func bridgeCard(realmJSON, url string, paid bool) (*sdk.AgentCard, error) {
+// and skills, the bridge's interfaces and capabilities. receiptKey, when
+// set, is published in the x402 extension's params for clients verifying
+// the paid service's delivery receipts.
+func bridgeCard(realmJSON, url string, paid bool, receiptKey string) (*sdk.AgentCard, error) {
 	c, ext, err := ParseRealmCard(realmJSON)
 	if err != nil {
 		return nil, err
@@ -49,10 +55,14 @@ func bridgeCard(realmJSON, url string, paid bool) (*sdk.AgentCard, error) {
 		c.Capabilities.Extensions = append(c.Capabilities.Extensions, sdk.AgentExtension{URI: uri})
 	}
 	if paid {
-		c.Capabilities.Extensions = append(c.Capabilities.Extensions, sdk.AgentExtension{
+		x := sdk.AgentExtension{
 			URI:         X402ExtensionURI,
 			Description: "Tasks ask for payment as a Behalf hold (x402 auth-capture on gno).",
-		})
+		}
+		if receiptKey != "" {
+			x.Params = map[string]any{"receiptKey": receiptKey, "receiptAlg": "ed25519", "receiptDomain": ReceiptDomain}
+		}
+		c.Capabilities.Extensions = append(c.Capabilities.Extensions, x)
 	}
 	if len(c.DefaultInputModes) == 0 {
 		c.DefaultInputModes = []string{"text/plain"}

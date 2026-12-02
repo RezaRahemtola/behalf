@@ -39,7 +39,7 @@ func TestVerifyCard(t *testing.T) {
 		t.Fatalf("clean echo: %+v, %v", r, err)
 	}
 
-	served, _ := bridgeCard(echoCard, "http://b", false)
+	served, _ := bridgeCard(echoCard, "http://b", false, "")
 	if r, _ := VerifyCard(ctx, q, "r/echo", served); len(r.Mismatches) != 0 {
 		t.Fatalf("served card: %v", r.Mismatches)
 	}

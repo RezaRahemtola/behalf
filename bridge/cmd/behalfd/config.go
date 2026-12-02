@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -417,6 +419,23 @@ func (c *config) payURL(agent string) string {
 	return strings.TrimSuffix(c.BaseURL, "/") + "/pay/" + agent
 }
 
+// receiptPub is the paid service's receipt public key (base64), "" without
+// an inference section.
+func (c *config) receiptPub() (string, error) {
+	if c.Inference == nil {
+		return "", nil
+	}
+	bz, err := session.ReadSecretFile(c.path(c.Inference.ReceiptKeyFile))
+	if err != nil {
+		return "", fmt.Errorf("inference.receiptKeyFile: %w", err)
+	}
+	key, err := infer.ParseKey(string(bz))
+	if err != nil {
+		return "", fmt.Errorf("inference.receiptKeyFile: %w", err)
+	}
+	return base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)), nil
+}
+
 // inferConfig reads the inference service's keys; Chain, Inputs and Logger
 // are the caller's.
 func (c *config) inferConfig() (infer.Config, error) {
@@ -572,9 +591,16 @@ func (c *config) serverConfig() (a2a.Config, error) {
 		}
 		out.Clients = append(out.Clients, a2a.ClientConfig{Name: cc.Name, TokenHash: h, Signer: s})
 	}
+	receiptKey, err := c.receiptPub()
+	if err != nil {
+		return a2a.Config{}, err
+	}
 	for _, ac := range c.Agents {
-		out.Agents = append(out.Agents, a2a.AgentConfig{Name: ac.Name, Realm: ac.Realm, Kind: ac.Kind, Paid: ac.Paid, TCK: ac.TCK,
-			PayURL: c.payURL(ac.Name)})
+		a := a2a.AgentConfig{Name: ac.Name, Realm: ac.Realm, Kind: ac.Kind, Paid: ac.Paid, TCK: ac.TCK, PayURL: c.payURL(ac.Name)}
+		if a.PayURL != "" {
+			a.ReceiptKey = receiptKey
+		}
+		out.Agents = append(out.Agents, a)
 	}
 	return out, nil
 }

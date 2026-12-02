@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"behalf/bridge/internal/a2a"
 )
 
 // Receipt is the service's signature over a response it delivered for a
@@ -25,7 +27,7 @@ type Receipt struct {
 	Sig     string `json:"sig"`    // base64 ed25519 signature over Message()
 }
 
-const receiptDomain = "behalf-inference-receipt/v1"
+const receiptDomain = a2a.ReceiptDomain
 
 // Message is the signed bytes: the domain, chain id, realm, task, hold and
 // response hash, one per line. None of them carries a newline (chain id and

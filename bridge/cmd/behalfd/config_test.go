@@ -245,7 +245,8 @@ func TestInferenceConfig(t *testing.T) {
 	}
 	t.Setenv("T", "a-token-of-16-chars")
 	sc, err := c.serverConfig()
-	if err != nil || sc.Agents[0].PayURL != "http://127.0.0.1:1/pay/inference" || sc.Agents[1].PayURL != "" {
+	if err != nil || sc.Agents[0].PayURL != "http://127.0.0.1:1/pay/inference" || sc.Agents[1].PayURL != "" ||
+		sc.Agents[0].ReceiptKey == "" || !strings.Contains(out.String(), sc.Agents[0].ReceiptKey) || sc.Agents[1].ReceiptKey != "" {
 		t.Fatalf("server config %+v %v", sc.Agents, err)
 	}
 	for _, bad := range []string{

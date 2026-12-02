@@ -42,6 +42,9 @@ type AgentConfig struct {
 	// PayURL is the x402 endpoint paid tasks are paid at (PayURL/<task>);
 	// empty leaves the client to Authorize on chain itself.
 	PayURL string
+	// ReceiptKey is the base64 ed25519 public key the paid service signs
+	// delivery receipts with, published on the card.
+	ReceiptKey string
 	// TCK maps a2a-tck scenario message ids onto the echo realm's inputs.
 	TCK bool
 }
@@ -202,7 +205,7 @@ func (s *Server) newAgent(ctx context.Context, ac AgentConfig, sender push.Sende
 		return nil, fmt.Errorf("read AgentCard: %w", err)
 	}
 	url := s.URL(ac.Name)
-	card, err := bridgeCard(raw, url, ac.Paid)
+	card, err := bridgeCard(raw, url, ac.Paid, ac.ReceiptKey)
 	if err != nil {
 		return nil, err
 	}
