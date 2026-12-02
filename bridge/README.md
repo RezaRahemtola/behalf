@@ -70,7 +70,10 @@ behalfd session revoke -config behalfd.json -name demo-agent   # or -address g1�
   payer that is the TypeScript client's fee, `2 × gasWanted × gas price`
   (`50000` for `gasWanted` 25M at 1ugnot/1000gas, gnodev and onyx-1).
   Defaults: 2000 bytes per other call, 20 % margin. `-spend-limit <ugnot>`
-  overrides it.
+  overrides it. Each approval request is followed by an Authorize once
+  approved, so count it in `-authorizes` too. The fee follows the chain's gas
+  price: if the price may rise over the session's life, raise
+  `-authorize-gas-fee` (or the margin) to match.
 - **At most 16 sessions per account, expired ones included.** `create` reads the
   account's sessions on chain first and refuses the 17th with the list of
   `behalfd session revoke -address …` commands to run, expired sessions first.
@@ -119,7 +122,7 @@ the fork's facilitator with r/behalf as the escrow realm.
 |---|---|
 | `agent` | a configured `paid` realm agent (default `inference`) |
 | `operator` | signer of the realm's operator (the deployer, or the key `SetOperator` named): it signs `MarkPaid`, `Complete`, `Fail` |
-| `facilitator` | the fork's `gnofacilitator`, started with `-escrow-realm <escrow> -approval-url <baseURL>` |
+| `facilitator` | the fork's `gnofacilitator`, started with `-escrow-realm <escrow> -approval-url <origin of baseURL>` (scheme, host and port only) |
 | `receiptKeyFile` | ed25519 key signing every answer: `behalfd receipt-keygen -out keys/receipt.key` (0600, prints the public key). The public key is published on the agent's card, in the x402 extension's `params` (`receiptKey`, `receiptAlg`, `receiptDomain`) |
 | `secretFile` | optional offer HMAC key (≥ 32 bytes, 0600); unset, offers do not survive a restart |
 | `holdWindow` | capture deadline after the offer (default 1h); at least 2 × (60 s `MarkPaid` margin + `llm.timeout`) |
