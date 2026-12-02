@@ -119,7 +119,7 @@ func New(cfg Config) (*Service, error) {
 	if min := MinHoldWindow(cfg.LLMTimeout); window < min {
 		return nil, fmt.Errorf("infer: hold window %s is under %s, twice the realm's MarkPaid margin plus the LLM timeout", window, min)
 	}
-	inner, err := authcapture.NewScheme(authcapture.Config{EscrowRealm: cfg.Escrow, HoldWindow: cfg.HoldWindow, Secret: cfg.Secret})
+	inner, err := authcapture.NewScheme(schemeConfig(cfg))
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +152,14 @@ func New(cfg Config) (*Service, error) {
 
 type priceKey struct{}
 
+// schemeConfig is the x402 scheme's config for cfg (defaults applied).
+func schemeConfig(cfg Config) authcapture.Config {
+	return authcapture.Config{
+		EscrowRealm: cfg.Escrow, HoldWindow: cfg.HoldWindow, Secret: cfg.Secret,
+		MinCaptureSlack: captureNeed(cfg.LLMTimeout),
+	}
+}
+
 type refKey struct{}
 
 // DefaultLLMTimeout is Config.LLMTimeout when left zero.
@@ -161,8 +169,19 @@ const DefaultLLMTimeout = 2 * time.Minute
 // hold with less left before its deadline.
 const markPaidMargin = 60 * time.Second
 
-// MinHoldWindow is the shortest hold window that leaves an offer paid late in
-// its MinCaptureSlack room for MarkPaid's margin and the LLM call.
+// completeSlack is the time left for Complete (capture) after the LLM.
+const completeSlack = 30 * time.Second
+
+// captureNeed is the least time a hold must have left before its deadline
+// to be served: MarkPaid's margin, the LLM call and Complete. It is the
+// scheme's MinCaptureSlack, so a late-paid offer still leaves it.
+func captureNeed(llmTimeout time.Duration) time.Duration {
+	return markPaidMargin + llmTimeout + completeSlack
+}
+
+// MinHoldWindow is the shortest hold window: twice MarkPaid's margin plus
+// the LLM timeout, which also keeps captureNeed below the window as the
+// scheme requires of MinCaptureSlack.
 func MinHoldWindow(llmTimeout time.Duration) time.Duration {
 	return 2 * (markPaidMargin + llmTimeout)
 }
@@ -291,7 +310,7 @@ func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, holdID, 
 }
 
 // checkHold reads the hold and refuses one that does not pay price for task
-// to the realm, bound to input by its ref, with time left for MarkPaid.
+// to the realm, bound to input by its ref, with captureNeed left.
 func (s *Service) checkHold(ctx context.Context, task, holdID, price, input string) (int, error) {
 	raw, err := s.cfg.Chain.QEvalCall(ctx, s.cfg.Escrow, "GetHold", holdID)
 	if err != nil {
@@ -311,7 +330,7 @@ func (s *Service) checkHold(ctx context.Context, task, holdID, price, input stri
 		return http.StatusConflict, fmt.Errorf("no hold %s", holdID)
 	case h.State != "held" || h.Payee != s.cfg.Realm || h.PaymentID != task || h.Amount < want:
 		return http.StatusConflict, fmt.Errorf("hold %s does not pay %s ugnot to %s for task %s", holdID, price, s.cfg.Realm, task)
-	case h.Deadline <= time.Now().Add(markPaidMargin).Unix():
+	case h.Deadline <= time.Now().Add(captureNeed(s.cfg.LLMTimeout)).Unix():
 		return http.StatusConflict, fmt.Errorf("hold %s is too close to its deadline", holdID)
 	case h.Ref != InputRef(input):
 		return http.StatusForbidden, fmt.Errorf("hold %s pays for another input (its ref is not the input's sha256)", holdID)

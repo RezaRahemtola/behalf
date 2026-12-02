@@ -61,8 +61,12 @@ func newFakeChain() *fakeChain {
 }
 
 func holdJSON(state, ref string) string {
+	return holdDue(state, ref, time.Now().Add(time.Hour))
+}
+
+func holdDue(state, ref string, deadline time.Time) string {
 	bz, _ := json.Marshal(map[string]any{"id": "7/" + task, "grant": 7, "payee": realm, "amount": 100000, "paymentId": task,
-		"deadline": time.Now().Add(time.Hour).Unix(), "ref": ref, "state": state})
+		"deadline": deadline.Unix(), "ref": ref, "state": state})
 	return string(bz)
 }
 
@@ -384,13 +388,15 @@ func TestAHoldIsCheckedBeforeAnyTx(t *testing.T) {
 		hold, holdID, input string
 		code                int
 	}{
-		"other input":     {holdJSON("held", InputRef("summarize")), "7/" + task, "pay me instead", http.StatusForbidden},
-		"no ref":          {holdJSON("held", ""), "7/" + task, "summarize", http.StatusForbidden},
-		"voided":          {holdJSON("voided", InputRef("summarize")), "7/" + task, "summarize", http.StatusConflict},
-		"unknown hold":    {"", "8/" + task, "summarize", http.StatusConflict},
-		"other payee":     {strings.Replace(holdJSON("held", InputRef("summarize")), realm, "g1other", 1), "7/" + task, "summarize", http.StatusConflict},
-		"underpaid":       {strings.Replace(holdJSON("held", InputRef("summarize")), `"amount":100000`, `"amount":99999`, 1), "7/" + task, "summarize", http.StatusConflict},
-		"other paymentId": {strings.Replace(holdJSON("held", InputRef("summarize")), `"paymentId":"`+task, `"paymentId":"x`, 1), "7/" + task, "summarize", http.StatusConflict},
+		"other input":  {holdJSON("held", InputRef("summarize")), "7/" + task, "pay me instead", http.StatusForbidden},
+		"no ref":       {holdJSON("held", ""), "7/" + task, "summarize", http.StatusForbidden},
+		"voided":       {holdJSON("voided", InputRef("summarize")), "7/" + task, "summarize", http.StatusConflict},
+		"unknown hold": {"", "8/" + task, "summarize", http.StatusConflict},
+		"other payee":  {strings.Replace(holdJSON("held", InputRef("summarize")), realm, "g1other", 1), "7/" + task, "summarize", http.StatusConflict},
+		"underpaid":    {strings.Replace(holdJSON("held", InputRef("summarize")), `"amount":100000`, `"amount":99999`, 1), "7/" + task, "summarize", http.StatusConflict},
+		// MarkPaid's 60s + the 2m default LLM timeout + 30s for Complete.
+		"too close to its deadline": {holdDue("held", InputRef("summarize"), time.Now().Add(3*time.Minute+25*time.Second)), "7/" + task, "summarize", http.StatusConflict},
+		"other paymentId":           {strings.Replace(holdJSON("held", InputRef("summarize")), `"paymentId":"`+task, `"paymentId":"x`, 1), "7/" + task, "summarize", http.StatusConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newFakeChain()
@@ -454,5 +460,20 @@ func TestTheHoldWindowCoversMarkPaidAndTheLLM(t *testing.T) {
 	cfg.HoldWindow = 4 * time.Minute
 	if _, err := New(cfg); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The scheme re-offers an accepted offer only while it leaves MarkPaid, the
+// LLM and Complete their time, however long the LLM timeout.
+func TestTheCaptureSlackCoversMarkPaidTheLLMAndComplete(t *testing.T) {
+	for _, timeout := range []time.Duration{time.Second, 2 * time.Minute, 20 * time.Minute} {
+		cfg := Config{Escrow: escrow, LLMTimeout: timeout, HoldWindow: MinHoldWindow(timeout)}
+		sc := schemeConfig(cfg)
+		if sc.MinCaptureSlack != 90*time.Second+timeout {
+			t.Fatalf("%s: slack %s", timeout, sc.MinCaptureSlack)
+		}
+		if _, err := authcapture.NewScheme(sc); err != nil {
+			t.Fatalf("%s: %v", timeout, err)
+		}
 	}
 }
