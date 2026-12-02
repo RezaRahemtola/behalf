@@ -140,7 +140,8 @@ EOF
 	echo $! >"$DIR/behalfd.pid"
 	for _ in $(seq 1 120); do
 		curl -sf "$BRIDGE/agents/names/.well-known/agent-card.json" >/dev/null && return 0
-		running || break
+		# kill -0, not running: the child may not have exec'd behalfd yet.
+		kill -0 "$(cat "$DIR/behalfd.pid")" 2>/dev/null || break
 		sleep 0.25
 	done
 	tail -20 "$DIR/behalfd.log" >&2
