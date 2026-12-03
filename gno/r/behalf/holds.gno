@@ -49,7 +49,7 @@ const (
 	gcBatch     = 4 // settled holds deleted per placeHold
 	// gcScan and apprScan are the holds and approval records examined per
 	// placeHold, ~0.5M gas each: together they must keep a busy grant's
-	// Authorize under the bridge's 25M (gas_budget.txtar).
+	// Authorize under the gas_budget.txtar caps.
 	gcScan   = 8
 	apprScan = 4
 )
