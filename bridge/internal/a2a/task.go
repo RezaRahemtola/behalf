@@ -47,8 +47,8 @@ type chainEvent struct {
 // errNoTask is GetTaskStatus's "{}": unknown, or garbage-collected.
 var errNoTask = errors.New("no such task on chain")
 
-// errStatusOnly is a state-changing call's {"id","status"} result: the task
-// must be read back with GetTaskStatus.
+// errStatusOnly is a state-changing call's {"id","status"} result, returned
+// with that partial task: the full task must be read back with GetTaskStatus.
 var errStatusOnly = errors.New("status-only task result")
 
 // parseChainTask decodes a GetTaskStatus/SubmitTask result. Reason codes
@@ -66,7 +66,7 @@ func parseChainTask(s string) (*chainTask, error) {
 		return nil, fmt.Errorf("task json: %w", err)
 	}
 	if t.ID != "" && len(t.History) == 0 && t.Status.State != "" {
-		return nil, errStatusOnly
+		return &t, errStatusOnly
 	}
 	if t.ID == "" || len(t.History) == 0 {
 		return nil, fmt.Errorf("task json: missing id or history")

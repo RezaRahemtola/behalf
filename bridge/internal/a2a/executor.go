@@ -187,7 +187,20 @@ func (b *backend) finish(ctx context.Context, ec *a2asrv.ExecutorContext, out *e
 	case err == nil:
 		ct, perr := parseChainTask(res)
 		if errors.Is(perr, errStatusOnly) {
-			ct, perr = b.fetch(ctx, ec.TaskID)
+			// The tx succeeded: a failed read-back must not report it as refused.
+			full, ferr := b.fetch(ctx, ec.TaskID)
+			if ferr != nil {
+				b.log.Warn("read back after "+fn, "task", ec.TaskID, "err", ferr)
+				full, ferr = b.resolve(ctx, ec.TaskID, hash, historyLen(prev))
+			}
+			if ferr != nil {
+				b.log.Warn("read back after "+fn, "task", ec.TaskID, "err", ferr)
+				ev := sdk.NewStatusUpdateEvent(ec, sdk.TaskStateFromString(ct.Status.State), nil)
+				ev.Metadata = map[string]any{"gno": map[string]any{"realm": b.realm, "txHash": hash}}
+				out.emit(ev)
+				return
+			}
+			ct, perr = full, nil
 		}
 		var re *reasonError
 		if errors.As(perr, &re) {
@@ -311,7 +324,9 @@ func (b *backend) resolve(ctx context.Context, id sdk.TaskID, hash string, known
 				case perr == nil:
 					return ct, nil
 				case errors.Is(perr, errStatusOnly):
-					return b.fetch(ctx, id)
+					if ct, err := b.fetch(ctx, id); err == nil {
+						return ct, nil
+					}
 				case errors.As(perr, &re) && re.Code == "ok":
 					return b.fetch(ctx, id)
 				case errors.As(perr, &re):

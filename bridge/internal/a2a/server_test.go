@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1050,5 +1051,73 @@ func TestStaleReadIgnored(t *testing.T) {
 	st, err := a.b.hub.get(ctx, "t1")
 	if err != nil || st.Task.Status.State != sdk.TaskStateCanceled || historyLen(st.Task) != 3 {
 		t.Fatalf("cached %v %v", st, err)
+	}
+}
+
+// readBackFails fails GetTaskStatus reads once on is set: the first fails of
+// them, or all when fails < 0.
+type readBackFails struct {
+	*fakeChain
+	on    atomic.Bool
+	fails atomic.Int32
+}
+
+func (c *readBackFails) QEvalCall(ctx context.Context, pkg, fn string, args ...string) (string, error) {
+	if fn == "GetTaskStatus" && c.on.Load() && (c.fails.Load() < 0 || c.fails.Add(-1) >= 0) {
+		return "", errors.New("rpc reset")
+	}
+	return c.fakeChain.QEvalCall(ctx, pkg, fn, args...)
+}
+
+// A cancel whose tx succeeded is never reported as failed: a failed read-back
+// is retried, and without any read-back the result's state is emitted.
+func TestCancelReadBackFails(t *testing.T) {
+	for name, fails := range map[string]int32{"retried": 2, "never": -1} {
+		t.Run(name, func(t *testing.T) {
+			fc := &readBackFails{fakeChain: newFakeChain()}
+			ts := newTestServer(t, fc, nil)
+			c := ts.client(t, "echo", sdk.TransportProtocolHTTPJSON)
+			task := send(t, c, "input please")
+			fc.fails.Store(fails)
+			fc.on.Store(true)
+			got, err := c.CancelTask(context.Background(), &sdk.CancelTaskRequest{ID: task.ID})
+			if err != nil || got.Status.State != sdk.TaskStateCanceled {
+				t.Fatalf("cancel: %v %v", got, err)
+			}
+			fc.on.Store(false)
+			if s := getState(t, c, task.ID); s != sdk.TaskStateCanceled {
+				t.Fatalf("GetTask %s", s)
+			}
+		})
+	}
+}
+
+// cancelLostOK applies CancelTask but loses its status-only result; the
+// committed tx carries it.
+type cancelLostOK struct{ *readBackFails }
+
+func (c *cancelLostOK) CallWith(ctx context.Context, s chain.Signer, o chain.TxOpts, pkg, fn string, args ...string) (string, string, error) {
+	res, _, err := c.fakeChain.CallWith(ctx, s, o, pkg, fn, args...)
+	if fn != "CancelTask" || err != nil {
+		return res, "tx", err
+	}
+	c.commit("lost5", &chain.TxStatus{Height: 9, Data: []byte("(" + strconv.Quote(res) + " string)\n\n")})
+	return "", "lost5", &chain.UnknownError{Hash: "lost5", Err: errors.New("rpc reset")}
+}
+
+// resolve retries a status-only committed result whose read-back fails.
+func TestUnknownOutcomeCancelStatusOnlyRetried(t *testing.T) {
+	fc := &cancelLostOK{&readBackFails{fakeChain: newFakeChain()}}
+	ts := newTestServer(t, fc, nil)
+	c := ts.client(t, "echo", sdk.TransportProtocolHTTPJSON)
+	task := send(t, c, "input please")
+	fc.fails.Store(2)
+	fc.on.Store(true)
+	got, err := c.CancelTask(context.Background(), &sdk.CancelTaskRequest{ID: task.ID})
+	if err != nil || got.Status.State != sdk.TaskStateCanceled {
+		t.Fatalf("cancel: %v %v", got, err)
+	}
+	if fc.fails.Load() >= 0 {
+		t.Fatalf("read-back retries left: %d", fc.fails.Load())
 	}
 }
