@@ -37,6 +37,9 @@ type Grant struct {
 	RecentN     uint64             // entries ever appended
 	Children    []uint64
 	CreatedAt   int64
+	AP2Mandate  string // sha256 of the open AP2 mandate, lowercase hex; "" if unbound
+	AP2Verifier string // ed25519 pubkey of the attestation verifier, lowercase hex
+	AP2Live     string // hold key of this grant's last AP2 hold
 }
 
 const (
@@ -226,6 +229,41 @@ func Withdraw(cur realm, id uint64, amount int64) {
 	chain.Emit("Withdrawn", "id", strconv.FormatUint(id, 10), "amount", strconv.FormatInt(amount, 10))
 }
 
+// BindAP2 binds an open AP2 mandate to grant gid, once: AuthorizeAP2 then
+// accepts payments attested by verifierKey for that mandate. Owner only.
+func BindAP2(cur realm, gid uint64, mandateHash, verifierKey string) {
+	g := mustGrant(gid)
+	if !isMasterUser(cur, g.Owner) {
+		panic("behalf: unauthorized")
+	}
+	if g.AP2Mandate != "" {
+		panic("behalf: AP2 mandate already bound")
+	}
+	if effectivelyRevoked(g) || expired(g, time.Now().Unix()) {
+		panic("behalf: grant not active")
+	}
+	if !isHex(mandateHash, 64) {
+		panic("behalf: mandateHash must be 64 lowercase hex")
+	}
+	if !isHex(verifierKey, 64) {
+		panic("behalf: verifierKey must be 64 lowercase hex")
+	}
+	g.AP2Mandate, g.AP2Verifier = mandateHash, verifierKey
+	chain.Emit("AP2Bound", "grant", strconv.FormatUint(gid, 10), "mandate", mandateHash)
+}
+
+func isHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // GetGrant returns the public fields of a grant as JSON, or {} if unknown.
 func GetGrant(id uint64) string {
 	g := getGrant(id)
@@ -254,5 +292,8 @@ func GetGrant(id uint64) string {
 		`,"held":` + i(g.Held) +
 		`,"revoked":` + strconv.FormatBool(effectivelyRevoked(g)) +
 		`,"children":[` + strings.Join(kids, ",") + `]` +
-		`,"expires":` + i(g.Rules.Expires) + `}`
+		`,"expires":` + i(g.Rules.Expires) +
+		`,"ap2Mandate":"` + g.AP2Mandate +
+		`","ap2Verifier":"` + g.AP2Verifier +
+		`","ap2Live":"` + g.AP2Live + `"}`
 }

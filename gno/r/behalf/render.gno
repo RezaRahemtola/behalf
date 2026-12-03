@@ -233,6 +233,9 @@ func renderGrant(g *Grant) string {
 		b.WriteString("- Deposit: " + a2a.GNOT(g.Deposit) + " GNOT; paid " + a2a.GNOT(g.Paid) + ", held " + a2a.GNOT(g.Held) +
 			" (incl. child grants), free " + a2a.GNOT(freeFunds(g)) + "\n")
 	}
+	if g.AP2Mandate != "" {
+		b.WriteString("- AP2 mandate bound: `" + g.AP2Mandate + "` (verifier `" + g.AP2Verifier + "`)\n")
+	}
 	b.WriteString("- Raw JSON: `GetGrant(" + u64(g.ID) + ")`\n")
 
 	b.WriteString("\n## Rules\n\n")
