@@ -76,6 +76,10 @@ func main(cur realm) {
 //       {
 //         "key": "mandate",
 //         "value": "6d0f6b3b8c1e2a4f5d7c9e0b1a2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e"
+//       },
+//       {
+//         "key": "verifier",
+//         "value": "2a5a2f65d750863e5afefce8ddfca8f07edd3b92e653f3f01f40742fa4b0b8dd"
 //       }
 //     ],
 //     "pkg_path": "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"

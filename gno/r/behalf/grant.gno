@@ -249,7 +249,7 @@ func BindAP2(cur realm, gid uint64, mandateHash, verifierKey string) {
 		panic("behalf: verifierKey must be 64 lowercase hex")
 	}
 	g.AP2Mandate, g.AP2Verifier = mandateHash, verifierKey
-	chain.Emit("AP2Bound", "grant", strconv.FormatUint(gid, 10), "mandate", mandateHash)
+	chain.Emit("AP2Bound", "grant", strconv.FormatUint(gid, 10), "mandate", mandateHash, "verifier", verifierKey)
 }
 
 func isHex(s string, n int) bool {
