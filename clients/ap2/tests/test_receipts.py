@@ -1,5 +1,6 @@
 import base64
 import json
+import socket
 import threading
 
 import httpx
@@ -106,5 +107,26 @@ def test_http_api(env):
         pub = keys.JWK(**info["receiptKey"])
         closed = env.v.store.attestation(7, "task-1")["closed"][0]
         assert receipts.verify(r.json()["receipt"], pub, closed) == {"verified": True}
+    finally:
+        srv.shutdown()
+
+
+def test_http_content_length_is_strict(env):
+    srv = make_server(env.v, "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+
+    def raw(headers: str, body: bytes = b"") -> int:
+        with socket.create_connection(("127.0.0.1", port), timeout=15) as s:
+            s.sendall(f"POST /attest HTTP/1.1\r\nHost: x\r\n{headers}\r\n".encode() + body)
+            s.shutdown(socket.SHUT_WR)
+            return int(s.makefile("rb").readline().split()[1])
+
+    try:
+        assert raw("") == 400
+        assert raw("Content-Length: x\r\n") == 400
+        assert raw("Content-Length: -1\r\n") == 400
+        assert raw(f"Content-Length: {64 * 1024 + 1}\r\n") == 413
+        assert raw("Content-Length: 10\r\n", b"{}") == 400
     finally:
         srv.shutdown()

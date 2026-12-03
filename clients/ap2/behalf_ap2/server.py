@@ -14,11 +14,21 @@ from .verifier import Refused, Verifier
 
 log = logging.getLogger(__name__)
 MAX_BODY = 64 * 1024
-STATUS = {"bad_request": 400, "unknown_grant": 404, "unknown_hold": 404, "no_receipts": 404}
+STATUS = {
+    "bad_request": 400,
+    "too_large": 413,
+    "unknown_grant": 404,
+    "unknown_hold": 404,
+    "no_receipts": 404,
+}
+# Seconds a connection may stay idle mid-request.
+TIMEOUT = 10
 
 
 def make_server(v: Verifier, host: str, port: int) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        timeout = TIMEOUT
+
         def _send(self, code: int, body: dict) -> None:
             bz = json.dumps(body).encode()
             self.send_response(code)
@@ -31,11 +41,17 @@ def make_server(v: Verifier, host: str, port: int) -> ThreadingHTTPServer:
             self._send(STATUS.get(e.reason, 422), {"error": e.reason, "message": e.detail})
 
         def _body(self) -> dict:
-            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.headers.get("Content-Length")
+            if raw is None or not raw.isascii() or not raw.isdigit():
+                raise Refused("bad_request", "Content-Length required")
+            n = int(raw)
             if n > MAX_BODY:
-                raise Refused("bad_request", "body too large")
+                raise Refused("too_large", f"body over {MAX_BODY} bytes")
+            data = self.rfile.read(n)
+            if len(data) != n:
+                raise Refused("bad_request", "body shorter than Content-Length")
             try:
-                body = json.loads(self.rfile.read(n) or b"{}")
+                body = json.loads(data)
             except json.JSONDecodeError as e:
                 raise Refused("bad_request", f"json: {e}") from e
             if not isinstance(body, dict):
