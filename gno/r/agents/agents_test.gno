@@ -129,6 +129,17 @@ func TestRecordEvents(cur realm, t *testing.T) {
 	uassert.AbortsWithMessage(t, cur, "agents: unknown denial reason: denied:bogus", func() { Record(cross(cur), id, "denied:bogus", "", 0) })
 }
 
+func TestRecordEveryReason(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	id := "gno.land/r/reasons/v0"
+	for _, r := range reasons {
+		Record(cross(cur), id, "denied:"+r, "", 0)
+	}
+	uassert.Equal(t, len(reasons), len(get(id).byReason))
+	uassert.True(t, strings.Contains(Stats(id), `"denied":12,`), Stats(id))
+	uassert.True(t, strings.Contains(Stats(id), `"unauthorized":1,"mandate_in_use":1}`), Stats(id))
+}
+
 func TestRegistrationJSON(cur realm, t *testing.T) {
 	p := "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/reg/v0"
 	testing.SetRealm(testing.NewCodeRealm(p))

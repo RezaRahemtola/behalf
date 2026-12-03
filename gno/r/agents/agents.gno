@@ -13,11 +13,12 @@ const (
 	selfWeb    = "/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
 )
 
-// reasons is sorted; denied-by-reason counters are indexed by position.
+// reasons are append-only: denied-by-reason counters are indexed by position,
+// and byReason must have len(reasons) slots.
 var reasons = []string{
 	"already_settled", "amount_out_of_range", "budget_exceeded", "exceeds_parent",
 	"expired", "needs_approval", "outside_execution_date", "payee_not_allowed",
-	"recurrence_exceeded", "revoked", "unauthorized",
+	"recurrence_exceeded", "revoked", "unauthorized", "mandate_in_use",
 }
 
 type service struct{ name, endpoint string }
@@ -29,7 +30,7 @@ type agent struct {
 	reclaimed, approved, rejected int
 	delegated, denied             int
 	volume                        int64
-	byReason                      [11]int
+	byReason                      [12]int
 	// Distinct paid payees (captures only). The first maxInlinePeers live in
 	// peerList; beyond that peers is a set of all of them and peerList is unused.
 	peerList []string
