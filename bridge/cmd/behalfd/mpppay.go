@@ -28,11 +28,12 @@ func mppPay(args []string, stdout, stderr io.Writer) int {
 	keyFile := fs.String("key", "", "session key file (behalfd session create)")
 	grant := fs.String("grant", "", "grant id the session key pays from")
 	escrow := fs.String("escrow", "", "Behalf realm path; challenges naming another are refused")
-	maxAmount := fs.Int64("max-amount", 0, "refuse challenges charging more ugnot (0: no limit)")
+	maxAmount := fs.Int64("max-amount", 0, "refuse challenges charging more ugnot (required, > 0)")
+	payee := fs.String("payee", "", "refuse challenges paying another recipient (realm path or g1 address)")
 	gasFee := fs.String("gas-fee", "50000ugnot", "Authorize tx fee")
 	gasWanted := fs.Int64("gas-wanted", 25_000_000, "Authorize tx gas limit")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *keyFile == "" || *grant == "" || *escrow == "" {
-		fmt.Fprintln(stderr, "usage: behalfd mpp-pay -key <session key file> -grant <gid> -escrow <behalf realm> [-rpc URL] [-max-amount N] <url>")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *keyFile == "" || *grant == "" || *escrow == "" || *maxAmount <= 0 {
+		fmt.Fprintln(stderr, "usage: behalfd mpp-pay -key <session key file> -grant <gid> -escrow <behalf realm> -max-amount <ugnot> [-payee <realm>] [-rpc URL] <url>")
 		return 2
 	}
 	kf, err := session.ReadKeyFile(*keyFile)
@@ -52,7 +53,7 @@ func mppPay(args []string, stdout, stderr io.Writer) int {
 	}
 	defer c.Close()
 	payer := &mppgno.Payer{
-		Grant: *grant, ChainID: kf.ChainID, Escrow: *escrow, Caller: signer.Caller(), MaxAmount: *maxAmount,
+		Grant: *grant, ChainID: kf.ChainID, Escrow: *escrow, Caller: signer.Caller(), MaxAmount: *maxAmount, Payee: *payee,
 		Sign: func(_ context.Context, msg vm.MsgCall) ([]byte, error) {
 			return c.Sign(signer, chain.TxOpts{GasFee: *gasFee, GasWanted: *gasWanted}, msg)
 		},

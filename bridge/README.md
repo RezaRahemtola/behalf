@@ -176,11 +176,13 @@ a replayed credential is refused (409 once served; `invalid-challenge` from the
 facilitator otherwise).
 
 ```sh
-behalfd mpp-pay -key sessions/demo-agent.json -grant 7 \
-  -escrow gno.land/r/<ns>/behalf/v0 http://127.0.0.1:8090/mpp/inference/<task>
+behalfd mpp-pay -key sessions/demo-agent.json -grant 7 -escrow gno.land/r/<ns>/behalf/v0 \
+  -max-amount 100000 -payee gno.land/r/<ns>/agents/inference/v0 http://127.0.0.1:8090/mpp/inference/<task>
 ```
 
-It signs once and never re-signs a refused challenge. Charge only: no MPP
+It refuses a challenge for another chain or escrow, above `-max-amount`
+(required) or, with `-payee`, to another recipient; it signs once and never
+re-signs a refused challenge. Charge only: no MPP
 session intent (future work: a voucher realm). Limits are listed in the
 draft's §11.
 

@@ -269,8 +269,13 @@ func TestThePayerChecksTheChallenge(t *testing.T) {
 		!reflect.DeepEqual(msg.Args[:4], []string{"7", payee, "100000", task}) || msg.Args[5] != ref || msg.MaxDeposit.String() != "500000ugnot" {
 		t.Fatalf("%+v %v", msg, err)
 	}
+	p.MaxAmount, p.Payee = 100000, payee
+	if _, err := p.Authorize(charge().Request()); err != nil {
+		t.Fatalf("within the limits: %v", err)
+	}
 	p.MaxAmount = 50000
 	for name, c := range map[string]func(*mppgno.Charge){
+		"payee":    func(c *mppgno.Charge) { c.Amount, c.Recipient = "1", "gno.land/r/g1x/other" },
 		"chain":    func(c *mppgno.Charge) { c.ChainID = "onyx-1" },
 		"escrow":   func(c *mppgno.Charge) { c.Escrow = "gno.land/r/g1x/evil" },
 		"deadline": func(c *mppgno.Charge) { c.Deadline = 1 },

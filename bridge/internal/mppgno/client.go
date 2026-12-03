@@ -29,7 +29,9 @@ type Payer struct {
 	// Sign signs msg as a whole transaction and returns its amino bytes.
 	Sign func(ctx context.Context, msg vm.MsgCall) ([]byte, error)
 	// MaxAmount, when set, refuses challenges charging more ugnot.
-	MaxAmount  int64
+	MaxAmount int64
+	// Payee, when set, refuses challenges paying another recipient.
+	Payee      string
 	MaxDeposit int64
 }
 
@@ -39,8 +41,8 @@ func (p *Payer) Name() string   { return MethodName }
 func (p *Payer) Intent() string { return IntentName }
 
 // CreateCredential signs the Authorize the challenge asks for, after checking
-// it pays from this payer's chain and escrow, within MaxAmount and with a
-// deadline still ahead.
+// it pays from this payer's chain and escrow, to Payee, within MaxAmount and
+// with a deadline still ahead.
 func (p *Payer) CreateCredential(ctx context.Context, ch *mpp.Challenge) (*mpp.Credential, error) {
 	msg, err := p.Authorize(ch.Request)
 	if err != nil {
@@ -68,6 +70,8 @@ func (p *Payer) Authorize(request map[string]any) (vm.MsgCall, error) {
 		return vm.MsgCall{}, fmt.Errorf("mppgno: challenge is for chain %q, not %q", c.ChainID, p.ChainID)
 	case c.Escrow != p.Escrow:
 		return vm.MsgCall{}, fmt.Errorf("mppgno: challenge names escrow %q, not %q", c.Escrow, p.Escrow)
+	case p.Payee != "" && c.Recipient != p.Payee:
+		return vm.MsgCall{}, fmt.Errorf("mppgno: challenge pays %q, not %q", c.Recipient, p.Payee)
 	case p.MaxAmount > 0 && amount > p.MaxAmount:
 		return vm.MsgCall{}, fmt.Errorf("mppgno: challenge charges %d ugnot, over the %d limit", amount, p.MaxAmount)
 	case c.Deadline <= time.Now().Unix():

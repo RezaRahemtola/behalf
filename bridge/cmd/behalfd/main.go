@@ -68,7 +68,7 @@ func usage() {
   behalfd session revoke -config <file> (-address <g1...> | -name <agent>) [-master <signer>]
   behalfd session size [-authorizes N] [-approvals N] [-calls N] [-call-bytes B] [-gas-fee F] [-margin P]
   behalfd reclaim -config <file> [-signer <name>] [-lookback <blocks> | -from <height>] [-max N] [-dry-run]
-  behalfd mpp-pay -key <session key file> -grant <gid> -escrow <behalf realm> [-rpc URL] [-max-amount N] <url>`)
+  behalfd mpp-pay -key <session key file> -grant <gid> -escrow <behalf realm> -max-amount <ugnot> [-payee <realm>] [-rpc URL] <url>`)
 }
 
 func serve(args []string) int {
