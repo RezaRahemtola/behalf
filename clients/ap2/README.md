@@ -53,8 +53,11 @@ subprocess.
 - `MandateClient.verify`: TAP signature on the open mandate, key binding by the
   `cnf` key, `aud`, and `nonce` = paymentID.
 - `PaymentMandateChain.verify(expected_transaction_id=paymentID,
-  mandate_context=…)`: amount range, payees, payment instrument, budget against
-  the grant's on-chain `spent`, and recurrence against its `periodCount`.
+  mandate_context=…)`: amount range, payees, payment instrument and budget
+  against the grant's on-chain `spent`. Recurrence is passed as 0 uses: the
+  mandate's `payment.agent_recurrence` is display-only and the realm enforces
+  the grant's `recurrence` per period (`periodCount` read off-chain may belong
+  to a window that already ended).
 - The request matches the closed mandate: `payee.id` = payee, `amount × 10 000`
   = ugnot, `payment_instrument` = `{id: <gid>, type: gno.behalf.grant}`.
 - One set of terms per (grant, paymentID). Presenting the same terms again is
@@ -121,8 +124,8 @@ read them. Size the agent's session with `behalfd session create
   mandates; it enforces the grant's rules.
 - **SDK v0.2.0 workarounds.** `AgentRecurrence` is built with
   `model_construct`, because its `Frequency` enum breaks `MandateClient.create`.
-  `AgentRecurrenceEvaluator` counts lifetime uses, so it is given the grant's
-  current-period count.
+  `AgentRecurrenceEvaluator` counts lifetime uses, not per period, so the
+  verifier leaves recurrence to the realm (see above).
 - **Trust.** The TAP and the verifier are operated by us. Receipts are issued
   by the verifier service. There is one live presentation per grant, not per
   mandate: an owner who binds the same mandate hash to two grants gets two.

@@ -109,9 +109,11 @@ class Verifier:
         except Exception as e:
             raise Refused("invalid_mandate", f"{type(e).__name__}: {e}") from e
 
+        # total_uses=0: the realm enforces recurrence per period; the SDK
+        # counts lifetime uses and periodCount may be from a past window.
         ctx = MandateContext(
             total_amount=-(-int(grant["spent"]) // mandates.UGNOT_PER_MINOR),
-            total_uses=int(grant["periodCount"]),
+            total_uses=0,
         )
         violations = parsed.verify(expected_transaction_id=pid, mandate_context=ctx)
         if violations:

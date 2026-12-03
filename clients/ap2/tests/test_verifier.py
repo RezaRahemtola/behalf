@@ -72,8 +72,12 @@ def test_constraints(env):
     assert refused(env, env.request(amount=1010000)) == "constraint_violation"
     env.chain.grants[7]["spent"] = 1950000
     assert refused(env, env.request()) == "constraint_violation"
-    env.chain.grants[7]["spent"], env.chain.grants[7]["periodCount"] = 0, 3
-    assert refused(env, env.request()) == "constraint_violation"
+
+
+def test_recurrence_is_left_to_the_realm(env):
+    # periodCount of a past window at the limit: the realm resets it.
+    env.chain.grants[7]["periodCount"] = 3
+    assert len(env.v.attest(env.request())["attestation"]) == 128
 
 
 def test_request_must_match_the_closed_mandate(env):
