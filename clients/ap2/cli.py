@@ -64,7 +64,7 @@ def cmd_issue(a) -> int:
     bind = [
         "gnokey", "maketx", "call", "-pkgpath", a.escrow, "-func", "BindAP2",
         "-args", str(a.grant), "-args", h, "-args", a.verifier_key,
-        "-gas-fee", "1000000ugnot", "-gas-wanted", "20000000", "-broadcast",
+        "-gas-fee", "30000ugnot", "-gas-wanted", "15000000", "-broadcast",
         "-chainid", a.chain_id, "-remote", a.rpc, "<owner key>",
     ]  # fmt: skip
     out({"mandateHash": h, "verifierKey": a.verifier_key, "bindAP2": shlex.join(bind)})
