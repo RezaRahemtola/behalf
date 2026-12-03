@@ -10,11 +10,19 @@ import (
 const hexDigits = "0123456789abcdef"
 
 // quote returns s as a JSON string literal; invalid UTF-8 becomes U+FFFD.
+// Runs of bytes that need no escaping are copied with one WriteString: a
+// per-byte write costs ~20K gas per byte.
 func quote(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
+	start := 0
 	for i := 0; i < len(s); {
 		c := s[i]
+		if c >= 0x20 && c < utf8.RuneSelf && c != '"' && c != '\\' {
+			i++
+			continue
+		}
+		b.WriteString(s[start:i])
 		if c >= utf8.RuneSelf {
 			r, size := utf8.DecodeRuneInString(s[i:])
 			if r == utf8.RuneError && size == 1 {
@@ -23,28 +31,29 @@ func quote(s string) string {
 				b.WriteString(s[i : i+size])
 			}
 			i += size
+			start = i
 			continue
 		}
-		switch {
-		case c == '"':
+		switch c {
+		case '"':
 			b.WriteString(`\"`)
-		case c == '\\':
+		case '\\':
 			b.WriteString(`\\`)
-		case c == '\n':
+		case '\n':
 			b.WriteString(`\n`)
-		case c == '\r':
+		case '\r':
 			b.WriteString(`\r`)
-		case c == '\t':
+		case '\t':
 			b.WriteString(`\t`)
-		case c < 0x20:
+		default:
 			b.WriteString(`\u00`)
 			b.WriteByte(hexDigits[c>>4])
 			b.WriteByte(hexDigits[c&0xf])
-		default:
-			b.WriteByte(c)
 		}
 		i++
+		start = i
 	}
+	b.WriteString(s[start:])
 	b.WriteByte('"')
 	return b.String()
 }

@@ -3,6 +3,7 @@ package a2a
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"gno.land/p/nt/uassert/v0"
 	"gno.land/p/nt/urequire/v0"
@@ -41,6 +42,65 @@ func TestEscapeInvalidUTF8(t *testing.T) {
 	// truncated multi-byte sequence followed by a valid rune
 	uassert.Equal(t, "\"\ufffd\u00e9\"", quote("\xe4\u00e9"))
 	uassert.Equal(t, "\"\u4e16\"", quote("\u4e16"))
+}
+
+// quoteRef is the byte-at-a-time encoder quote must match.
+func quoteRef(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c >= utf8.RuneSelf {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size == 1 {
+				b.WriteString("\ufffd")
+			} else {
+				b.WriteString(s[i : i+size])
+			}
+			i += size
+			continue
+		}
+		switch {
+		case c == '"':
+			b.WriteString(`\"`)
+		case c == '\\':
+			b.WriteString(`\\`)
+		case c == '\n':
+			b.WriteString(`\n`)
+		case c == '\r':
+			b.WriteString(`\r`)
+		case c == '\t':
+			b.WriteString(`\t`)
+		case c < 0x20:
+			b.WriteString(`\u00`)
+			b.WriteByte(hexDigits[c>>4])
+			b.WriteByte(hexDigits[c&0xf])
+		default:
+			b.WriteByte(c)
+		}
+		i++
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func TestQuoteMatchesRef(t *testing.T) {
+	for _, s := range []string{
+		"", "a", "plain ascii text", `"`, `\`, `""\\`, "\x00", "\x1f\x7f\x20",
+		"</script><script>alert(1)</script>", `{"v":1,"sig":"a\"b"}`,
+		"h\u00e9llo \u4e16\u754c \U0001F600", "\xff", "a\xffb", "\x80\xc3(", "\xe4\u00e9",
+		"\xed\xa0\x80", "\xf4\x90\x80\x80", "\u2028\u2029", "tab\there\r\nnext",
+		"trailing\\", "\"leading", "mixed \x01\u00e9\"\\\n end",
+		"data:text/plain;charset=utf-8,The%20quick%20brown%20fox",
+	} {
+		uassert.Equal(t, quoteRef(s), quote(s), s)
+	}
+	var all strings.Builder
+	for c := 0; c < 256; c++ {
+		all.WriteByte(byte(c))
+		uassert.Equal(t, quoteRef(string([]byte{byte(c)})), quote(string([]byte{byte(c)})))
+	}
+	uassert.Equal(t, quoteRef(all.String()), quote(all.String()))
 }
 
 func TestTaskJSONEscapes(t *testing.T) {
