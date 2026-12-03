@@ -86,9 +86,42 @@ def cmd_present(a) -> int:
     return 0
 
 
+def check_attestation(a, chain: str, att: dict) -> str:
+    """Why att does not attest exactly the requested payment, or ""."""
+    open_tok, closed_seg = mandates.split_chain(chain)
+    want = {
+        "realm": a.escrow,
+        "grant": a.grant,
+        "mandate": mandates.sha256_hex(open_tok),
+        "closed": mandates.sha256_hex(closed_seg),
+        "payee": a.payee,
+        "amount": a.amount,
+        "paymentId": a.payment_id,
+        "deadline": a.deadline,
+        "ref": a.ref,
+    }
+    got = att.get("payment") or {}
+    for k, v in want.items():
+        if got.get(k) != v:
+            return f"attested {k} {got.get(k)!r}, requested {v!r}"
+    if att.get("closed") != want["closed"] or att.get("mandate") != want["mandate"]:
+        return "attestation hashes differ from its payment"
+    return ""
+
+
 def cmd_pay(a) -> int:
     v = httpx.Client(base_url=a.verifier, timeout=30)
     info = v.get("/info").raise_for_status().json()
+    if info.get("realm") != a.escrow:
+        out(
+            {
+                "refused": {
+                    "error": "wrong_realm",
+                    "message": f"verifier attests for {info.get('realm')}",
+                }
+            }
+        )
+        return 1
     chain = present_chain(a, info["aud"])
     r = v.post(
         "/attest",
@@ -106,10 +139,13 @@ def cmd_pay(a) -> int:
         out({"refused": r.json()})
         return 1
     att = r.json()
+    if why := check_attestation(a, chain, att):
+        out({"refused": {"error": "attestation_mismatch", "message": why}})
+        return 1
     p = subprocess.run(
         [
             a.behalfd, "ap2-authorize", "-rpc", a.rpc, "-key", a.session_key,
-            "-escrow", info["realm"], "-grant", str(a.grant), "-payee", a.payee,
+            "-escrow", a.escrow, "-grant", str(a.grant), "-payee", a.payee,
             "-amount", str(a.amount), "-payment-id", a.payment_id,
             "-deadline", str(a.deadline), "-ref", a.ref,
             "-closed", att["closed"], "-attestation", att["attestation"],
