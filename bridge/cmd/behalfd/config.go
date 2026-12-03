@@ -21,6 +21,7 @@ import (
 
 	"behalf/bridge/internal/a2a"
 	"behalf/bridge/internal/chain"
+	"behalf/bridge/internal/erc8004"
 	"behalf/bridge/internal/infer"
 	"behalf/bridge/internal/session"
 	"behalf/bridge/internal/web"
@@ -79,8 +80,20 @@ type config struct {
 	Web *webConfig `json:"web"`
 	// Inference enables the paid inference service at /pay/<agent>/<task>.
 	Inference *inferenceConfig `json:"inference"`
+	// ERC8004 serves the agents' ERC-8004 registration files.
+	ERC8004 *erc8004Config `json:"erc8004"`
 
 	dir string
+}
+
+// erc8004Config serves /agents/<name>/registration.json for the realm
+// agents and /.well-known/agent-registration.json; scripts/erc8004-register.sh
+// records each agent's id under agents.
+type erc8004Config struct {
+	Registry    string            `json:"registry"`    // CAIP-10 identity registry, e.g. eip155:84532:0x8004A818...
+	AgentsRealm string            `json:"agentsRealm"` // r/agents path; default <namespace>/agents/v0
+	Image       string            `json:"image"`       // optional registration image URL
+	Agents      map[string]uint64 `json:"agents"`      // agent name -> registry agent id
 }
 
 // inferenceConfig is the paid inference service of one paid realm agent.
@@ -350,6 +363,9 @@ func (c *config) validate() error {
 		}
 	}
 	if err := c.validateInference(); err != nil {
+		return err
+	}
+	if err := c.validateERC8004(); err != nil {
 		return err
 	}
 	if c.BaseURL == "" {
@@ -629,4 +645,45 @@ func tokenHash(cc clientConfig) ([32]byte, error) {
 		return h, fmt.Errorf("set exactly one of tokenSHA256 and tokenEnv")
 	}
 	return h, nil
+}
+
+func (c *config) validateERC8004() error {
+	e := c.ERC8004
+	if e == nil {
+		return nil
+	}
+	if !erc8004.RegistryPattern.MatchString(e.Registry) {
+		return fmt.Errorf("erc8004.registry %q: want eip155:<chain>:0x<address>", e.Registry)
+	}
+	if e.AgentsRealm == "" {
+		if c.Namespace == "" {
+			return fmt.Errorf("erc8004: set agentsRealm or namespace")
+		}
+		e.AgentsRealm = "gno.land/r/" + c.Namespace + "/agents/v0"
+	}
+	realms := map[string]bool{}
+	for _, ac := range c.Agents {
+		realms[ac.Name] = ac.Kind == a2a.KindRealm
+	}
+	for name, id := range e.Agents {
+		if !realms[name] || id == 0 {
+			return fmt.Errorf("erc8004.agents[%s]: want a configured realm agent and a positive id", name)
+		}
+	}
+	return nil
+}
+
+// erc8004Server is nil without an erc8004 section; BaseURL must be final.
+func (c *config) erc8004Server(r erc8004.Renderer) (*erc8004.Server, error) {
+	e := c.ERC8004
+	if e == nil {
+		return nil, nil
+	}
+	cfg := erc8004.Config{Chain: r, AgentsRealm: e.AgentsRealm, BaseURL: c.BaseURL, ChainID: c.ChainID, Registry: e.Registry, Image: e.Image}
+	for _, ac := range c.Agents {
+		if ac.Kind == a2a.KindRealm {
+			cfg.Agents = append(cfg.Agents, erc8004.Agent{Name: ac.Name, Realm: ac.Realm, AgentID: e.Agents[ac.Name]})
+		}
+	}
+	return erc8004.New(cfg)
 }

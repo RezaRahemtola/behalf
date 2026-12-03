@@ -266,3 +266,28 @@ func TestInferenceConfig(t *testing.T) {
 		t.Fatal("world-readable api key file accepted")
 	}
 }
+
+func TestERC8004Config(t *testing.T) {
+	const reg = "eip155:84532:0x8004A818BFB912233c491871b3d84c89A494BD9e"
+	base := `{"listen":"l","rpc":"r","chainId":"dev","namespace":"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5","agents":[{"name":"echo","realm":"gno.land/r/x/echo"},{"name":"ap","realm":"gno.land/r/x/b","kind":"approvals"}],"signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],"erc8004":`
+	for _, tc := range []struct {
+		e  string
+		ok bool
+	}{
+		{`{"registry":"` + reg + `","agents":{"echo":11038}}`, true},
+		{`{"registry":"0x8004"}`, false},
+		{`{"registry":"` + reg + `","agents":{"nope":1}}`, false},
+		{`{"registry":"` + reg + `","agents":{"ap":1}}`, false},
+		{`{"registry":"` + reg + `","agents":{"echo":0}}`, false},
+	} {
+		p := filepath.Join(t.TempDir(), "c.json")
+		os.WriteFile(p, []byte(base+tc.e+`}`), 0o600)
+		c, err := loadConfig(p)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.e, err)
+		}
+		if err == nil && c.ERC8004.AgentsRealm != "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0" {
+			t.Errorf("agentsRealm %q", c.ERC8004.AgentsRealm)
+		}
+	}
+}

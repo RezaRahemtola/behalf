@@ -123,6 +123,13 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 		}
 		pages.Register(root)
 	}
+	reg, err := cfg.erc8004Server(c)
+	if err != nil {
+		return err
+	}
+	if reg != nil {
+		reg.Register(root)
+	}
 	if cfg.Inference != nil {
 		ic, err := cfg.inferConfig()
 		if err != nil {
