@@ -1,6 +1,6 @@
 // Package infer is the paid inference service: an HTTP endpoint, behind x402
-// auth-capture, that serves an inference realm task once its price is held in
-// r/behalf. The hold's payment id is the task id. The operator links the
+// auth-capture or an MPP gno charge, that serves an inference realm task once
+// its price is held in r/behalf. The hold's payment id is the task id. The operator links the
 // hold (MarkPaid), the LLM answers the task's input, and Complete stores a
 // signed receipt and captures the hold; an upstream failure calls Fail, which
 // voids it. A hold left behind (service down, MarkPaid refused) is the
@@ -10,7 +10,10 @@ package infer
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tempoxyz/mpp-go/pkg/mpp"
+	mppserver "github.com/tempoxyz/mpp-go/pkg/server"
 	x402 "github.com/x402-foundation/x402/go/v2"
 	x402http "github.com/x402-foundation/x402/go/v2/http"
 	nethttpmw "github.com/x402-foundation/x402/go/v2/http/nethttp"
@@ -33,6 +38,7 @@ import (
 	"github.com/gnolang/x402/server/authcapture"
 
 	"behalf/bridge/internal/chain"
+	"behalf/bridge/internal/mppgno"
 )
 
 // Chain is the part of *chain.Client the service uses.
@@ -59,12 +65,14 @@ type Config struct {
 	ReceiptKey ed25519.PrivateKey
 	LLM        LLM
 	LLMTimeout time.Duration // default 2m
-	// Facilitator settles holds (the x402 fork's gnofacilitator).
+	// Facilitator settles holds (the x402 fork's gnofacilitator), for x402
+	// and MPP alike.
 	Facilitator x402.FacilitatorClient
 	// HoldWindow is how long a hold waits for its capture; default 1h. It
 	// must exceed the realm's MarkPaid margin (60s) plus the LLM's time.
 	HoldWindow time.Duration
-	// Secret keys the offers (>= 32 bytes); nil draws one per process.
+	// Secret keys the x402 offers and MPP challenges (>= 32 bytes); nil
+	// draws one per process.
 	Secret []byte
 	// ResultURL is where a response too long for the on-chain artifact URI
 	// is served: ResultURL + "/" + task + "/result".
@@ -75,10 +83,13 @@ type Config struct {
 
 // Service serves POST /{task} (x402), POST /{task}?hold=<hold id> (a hold
 // placed on chain outside x402, its ref the input's InputRef) and
-// GET /{task}/result; mount it under a prefix with StripPrefix.
+// GET /{task}/result; mount it under a prefix with StripPrefix. MPPHandler
+// serves POST /{task} paid with an MPP gno charge.
 type Service struct {
 	cfg     Config
 	handler http.Handler
+	mpp     *mppgno.Server
+	window  time.Duration
 
 	mu       sync.Mutex
 	inflight map[string]bool
@@ -93,6 +104,7 @@ type Result struct {
 	Hold        string  `json:"hold"`
 	Payer       string  `json:"payer"`
 	AuthorizeTx string  `json:"authorizeTx"`
+	CaptureTx   string  `json:"captureTx,omitempty"` // Complete's tx hash, hex like AuthorizeTx
 }
 
 // New builds the service and its x402 middleware; it asks the facilitator
@@ -119,12 +131,26 @@ func New(cfg Config) (*Service, error) {
 	if min := MinHoldWindow(cfg.LLMTimeout); window < min {
 		return nil, fmt.Errorf("infer: hold window %s is under %s, twice the realm's MarkPaid margin plus the LLM timeout", window, min)
 	}
+	if cfg.Secret == nil {
+		cfg.Secret = make([]byte, 32)
+		if _, err := rand.Read(cfg.Secret); err != nil {
+			return nil, err
+		}
+	}
 	inner, err := authcapture.NewScheme(schemeConfig(cfg))
 	if err != nil {
 		return nil, err
 	}
 	server := refScheme{inner}
-	s := &Service{cfg: cfg, inflight: map[string]bool{}, results: newResultStore(1000)}
+	mac := hmac.New(sha256.New, cfg.Secret)
+	mac.Write([]byte("behalf/mpp-gno/challenge"))
+	mppSrv, err := mppgno.NewServer(mppgno.Config{
+		Realm: cfg.Realm, Secret: []byte(hex.EncodeToString(mac.Sum(nil))), Facilitator: cfg.Facilitator,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{cfg: cfg, mpp: mppSrv, window: window, inflight: map[string]bool{}, results: newResultStore(1000)}
 	accepts := x402http.PaymentOptions{{
 		Scheme: "auth-capture", Network: x402.Network(cfg.Network), PayTo: cfg.Realm,
 		Price: x402http.DynamicPriceFunc(func(ctx context.Context, _ x402http.HTTPRequestContext) (x402.Price, error) {
@@ -238,47 +264,114 @@ func (s *Service) Handler() http.Handler {
 var payRe = regexp.MustCompile(`^payment required: ([0-9]+) ugnot to (\S+)$`)
 
 // precheck refuses, before any payment, a request for a task this service
-// cannot serve: unknown, not waiting for payment, priced for another payee,
-// with no known input, or already being paid for. The offer's ref is the
-// input's hash.
+// cannot serve (see payable and bridgeInput) or already being paid for. The
+// offer's ref is the input's hash.
 func (s *Service) precheck(w http.ResponseWriter, r *http.Request) {
-	id := strings.Trim(r.URL.Path, "/")
-	if r.Method != http.MethodPost || !validToken(id) || id == "" {
-		http.Error(w, "POST /<task id>", http.StatusNotFound)
-		return
-	}
-	price, inputHash, err := s.unpaid(r.Context(), id)
-	if err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
+	id, price, inputHash, ok := s.payable(w, r)
+	if !ok {
 		return
 	}
 	if hold := r.URL.Query().Get("hold"); hold != "" && r.Header.Get("PAYMENT-SIGNATURE") == "" {
 		s.serveHeld(w, r, id, hold, price, inputHash)
 		return
 	}
-	input, ok := s.cfg.Inputs.TaskInput(s.cfg.Agent, id)
-	if !ok {
-		writeErr(w, http.StatusConflict, "this bridge holds no input for task "+id+": submit a new task")
-		return
-	}
-	if InputRef(input) != inputHash {
-		writeErr(w, http.StatusConflict, "task "+id+" was submitted with a different input than this bridge holds")
+	if _, ok := s.bridgeInput(w, id, inputHash); !ok {
 		return
 	}
 	if r.Header.Get("PAYMENT-SIGNATURE") != "" {
-		if !s.claim(id) {
-			writeErr(w, http.StatusConflict, "task "+id+" is being paid for")
+		if !s.claim(w, id) {
 			return
 		}
 		defer s.release(id)
 	}
 	ctx := context.WithValue(context.WithValue(r.Context(), priceKey{}, price), refKey{}, inputHash)
-	ctx, err = authcapture.WithPaymentID(ctx, id)
+	ctx, err := authcapture.WithPaymentID(ctx, id)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.handler.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// payable reads POST /{task} for a task waiting for its price to this realm,
+// writing the refusal when it is not: unknown, not waiting for payment or
+// priced for another payee.
+func (s *Service) payable(w http.ResponseWriter, r *http.Request) (id, price, inputHash string, ok bool) {
+	id = strings.Trim(r.URL.Path, "/")
+	if r.Method != http.MethodPost || !validToken(id) || id == "" {
+		http.Error(w, "POST /<task id>", http.StatusNotFound)
+		return "", "", "", false
+	}
+	price, inputHash, err := s.unpaid(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return "", "", "", false
+	}
+	return id, price, inputHash, true
+}
+
+// bridgeInput is the input task id was submitted with through this bridge;
+// it writes the refusal when there is none or it is not the one the realm
+// hashed.
+func (s *Service) bridgeInput(w http.ResponseWriter, id, inputHash string) (string, bool) {
+	input, ok := s.cfg.Inputs.TaskInput(s.cfg.Agent, id)
+	if !ok {
+		writeErr(w, http.StatusConflict, "this bridge holds no input for task "+id+": submit a new task")
+		return "", false
+	}
+	if InputRef(input) != inputHash {
+		writeErr(w, http.StatusConflict, "task "+id+" was submitted with a different input than this bridge holds")
+		return "", false
+	}
+	return input, true
+}
+
+// MPPHandler serves POST /{task} paid with an MPP gno charge
+// (bridge/docs/draft-gno-charge-00.md): the credential's Authorize is
+// settled through the facilitator, then served as an x402-paid task is. Mount
+// it under a prefix with StripPrefix.
+func (s *Service) MPPHandler() http.Handler { return http.HandlerFunc(s.serveMPP) }
+
+func (s *Service) serveMPP(w http.ResponseWriter, r *http.Request) {
+	id, price, inputHash, ok := s.payable(w, r)
+	if !ok {
+		return
+	}
+	input, ok := s.bridgeInput(w, id, inputHash)
+	if !ok {
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	if cred, _ := mpp.FindPaymentAuthorizationStrict(auth); cred != "" {
+		if !s.claim(w, id) {
+			return
+		}
+		defer s.release(id)
+	}
+	c := mppgno.Charge{
+		Amount: price, Recipient: s.cfg.Realm, ExternalID: id, ChainID: s.chainID(), Escrow: s.cfg.Escrow,
+		PaymentID: id, Ref: inputHash, Deadline: mppgno.Deadline(auth, time.Now(), s.window, captureNeed(s.cfg.LLMTimeout)),
+	}
+	res, err := s.mpp.Charge(r.Context(), auth, c)
+	if err != nil || res == nil || res.IsChallenge() {
+		var ch *mpp.Challenge
+		if res != nil {
+			ch = res.Challenge
+		}
+		mppserver.WritePaymentResponse(w, err, ch)
+		return
+	}
+	hold := mppgno.HoldOf(res.Receipt)
+	out, err := s.Serve(context.WithoutCancel(r.Context()), id, input,
+		authcapture.Hold{ID: hold.ID, Transaction: hold.Transaction, Payer: hold.Payer, PaymentID: id})
+	if err == nil {
+		res.Receipt.Extensions["captureTx"] = out.CaptureTx
+		if hdr, ferr := mpp.FormatReceiptWithError(res.Receipt); ferr == nil {
+			w.Header().Set(mpp.HeaderPaymentReceipt, hdr)
+			w.Header().Set("Cache-Control", "private")
+		}
+	}
+	writeResult(w, out, err)
 }
 
 // maxInput is the realm's input limit.
@@ -308,8 +401,7 @@ func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, holdID, 
 		writeErr(w, status, err.Error())
 		return
 	}
-	if !s.claim(id) {
-		writeErr(w, http.StatusConflict, "task "+id+" is being paid for")
+	if !s.claim(w, id) {
 		return
 	}
 	defer s.release(id)
@@ -346,10 +438,13 @@ func (s *Service) checkHold(ctx context.Context, task, holdID, price, inputHash 
 	return 0, nil
 }
 
-func (s *Service) claim(id string) bool {
+// claim marks task id as being paid for, writing the refusal when it
+// already is.
+func (s *Service) claim(w http.ResponseWriter, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.inflight[id] {
+		writeErr(w, http.StatusConflict, "task "+id+" is being paid for")
 		return false
 	}
 	s.inflight[id] = true
@@ -464,7 +559,8 @@ func (s *Service) Serve(ctx context.Context, task, input string, hold authcaptur
 	}
 	result := &Result{Task: task, Output: out, Receipt: rc, Hold: hold.ID, Payer: hold.Payer, AuthorizeTx: hold.Transaction}
 	s.results.put(task, result)
-	res, _, err = s.call(ctx, "Complete", task, rc.JSON(), uri)
+	res, txHash, err := s.call(ctx, "Complete", task, rc.JSON(), uri)
+	result.CaptureTx = hexHash(txHash)
 	if err != nil && s.state(ctx, task) == "TASK_STATE_COMPLETED" {
 		return result, nil
 	}
@@ -502,6 +598,15 @@ func (s *Service) state(ctx context.Context, task string) string {
 	}
 	_ = json.Unmarshal([]byte(raw), &t)
 	return t.Status.State
+}
+
+// hexHash is the chain client's base64 tx hash in the facilitator's hex.
+func hexHash(b64 string) string {
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return b64
+	}
+	return hex.EncodeToString(raw)
 }
 
 func (s *Service) chainID() string { return strings.TrimPrefix(s.cfg.Network, "gno:") }
