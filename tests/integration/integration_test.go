@@ -3,6 +3,9 @@
 package integration
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -61,6 +64,8 @@ func TestScripts(t *testing.T) {
 		"txcost":     txcostCmd,
 		"sleep":      sleepCmd,
 		"expand":     expandCmd,
+		"ap2key":     ap2keyCmd,
+		"ap2sign":    ap2signCmd,
 	}
 	require.NoError(t, integration.SetupGnolandTestscript(t, &p))
 	testscript.Run(t, p)
@@ -282,4 +287,70 @@ func expandCmd(ts *testscript.TestScript, neg bool, args []string) {
 	}
 	out := os.Expand(ts.ReadFile(args[0]), ts.Getenv)
 	ts.Check(os.WriteFile(ts.MkAbs(args[1]), []byte(out), 0o644))
+}
+
+// ap2Message mirrors bridge/internal/ap2.Payment.Message, the text behalf's
+// AuthorizeAP2 verifies; TestAP2Golden pins both to the same vector.
+func ap2Message(chainID, realm, gid, mandate, closed, payee, amount, paymentID, deadline, ref string) []byte {
+	return []byte(strings.Join([]string{"behalf/ap2/v1", chainID, realm, gid, mandate, closed, payee, amount, paymentID, deadline, ref}, "\n"))
+}
+
+func ap2Key(seedHex string) (ed25519.PrivateKey, error) {
+	seed, err := hex.DecodeString(seedHex)
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, fmt.Errorf("bad ed25519 seed %q", seedHex)
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
+}
+
+// ap2key VAR SEED sets VAR to the hex ed25519 public key of the hex SEED.
+func ap2keyCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 2 {
+		ts.Fatalf("usage: ap2key VAR SEED")
+	}
+	k, err := ap2Key(args[1])
+	ts.Check(err)
+	ts.Setenv(args[0], hex.EncodeToString(k.Public().(ed25519.PublicKey)))
+}
+
+// ap2sign VAR SEED GID MANDATE CLOSED PAYEE AMOUNT PAYMENTID DEADLINE REF sets
+// VAR to the hex AuthorizeAP2 attestation for chain tendermint_test and $BEHALF.
+func ap2signCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 10 {
+		ts.Fatalf("usage: ap2sign VAR SEED GID MANDATE CLOSED PAYEE AMOUNT PAYMENTID DEADLINE REF")
+	}
+	k, err := ap2Key(args[1])
+	ts.Check(err)
+	a := args[2:]
+	msg := ap2Message("tendermint_test", ts.Getenv("BEHALF"), a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7])
+	ts.Setenv(args[0], hex.EncodeToString(ed25519.Sign(k, msg)))
+}
+
+func TestAP2Golden(t *testing.T) {
+	bz, err := os.ReadFile("../../bridge/internal/ap2/testdata/attestation-v1.json")
+	require.NoError(t, err)
+	var g struct {
+		Seed, PublicKey, Message, Attestation string
+		Payment                               struct {
+			ChainID   string `json:"chainId"`
+			Realm     string
+			Grant     uint64
+			Mandate   string
+			Closed    string
+			Payee     string
+			Amount    int64
+			PaymentID string `json:"paymentId"`
+			Deadline  int64
+			Ref       string
+		}
+	}
+	require.NoError(t, json.Unmarshal(bz, &g))
+	p := g.Payment
+	msg := ap2Message(p.ChainID, p.Realm, strconv.FormatUint(p.Grant, 10), p.Mandate, p.Closed, p.Payee,
+		strconv.FormatInt(p.Amount, 10), p.PaymentID, strconv.FormatInt(p.Deadline, 10), p.Ref)
+	require.Equal(t, g.Message, string(msg))
+	k, err := ap2Key(g.Seed)
+	require.NoError(t, err)
+	require.Equal(t, g.PublicKey, hex.EncodeToString(k.Public().(ed25519.PublicKey)))
+	require.Equal(t, g.Attestation, hex.EncodeToString(ed25519.Sign(k, msg)))
 }

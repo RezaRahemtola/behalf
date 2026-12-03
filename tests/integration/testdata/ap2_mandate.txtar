@@ -1,0 +1,79 @@
+# AP2: one mandate presented by a session-key agent to two merchants; the
+# second presentation waits until the first hold settles.
+
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/nt/seqid/v0
+loadpkg gno.land/p/moul/txlink/v0
+loadpkg gno.land/p/nt/bptree/v0
+loadpkg gno.land/r/sys/names
+loadpkg gno.land/p/nym-gfanton001/gnotif/trigger/v0 $WORK/gno/deps/p/nym-gfanton001/gnotif/trigger/v0
+loadpkg gno.land/r/nym-gfanton001/gnotif/v1 $WORK/gno/deps/r/nym-gfanton001/gnotif/v1
+loadpkg gno.land/p/$NS/a2a/v0 $WORK/gno/p/a2a
+loadpkg gno.land/p/$NS/policy/v0 $WORK/gno/p/policy
+loadpkg $AGENTS $WORK/gno/r/agents
+loadpkg $BEHALF $WORK/gno/r/behalf
+
+adduser alice
+adduser bob
+adduser carol
+addkey agent
+
+gnoland start
+
+ap2key VKEY a69c51898cccb7b903d060283bfddb66df76ed12aba83d5ad7ecdd95e550df62
+env SEED=a69c51898cccb7b903d060283bfddb66df76ed12aba83d5ad7ecdd95e550df62
+env MANDATE=1144b8db0e778ffc97c4d94f0070214c2fcee2223bd215ef015a5df3c8aa12bf
+env CLOSED1=5ab10563839b416e85cedac2110c0eae32fea0cea67dc0b0bdfe8f43ac74fb82
+env CLOSED2=7e206e8ab4dba238f27daed4faaf156743afc1e62564a4dd53e3b539f43b888c
+
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent_user_addr -args session -args 'budget=3000000;max_per_call=1000000;payees='$bob_user_addr','$carol_user_addr -args '' -args 0 -send 3000000ugnot -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(1 uint64\)'
+gnokey maketx session create -pubkey $agent_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 1h -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+stdout OK!
+
+# Only the owner, signing directly, binds the mandate, once.
+! gnokey maketx call -pkgpath $BEHALF -func BindAP2 -args 1 -args $MANDATE -args $VKEY -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stderr 'behalf: unauthorized'
+gnokey maketx call -pkgpath $BEHALF -func BindAP2 -args 1 -args $MANDATE -args $VKEY -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '"type":"AP2Bound"'
+storagemax BindAP2 400
+gasline BindAP2
+! gnokey maketx call -pkgpath $BEHALF -func BindAP2 -args 1 -args $MANDATE -args $VKEY -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stderr 'behalf: AP2 mandate already bound'
+gnokey query vm/qrender --data $BEHALF':grant/1'
+stdout 'AP2 mandate bound: `'$MANDATE'`'
+
+# Merchant A (bob): the session key presents the mandate.
+now DL 3600
+ap2sign SIGA $SEED 1 $MANDATE $CLOSED1 $bob_user_addr 500000 order-a $DL ''
+gnokey maketx call -pkgpath $BEHALF -func AuthorizeAP2 -args 1 -args $bob_user_addr -args 500000 -args order-a -args $DL -args '' -args $CLOSED1 -args $SIGA -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("ok:1/order-a" string\)'
+stdout '"type":"AP2Presented"'
+stdout '"key":"closed","value":"'$CLOSED1'"'
+gasline AuthorizeAP2-first
+
+# Merchant B (carol), same mandate, while A's hold is held: refused.
+ap2sign SIGB $SEED 1 $MANDATE $CLOSED2 $carol_user_addr 400000 order-b $DL ''
+gnokey maketx call -pkgpath $BEHALF -func AuthorizeAP2 -args 1 -args $carol_user_addr -args 400000 -args order-b -args $DL -args '' -args $CLOSED2 -args $SIGB -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("mandate_in_use" string\)'
+stdout '"key":"reason","value":"mandate_in_use"'
+
+# A forged amount fails the attestation.
+gnokey maketx call -pkgpath $BEHALF -func AuthorizeAP2 -args 1 -args $carol_user_addr -args 900000 -args order-b -args $DL -args '' -args $CLOSED2 -args $SIGB -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("unauthorized" string\)'
+stdout '"key":"reason","value":"unauthorized"'
+
+# A settles; B's presentation now goes through.
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/order-a -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+stdout '\("ok" string\)'
+gnokey maketx call -pkgpath $BEHALF -func AuthorizeAP2 -args 1 -args $carol_user_addr -args 400000 -args order-b -args $DL -args '' -args $CLOSED2 -args $SIGB -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("ok:1/order-b" string\)'
+storagemax AuthorizeAP2-second 3500
+gasline AuthorizeAP2-second
+
+gnokey query vm/qeval --data $BEHALF'.GetGrant(1)'
+stdout '\\"ap2Mandate\\":\\"'$MANDATE'\\",\\"ap2Verifier\\":\\"'$VKEY'\\",\\"ap2Live\\":\\"1/order-b\\"'
+stdout '\\"spent\\":900000'
+gnokey query vm/qeval --data "$AGENTS.Stats(\"$agent_user_addr\")"
+stdout 'unauthorized\\":1,\\"mandate_in_use\\":1'
+

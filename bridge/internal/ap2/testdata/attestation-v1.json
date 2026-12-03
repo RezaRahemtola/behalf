@@ -1,0 +1,18 @@
+{
+  "seed": "a69c51898cccb7b903d060283bfddb66df76ed12aba83d5ad7ecdd95e550df62",
+  "publicKey": "2a5a2f65d750863e5afefce8ddfca8f07edd3b92e653f3f01f40742fa4b0b8dd",
+  "payment": {
+    "chainId": "dev",
+    "realm": "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0",
+    "grant": 1,
+    "mandate": "1144b8db0e778ffc97c4d94f0070214c2fcee2223bd215ef015a5df3c8aa12bf",
+    "closed": "a11f699eba7f998c04c023e714b5cb507f9c4e39e904dc4d71c7d1bdb1232ca4",
+    "payee": "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/inference/v0",
+    "amount": 100000,
+    "paymentId": "task-1",
+    "deadline": 1800000000,
+    "ref": "in:3f2a"
+  },
+  "message": "behalf/ap2/v1\ndev\ngno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0\n1\n1144b8db0e778ffc97c4d94f0070214c2fcee2223bd215ef015a5df3c8aa12bf\na11f699eba7f998c04c023e714b5cb507f9c4e39e904dc4d71c7d1bdb1232ca4\ngno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/inference/v0\n100000\ntask-1\n1800000000\nin:3f2a",
+  "attestation": "23b1730812dc0aeb1fb740a95e8198d86cd7a3c0efe5d9d8f93730d110baa000c8a593f6dc5de5797a791e979323f7c112b667668aae6341cd6e12732e75800e"
+}
