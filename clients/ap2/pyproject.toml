@@ -12,7 +12,8 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["ruff==0.17.6"]
+# pytest pinned as the ap2 SDK requires it at runtime.
+dev = ["pytest==9.0.2", "ruff==0.17.6"]
 
 [tool.uv]
 package = false

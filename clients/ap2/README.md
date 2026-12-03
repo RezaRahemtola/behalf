@@ -37,7 +37,7 @@ Three roles, one CLI (`uv run cli.py …`):
    hold is `held`, another `AuthorizeAP2` answers `mandate_in_use`, at any
    payee. The grant's rules, counters and approvals then apply as for
    `Authorize`.
-6. The payee captures. `POST /receipts {hold, tx}` (`cli.py receipt`) returns
+6. The payee captures. `POST /receipts {hold, tx, authorizeTx}` (`cli.py receipt`) returns
    an ES256 AP2 Payment Receipt JWT.
 
 `behalfd ap2-authorize` is a Go subcommand rather than Python: it reuses the
@@ -66,14 +66,20 @@ subprocess.
 ### Receipts
 
 `payment_id` = hold id (`<root>/<paymentID>`), `psp_confirmation_id` =
-`network_confirmation_id` = the capture tx hash, `reference` = the closed
-mandate hash, `iss` = `--iss`. Before signing, the verifier checks that
-`GetHold` is `captured` and that the tx is committed with the realm's
-`HoldCaptured` event for that hold. A realm payee such as inference captures
-inside its own `Complete`, so the event is checked, not the function name.
-`cli.py verify-receipt` runs the SDK's `ReceiptClient.verify_receipt` with the
-key from `/info`. If one paymentID was presented more than once, pass
-`authorizeTx` so the `AP2Presented` event picks the closed hash.
+`network_confirmation_id` = the capture tx hash (lowercase hex; base64 is
+accepted on input), `reference` = the closed mandate hash, `iss` = `--iss`.
+Before signing, the verifier checks that `GetHold` is `captured`, that
+`authorizeTx` (the `AuthorizeAP2` tx `pay` prints) carries the realm's
+`AP2Presented` event for that hold with an attested closed hash and the bound
+mandate, and that `tx` carries its `HoldCaptured` event. A realm payee such as
+inference captures inside its own `Complete`, so the event is checked, not the
+function name. `cli.py verify-receipt` runs the SDK's
+`ReceiptClient.verify_receipt` with the key from `/info`.
+
+- Request the receipt before the realm garbage-collects the closed hold
+  (about deadline + 24 h): after that `GetHold` no longer finds it.
+- The verifier trusts its RPC node for holds, txs and events: point `--rpc`
+  at a node you run or trust.
 
 ## Run it (local stack)
 
@@ -94,11 +100,13 @@ uv run cli.py pay --agent-key agent.jwk --open open.sdjwt --grant 7 \
   --ref <input sha256> --deadline <now+3600> --verifier http://127.0.0.1:8403 \
   --session-key ../../bridge/sessions/agent.json --behalfd ../../.cache/bin/behalfd
 # inference: POST /pay/inference/<task>?hold=<gid>/<task> (bridge/README.md)
-uv run cli.py receipt --verifier http://127.0.0.1:8403 --hold <gid>/<task> --tx <capture tx>
+uv run cli.py receipt --verifier http://127.0.0.1:8403 --hold <gid>/<task> \
+  --tx <capture tx> --authorize-tx <pay's tx>
 uv run cli.py verify-receipt --verifier http://127.0.0.1:8403 --closed <closed hash> <jwt>
 ```
 
-Private keys are written with mode 0600 and refused when group or others can
+Key files and the state file in this directory are git-ignored. Private keys
+are written with mode 0600 and refused when group or others can
 read them. Size the agent's session with `behalfd session create
 -ap2-authorizes N`.
 
@@ -130,7 +138,8 @@ read them. Size the agent's session with `behalfd session create
   by the verifier service. There is one live presentation per grant, not per
   mandate: an owner who binds the same mandate hash to two grants gets two.
 - The SDK appends every mandate operation, presentation JWTs included, to
-  `.venv/lib/python3.13/.logs/mandate_operations.log`.
+  `.venv/lib/python3.13/.logs/mandate_operations.log`. It is never rotated:
+  delete or rotate it yourself (it holds bearer-like presentations).
 
 ## Tests
 

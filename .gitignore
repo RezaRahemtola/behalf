@@ -15,3 +15,9 @@ bridge/secrets/
 bridge/keys/
 bridge/push-subscriptions.json
 node_modules/
+# clients/ap2 keys and verifier state
+clients/ap2/*.jwk
+clients/ap2/*.jwk.pub
+clients/ap2/*.key
+clients/ap2/*.sdjwt
+clients/ap2/verifier-state.json*
