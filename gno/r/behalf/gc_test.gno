@@ -51,14 +51,15 @@ func TestGCCursorPassesInGraceHolds(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		dead = append(dead, putSynth(gcRootA, "z-"+strconv.Itoa(i), "voided", old))
 	}
-	// the low end alone (32 in-grace holds) would never yield a deletion
+	// the low end alone (gcScan in-grace holds) would never yield a deletion
 	gcSettled(root, t0)
 	for _, k := range dead {
 		uassert.True(t, holds.Has(k), k)
 	}
-	uassert.Equal(t, payKey(gcRootA, "a-31")+"\x00", root.GCCursor)
-	gcSettled(root, t0)
-	gcSettled(root, t0)
+	uassert.Equal(t, payKey(gcRootA, "a-"+two(gcScan-1))+"\x00", root.GCCursor)
+	for i := 0; i < len(young)/gcScan+2; i++ {
+		gcSettled(root, t0)
+	}
 	for _, k := range dead {
 		uassert.False(t, holds.Has(k), k)
 	}

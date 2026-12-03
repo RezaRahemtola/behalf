@@ -46,8 +46,10 @@ const (
 	// settleGrace is how long a settled hold outlives its deadline; its
 	// paymentID cannot be reused before then.
 	settleGrace = 24 * 3600
-	gcBatch     = 4  // settled holds deleted per placeHold
-	gcScan      = 32 // holds examined per placeHold
+	gcBatch     = 4 // settled holds deleted per placeHold
+	// gcScan is the holds or approval records examined per placeHold, ~0.5M
+	// gas each: it must keep a busy grant's Authorize under the bridge's 25M.
+	gcScan = 8
 )
 
 var (
