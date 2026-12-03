@@ -25,7 +25,7 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
 ## Guardrails
 
 - **Never call** `OpenGrant`, `Withdraw`, `RevokeGrant`, `DelegateGrant` (unless
-  the user asks for a sub-agent grant), `Approve`, `Reject`, `Capture`, `Void`,
+  the user asks for a sub-agent grant), `BindAP2`, `Approve`, `Reject`, `Capture`, `Void`,
   `MarkPaid`, `Complete`, `SetOperator`. Opening, funding, approving and revoking
   are the user's (or the approver's) acts, signed with their own key. `Approve`
   and `Withdraw` refuse session keys anyway; do not try.
@@ -117,6 +117,9 @@ the tx panic: fix the argument, don't retry blindly.
 | `unauthorized` | the signer is not this grant's agent | check `gno_auth_status` and the grant's `agent` |
 | `not_found` | no such grant | ask for the right id |
 | `bad_state` | the paymentID is pending approval for a different payee/amount/grant | retry with the exact same payee and amount, or a new paymentID |
+| `ap2_required` | the grant (or a parent) is bound to an AP2 mandate | pay with `AuthorizeAP2` (below) |
+| `not_ap2` | `AuthorizeAP2` on a grant with no AP2 mandate of its own | use `Authorize`, or the bound grant's id |
+| `mandate_in_use` | an earlier AP2 hold of this mandate is still held | wait until it is captured, voided or reclaimed |
 
 ### Approval
 
@@ -149,6 +152,39 @@ gno_eval path=gno.land/r/<ns>/behalf/v0 expr=GetTaskStatus("1.pay-big.1")  → �
 gno_call … func=Authorize identity=session args=["1", "g1nqzz…", "2500000", "pay-big", "<now+3600>", ""]
 → "ok:1/pay-big"
 ```
+
+### AP2 mandates
+
+If `GetGrant` shows a non-empty `ap2Mandate` on your grant or any parent, the
+user bound an AP2 open payment mandate to it (`BindAP2`, their own tx): plain
+`Authorize` answers `ap2_required` and every payment needs an attestation from
+the AP2 verifier whose key is the grant's `ap2Verifier`.
+
+`AuthorizeAP2(gid uint64, payee string, amount int64, paymentID string, deadline int64, ref, closedHash, attestation string) string`
+
+- Arguments as for `Authorize`, plus `closedHash` (sha256 of the closed
+  mandate you presented, 64 lowercase hex) and `attestation` (the verifier's
+  ed25519 signature, 128 hex). The verifier signs exactly
+  `behalf/ap2/v1\n<chainId>\n<escrow realm path>\n<gid>\n<ap2Mandate>\n<closedHash>\n<payee>\n<amount>\n<paymentID>\n<deadline>\n<ref>`;
+  change any field and the call answers `unauthorized`.
+- One presentation at a time: while the grant's last AP2 hold (`ap2Live`) is
+  `held`, another `AuthorizeAP2` answers `mandate_in_use`, at any payee. Wait
+  for that hold to be captured, voided or reclaimed (`GetHold`), then present
+  again; don't switch to another grant or paymentID to get around it.
+- `needs_approval:<task>` works as above, but the retry after approval is the
+  same `AuthorizeAP2` call (same attestation), never `Authorize`.
+
+```
+gno_call … func=AuthorizeAP2 identity=session
+  args=["1", "gno.land/r/<ns>/agents/inference/v0", "100000", "infer-7f3a", "<now+3600>", "<input sha256 hex>", "<closed hash>", "<attestation>"]
+→ "ok:1/infer-7f3a"
+```
+
+For merchants accepting an AP2 hold: trust the pair (grant id, `ap2Verifier`)
+from `GetGrant`, not the mandate hash alone. Anyone can bind the same mandate
+hash to their own grant with their own verifier key; only a verifier key you
+trust makes the attestation mean the AP2 mandate chain was checked. The
+closed-mandate hash of a hold is in its `AP2Presented` event.
 
 ### Hiring a realm agent
 
