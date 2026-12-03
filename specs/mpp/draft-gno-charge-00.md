@@ -227,7 +227,11 @@ per-transaction settlement record also guards replays across both routes.
    - success: `Complete` stores the signed delivery receipt and **captures**
      the hold; the response is 200 with `Payment-Receipt`;
    - upstream failure: `Fail` **voids** the hold (funds back to the grant);
-     the response is a 502 problem with no receipt.
+     the response is a 502 with a plain JSON body `{"error": "<reason>"}`
+     (not problem+json: the payment itself was accepted) and no receipt.
+   A `MarkPaid` or `Complete` the realm refuses answers the same way (409 or
+   502, `{"error": …}`, no receipt); a hold never captured or voided is the
+   payer's to reclaim after `captureDeadline`.
 
 The charge is thus *authorized* when verified and *captured* after
 delivery ("deferred settlement, reversible until capture").
@@ -242,12 +246,12 @@ delivery ("deferred settlement, reversible until capture").
 |-------|-------|
 | `status` | `"success"` |
 | `method` | `"gno"` |
-| `timestamp` | RFC 3339 time the hold was placed |
+| `timestamp` | RFC 3339 time the facilitator's settle returned (the hold's block was seen), before the resource ran |
 | `reference` | hold id `<root gid>/<paymentId>` |
 | `externalId` | the request's `externalId` (task id) |
 | `authorizeTx` | hex hash of the Authorize transaction |
-| `captureTx` | hex hash of the capturing `Complete` transaction |
-| `payer` | `g1…` caller of the Authorize (the grant's master account) |
+| `captureTx` | hex hash of the capturing `Complete` transaction; omitted when unknown (the `Complete` call's answer was lost and its outcome read back from the task's state) |
+| `payer` | the payer the facilitator reports: the `MsgCall`'s `Caller`. For a Gno session key that is the **master account** the session belongs to, not the session key's own address (the e2e test checks this) |
 | `chainId` | the request's `chainId` |
 
 The response body also carries behalfd's ed25519 delivery receipt over
@@ -275,18 +279,22 @@ Servers MUST:
 |---|---|
 | static rule, signature, simulation, other realm reason | `verification-failed`, `details.reason` = x402 reason, `details.escrowReason` = realm reason |
 | `needs_approval` | `payment-action-required`, `details.approvalTask`, `details.approvalUrl` (`<bridge>/a/<gid>/<task>`), hint with the link |
-| duplicate settlement, consumed sequence, `already_settled` | `invalid-challenge` (credential replayed), fresh challenge |
+| duplicate settlement, consumed sequence, `already_settled` | `invalid-challenge` (credential replayed), with a fresh challenge |
 | settlement pending (no block in time) | `payment-outcome-unknown`, no retry challenge |
 
 A client that receives `payment-action-required` MUST NOT re-sign the same
 challenge in a loop: each signature is a new transaction. It waits for the
-approval, then pays a fresh challenge (the approval binds grant, payee and
-amount, not the deadline). `behalfd mpp-pay` and the tests use the stock
+approval, then signs a new `Authorize` for a fresh challenge or for the
+still-unexpired echoed one (the approval binds grant, payee and amount, not
+the deadline; `verification-failed` and `payment-action-required` answer with the echoed challenge, replays and malformed payloads with a fresh one). `behalfd mpp-pay` and the tests use the stock
 mpp-go client with `WithMaxRetries(1)`.
 
 Requests the server cannot serve at all (unknown task, task not waiting
 for payment, no input held by this bridge, a payment already in flight) are
-refused with 404/409 before any challenge is issued.
+refused with 404/409 before any challenge is issued, with a plain JSON
+`{"error": …}` body. Until the facilitator's `/supported` has once admitted
+the escrow realm for `auth-capture` on the chain, the route answers 503 the
+same way; a facilitator that answers without it stops behalfd at startup.
 
 ---
 
@@ -304,8 +312,10 @@ hold can only pay `recipient`. A stolen credential can at worst place the
 hold it was signed for.
 
 Clients MUST check `chainId`, `escrowRealm` and `amount` before signing
-(`mppgno.Payer` refuses another chain or escrow and amounts above
-`MaxAmount`); signing an `Authorize` to another realm would spend from
+and SHOULD check `recipient` (`mppgno.Payer` refuses another chain or
+escrow, amounts above `MaxAmount` and, when `Payee` is set, another
+recipient; `behalfd mpp-pay` requires `-max-amount` and takes `-payee`);
+signing an `Authorize` to another realm would spend from
 another grant.
 
 ### 10.3. Replay Protection
@@ -406,4 +416,4 @@ Content-Type: application/json
 ```
 
 CLI: `behalfd mpp-pay -key <session key file> -grant <gid> -escrow <behalf
-realm> <bridge>/mpp/inference/<task>`.
+realm> -max-amount <ugnot> [-payee <realm>] <bridge>/mpp/inference/<task>`.
