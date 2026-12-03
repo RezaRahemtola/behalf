@@ -37,6 +37,7 @@ type fakeChain struct {
 	hold    string
 	answers map[string]string
 	lost    map[string]bool
+	noHash  bool // calls report no tx hash
 	calls   []string
 	args    map[string][]string
 }
@@ -82,10 +83,14 @@ func (c *fakeChain) CallWith(_ context.Context, _ chain.Signer, _ chain.TxOpts, 
 	if a := c.answers[fn]; strings.HasPrefix(a, "{") {
 		c.status = a
 	}
-	if c.lost[fn] {
-		return "", "hash-" + fn, errors.New("connection reset")
+	hash := "hash-" + fn
+	if c.noHash {
+		hash = ""
 	}
-	return c.answers[fn], "hash-" + fn, nil
+	if c.lost[fn] {
+		return "", hash, errors.New("connection reset")
+	}
+	return c.answers[fn], hash, nil
 }
 
 func (c *fakeChain) QEvalCall(_ context.Context, pkg, fn string, args ...string) (string, error) {

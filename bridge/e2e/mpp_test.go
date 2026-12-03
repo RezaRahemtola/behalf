@@ -104,7 +104,8 @@ func TestMPPChargeCompletes(t *testing.T) {
 	}
 	r := a.receipt
 	if r == nil || r.Status != "success" || r.Method != "gno" || r.Reference != holdID || r.ExternalID != string(task.ID) ||
-		r.Extensions["authorizeTx"] != res.AuthorizeTx || r.Extensions["captureTx"] != res.CaptureTx {
+		r.Extensions["authorizeTx"] != res.AuthorizeTx || r.Extensions["captureTx"] != res.CaptureTx ||
+		r.Extensions["payer"] != p.key.Caller().String() || p.key.Caller() == p.key.Key() {
 		t.Fatalf("receipt %+v", r)
 	}
 	if s := holdState(t, ctx, e, holdID); s != "captured" {

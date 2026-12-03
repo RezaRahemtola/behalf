@@ -408,7 +408,9 @@ func (s *Service) serveMPP(w http.ResponseWriter, r *http.Request) {
 	out, err := s.Serve(context.WithoutCancel(r.Context()), id, input,
 		authcapture.Hold{ID: hold.ID, Transaction: hold.Transaction, Payer: hold.Payer, PaymentID: id})
 	if err == nil {
-		res.Receipt.Extensions["captureTx"] = out.CaptureTx
+		if out.CaptureTx != "" {
+			res.Receipt.Extensions["captureTx"] = out.CaptureTx
+		}
 		if hdr, ferr := mpp.FormatReceiptWithError(res.Receipt); ferr == nil {
 			w.Header().Set(mpp.HeaderPaymentReceipt, hdr)
 			w.Header().Set("Cache-Control", "private")

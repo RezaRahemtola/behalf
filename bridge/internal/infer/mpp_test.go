@@ -171,6 +171,22 @@ func TestAReplayedMPPCredentialIsServedOnce(t *testing.T) {
 	}
 }
 
+// A capture whose tx hash is unknown (Complete read back) leaves captureTx
+// out of the receipt.
+func TestAnUnknownCaptureTxIsLeftOut(t *testing.T) {
+	c := newFakeChain()
+	c.noHash = true
+	c.lost["Complete"] = true
+	hs, _ := mppService(t, c, &fakeLLM{out: "answer to "}, "ok:7/"+task)
+	a := payMPP(t, hs.URL+"/"+task, nil)
+	if a.status != http.StatusOK || a.receipt == nil || a.receipt.Reference != "7/"+task {
+		t.Fatalf("%d %s", a.status, a.body)
+	}
+	if _, ok := a.receipt.Extensions["captureTx"]; ok {
+		t.Fatalf("receipt %+v", a.receipt.Extensions)
+	}
+}
+
 func TestAnMPPUpstreamFailureVoids(t *testing.T) {
 	c := newFakeChain()
 	hs, _ := mppService(t, c, &fakeLLM{err: errors.New("503")}, "ok:7/"+task)
