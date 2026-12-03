@@ -47,9 +47,11 @@ const (
 	// paymentID cannot be reused before then.
 	settleGrace = 24 * 3600
 	gcBatch     = 4 // settled holds deleted per placeHold
-	// gcScan is the holds or approval records examined per placeHold, ~0.5M
-	// gas each: it must keep a busy grant's Authorize under the bridge's 25M.
-	gcScan = 8
+	// gcScan and apprScan are the holds and approval records examined per
+	// placeHold, ~0.5M gas each: together they must keep a busy grant's
+	// Authorize under the bridge's 25M (gas_budget.txtar).
+	gcScan   = 8
+	apprScan = 4
 )
 
 var (
@@ -80,7 +82,7 @@ func getHold(key string) *Hold {
 // root.GCCursor, and with each its used approval record. Held holds are never
 // deleted: they carry funds and counters.
 func gcSettled(root *Grant, now int64) {
-	dead, cursor := gcPass(&holds, root.ID, root.GCCursor, func(v any) bool {
+	dead, cursor := gcPass(&holds, root.ID, root.GCCursor, gcScan, func(v any) bool {
 		h := v.(*Hold)
 		return h.State != stateHeld && now >= h.Deadline+settleGrace
 	})
@@ -93,12 +95,12 @@ func gcSettled(root *Grant, now int64) {
 	}
 }
 
-// gcPass examines at most gcScan entries of root's range in t and returns up
+// gcPass examines at most scan entries of root's range in t and returns up
 // to gcBatch keys whose value is dead, plus the cursor for the next pass. Keys
 // sort by paymentID, not time, so the scan resumes at cursor and wraps around
 // the range; a fixed start could stall behind live entries forever. The
 // returned cursor is "" after a full pass.
-func gcPass(t *avl.Tree, root uint64, cursor string, dead func(v any) bool) ([]string, string) {
+func gcPass(t *avl.Tree, root uint64, cursor string, scan int, dead func(v any) bool) ([]string, string) {
 	lo, hi := rootLo(root), rootHi(root)
 	start := cursor
 	if start < lo || start >= hi {
@@ -113,7 +115,7 @@ func gcPass(t *avl.Tree, root uint64, cursor string, dead func(v any) bool) ([]s
 		}
 		last = k
 		n++
-		return len(out) >= gcBatch || n >= gcScan
+		return len(out) >= gcBatch || n >= scan
 	}
 	stopped := t.Iterate(start, hi, visit)
 	if !stopped && start != lo {

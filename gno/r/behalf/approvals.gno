@@ -213,12 +213,12 @@ func expirePre(p *PreApproval, now int64) {
 }
 
 // gcApprovals deletes up to gcBatch of root's approval records whose deadline
-// is more than settleGrace past, examining at most gcScan from
+// is more than settleGrace past, examining at most apprScan from
 // root.ApprCursor. A pending one is expired first. Rejected records are
 // paymentID tombstones and used ones go with their hold in gcSettled, so
 // neither is deleted here.
 func gcApprovals(root *Grant, now int64) {
-	dead, cursor := gcPass(&pre, root.ID, root.ApprCursor, func(v any) bool {
+	dead, cursor := gcPass(&pre, root.ID, root.ApprCursor, apprScan, func(v any) bool {
 		p := v.(*PreApproval)
 		return now >= p.Deadline+settleGrace && p.State != preRejected && p.State != preUsed
 	})
