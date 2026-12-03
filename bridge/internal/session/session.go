@@ -25,12 +25,15 @@ import (
 
 // Storage deposits per call in ugnot at 100 ugnot/byte, rounded up from the
 // local stack (an Authorize with a 64-character ref ~365k on a fresh grant, an
-// approval request ~400k).
+// approval request ~400k). AuthorizeAP2 stores what Authorize does plus the
+// grant's live AP2 hold key (~70 bytes once; ~337k measured with a
+// 64-character ref).
 // Storage deposits count against SpendUsed and are never re-credited.
 const (
-	StorageAuthorize = 370_000
-	StorageApproval  = 410_000
-	DepositPerByte   = 100
+	StorageAuthorize    = 370_000
+	StorageAuthorizeAP2 = 380_000
+	StorageApproval     = 410_000
+	DepositPerByte      = 100
 )
 
 // MaxSessions is the chain's limit per account; expired sessions count until
@@ -39,11 +42,12 @@ const MaxSessions = std.MaxSessionsPerAccount
 
 // Sizing is the expected use of one session over its lifetime.
 type Sizing struct {
-	Authorizes int   // Authorize calls that place a hold
-	Approvals  int   // Authorize calls that open an approval request
-	Calls      int   // other txs (SubmitTask, CancelTask, ...)
-	CallBytes  int64 // state growth per other tx
-	GasFee     int64 // ugnot paid per tx
+	Authorizes    int   // Authorize calls that place a hold
+	AuthorizesAP2 int   // AuthorizeAP2 calls that place a hold
+	Approvals     int   // Authorize calls that open an approval request
+	Calls         int   // other txs (SubmitTask, CancelTask, ...)
+	CallBytes     int64 // state growth per other tx
+	GasFee        int64 // ugnot paid per tx
 	// AuthorizeFee is the ugnot fee of an Authorize tx when another client
 	// signs it (the x402 TypeScript client offers 2 × gasWanted × gas price); 0 means GasFee.
 	AuthorizeFee int64
@@ -53,10 +57,10 @@ type Sizing struct {
 // SpendLimit is the lifetime SpendLimit in ugnot: storage deposits plus the
 // gas fee of every tx, plus the margin.
 func (z Sizing) SpendLimit() (int64, error) {
-	if z.Authorizes < 0 || z.Approvals < 0 || z.Calls < 0 || z.CallBytes < 0 || z.GasFee < 0 || z.AuthorizeFee < 0 || z.MarginPct < 0 {
+	if z.Authorizes < 0 || z.AuthorizesAP2 < 0 || z.Approvals < 0 || z.Calls < 0 || z.CallBytes < 0 || z.GasFee < 0 || z.AuthorizeFee < 0 || z.MarginPct < 0 {
 		return 0, errors.New("sizing: negative value")
 	}
-	if z.Authorizes+z.Approvals+z.Calls == 0 {
+	if z.Authorizes+z.AuthorizesAP2+z.Approvals+z.Calls == 0 {
 		return 0, errors.New("sizing: no calls expected")
 	}
 	authFee := z.AuthorizeFee
@@ -64,6 +68,7 @@ func (z Sizing) SpendLimit() (int64, error) {
 		authFee = z.GasFee
 	}
 	base := int64(z.Authorizes)*(StorageAuthorize+authFee) +
+		int64(z.AuthorizesAP2)*(StorageAuthorizeAP2+authFee) +
 		int64(z.Approvals)*(StorageApproval+authFee) +
 		int64(z.Calls)*(z.CallBytes*DepositPerByte+z.GasFee)
 	return base + base*z.MarginPct/100, nil

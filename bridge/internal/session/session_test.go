@@ -25,6 +25,8 @@ func TestSpendLimit(t *testing.T) {
 	}{
 		{Sizing{Authorizes: 1}, 370_000, false},
 		{Sizing{Approvals: 1}, 410_000, false},
+		{Sizing{AuthorizesAP2: 2, GasFee: 100_000}, 2 * 480_000, false},
+		{Sizing{AuthorizesAP2: -1, Calls: 2}, 0, true},
 		{Sizing{Authorizes: 10, Approvals: 2, GasFee: 100_000}, 10*470_000 + 2*510_000, false},
 		{Sizing{Calls: 3, CallBytes: 1000, GasFee: 100_000}, 3 * 200_000, false},
 		{Sizing{Authorizes: 20, Approvals: 5, Calls: 20, CallBytes: 2000, GasFee: 100_000, MarginPct: 20},

@@ -63,13 +63,14 @@ func sessionCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 type sizingFlags struct {
-	authorizes, approvals, calls *int
-	callBytes, margin, authFee   *int64
+	authorizes, ap2, approvals, calls *int
+	callBytes, margin, authFee        *int64
 }
 
 func addSizing(fs *flag.FlagSet) sizingFlags {
 	return sizingFlags{
 		authorizes: fs.Int("authorizes", 20, "expected Authorize calls placing a hold"),
+		ap2:        fs.Int("ap2-authorizes", 0, "expected AuthorizeAP2 calls placing a hold"),
 		approvals:  fs.Int("approvals", 5, "expected Authorize calls opening an approval request"),
 		calls:      fs.Int("calls", 20, "expected other txs (SubmitTask, CancelTask, ...)"),
 		callBytes:  fs.Int64("call-bytes", 2000, "state growth per other tx, in bytes"),
@@ -79,13 +80,16 @@ func addSizing(fs *flag.FlagSet) sizingFlags {
 }
 
 func (f sizingFlags) sizing(gasFee int64) session.Sizing {
-	return session.Sizing{Authorizes: *f.authorizes, Approvals: *f.approvals, Calls: *f.calls,
+	return session.Sizing{Authorizes: *f.authorizes, AuthorizesAP2: *f.ap2, Approvals: *f.approvals, Calls: *f.calls,
 		CallBytes: *f.callBytes, GasFee: gasFee, AuthorizeFee: *f.authFee, MarginPct: *f.margin}
 }
 
 func (f sizingFlags) describe(gasFee int64) string {
 	d := fmt.Sprintf("%d Authorize, %d approval requests, %d other calls of %d bytes, %dugnot gas each, +%d%%",
 		*f.authorizes, *f.approvals, *f.calls, *f.callBytes, gasFee, *f.margin)
+	if *f.ap2 != 0 {
+		d += fmt.Sprintf(", %d AuthorizeAP2", *f.ap2)
+	}
 	if *f.authFee != 0 {
 		d += fmt.Sprintf(" (Authorize gas %dugnot)", *f.authFee)
 	}
