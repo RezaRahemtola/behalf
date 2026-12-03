@@ -128,6 +128,7 @@ def cmd_pay(a) -> int:
 
 def cmd_serve(a) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     chain = Chain(a.rpc, a.escrow)
     v = Verifier(
         chain,

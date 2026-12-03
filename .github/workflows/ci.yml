@@ -79,6 +79,12 @@ jobs:
             .cache/bin/gnokey
             .cache/bin/tx-indexer
           key: e2e-tools-${{ runner.os }}-${{ hashFiles('Makefile') }}
+      # The AP2 e2e tests run clients/ap2 through uv.
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.7.19"
+          enable-cache: true
+          cache-dependency-glob: clients/ap2/uv.lock
       - run: make e2e
       - if: failure()
         run: tail -n 50 .cache/e2e/*.log
