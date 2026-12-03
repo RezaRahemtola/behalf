@@ -163,7 +163,11 @@ metadata whose `resource` is `<baseURL>/pay/<agent>/<task>`. Paying a task:
 
 The same task can be paid through MPP (Machine Payments Protocol, mpp-go
 v0.11.0) at `<baseURL>/mpp/<agent>/<task>`; the payment-required metadata
-names it as `mpp.payment.required` beside the x402 offer. Method spec:
+names it as `mpp.payment.required` beside the x402 offer. The agent card
+advertises it as an extension (`…/specs/mpp/draft-gno-charge-00.md`, params
+`method`, `intent`, `spec`, `endpoint`) and the ERC-8004 file as an `MPP`
+service; `x402Support` there is true only for agents the bridge takes x402
+payments for. Method spec:
 [`specs/mpp/draft-gno-charge-00.md`](../specs/mpp/draft-gno-charge-00.md). The challenge
 (`WWW-Authenticate: Payment method="gno" intent="charge"`) carries the same
 terms as the x402 offer (`amount` ugnot, `currency` `ugnot`, `recipient` the

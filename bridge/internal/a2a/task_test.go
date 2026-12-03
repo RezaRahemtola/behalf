@@ -267,7 +267,7 @@ func TestArtifactReceipt(t *testing.T) {
 const echoCard = `{"name":"echo","description":"Test agent.","version":"1.0.0","supportedInterfaces":[{"url":"gno.land/r/test/agents/echo/v0","protocolBinding":"JSONRPC","protocolVersion":"1.0"}],"capabilities":{"streaming":false,"pushNotifications":false},"defaultInputModes":["text/plain"],"defaultOutputModes":["text/plain"],"skills":[{"id":"echo","name":"Echo","description":"Echoes.","tags":["test"]}],"extensions":[{"uri":"https://example.com/ext"}]}`
 
 func TestBridgeCard(t *testing.T) {
-	c, err := bridgeCard(echoCard, "http://b/agents/echo", true, "")
+	c, err := bridgeCard(echoCard, "http://b/agents/echo", true, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestBridgeCard(t *testing.T) {
 	if c.Name != "echo" || len(c.Skills) != 1 || c.Skills[0].ID != "echo" {
 		t.Fatalf("identity %+v", c)
 	}
-	keyed, err := bridgeCard(echoCard, "http://b/agents/echo", true, "cHVi")
+	keyed, err := bridgeCard(echoCard, "http://b/agents/echo", true, "cHVi", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,19 @@ func TestBridgeCard(t *testing.T) {
 	if c.Capabilities.Extensions[1].Params != nil {
 		t.Fatalf("params without a key: %v", c.Capabilities.Extensions[1].Params)
 	}
-	if _, err := bridgeCard(`{"name":"x"}`, "u", false, ""); err == nil {
+	withMPP, err := bridgeCard(echoCard, "http://b/agents/echo", true, "", "http://b/mpp/echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := withMPP.Capabilities.Extensions[2]
+	if len(withMPP.Capabilities.Extensions) != 3 || m.URI != MPPExtensionURI ||
+		m.Params["endpoint"] != "http://b/mpp/echo" || m.Params["method"] != "gno" || m.Params["intent"] != "charge" {
+		t.Fatalf("mpp extension %+v", withMPP.Capabilities.Extensions)
+	}
+	if unpaid, _ := bridgeCard(echoCard, "u", false, "", "http://b/mpp/echo"); len(unpaid.Capabilities.Extensions) != 1 {
+		t.Fatalf("unpaid card advertises payments: %+v", unpaid.Capabilities.Extensions)
+	}
+	if _, err := bridgeCard(`{"name":"x"}`, "u", false, "", ""); err == nil {
 		t.Fatal("card without skills accepted")
 	}
 }

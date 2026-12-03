@@ -208,7 +208,7 @@ func (s *Server) newAgent(ctx context.Context, ac AgentConfig, sender push.Sende
 		return nil, fmt.Errorf("read AgentCard: %w", err)
 	}
 	url := s.URL(ac.Name)
-	card, err := bridgeCard(raw, url, ac.Paid, ac.ReceiptKey)
+	card, err := bridgeCard(raw, url, ac.Paid, ac.ReceiptKey, ac.MPPURL)
 	if err != nil {
 		return nil, err
 	}

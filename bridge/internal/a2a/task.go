@@ -377,7 +377,7 @@ type payInfo struct {
 
 // MPPDraft names the MPP payment method specification the mpp metadata
 // follows (specs/mpp/draft-gno-charge-00.md).
-const MPPDraft = "draft-gno-charge-00"
+const MPPDraft = "draft-gno-charge-00" // erc8004.MPPVersion
 
 // decorate adds the a2a-x402 payment-required metadata to an agent message
 // whose text is the realm's payment request. extra.ref is the task's input

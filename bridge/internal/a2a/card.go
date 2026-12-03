@@ -37,11 +37,16 @@ func ParseRealmCard(s string) (*sdk.AgentCard, []string, error) {
 // (infer.Receipt).
 const ReceiptDomain = "behalf-inference-receipt/v1"
 
+// MPPExtensionURI marks a paid agent whose tasks can also be paid with an MPP
+// gno charge; its params name the endpoint and method.
+const MPPExtensionURI = "https://github.com/RezaRahemtola/behalf/blob/main/specs/mpp/" + MPPDraft + ".md"
+
 // bridgeCard is the realm card served by the bridge: the realm's identity
 // and skills, the bridge's interfaces and capabilities. receiptKey, when
 // set, is published in the x402 extension's params for clients verifying
-// the paid service's delivery receipts.
-func bridgeCard(realmJSON, url string, paid bool, receiptKey string) (*sdk.AgentCard, error) {
+// the paid service's delivery receipts. mppURL, when set on a paid agent,
+// adds the MPP extension (tasks are paid at mppURL/<task>).
+func bridgeCard(realmJSON, url string, paid bool, receiptKey, mppURL string) (*sdk.AgentCard, error) {
 	c, ext, err := ParseRealmCard(realmJSON)
 	if err != nil {
 		return nil, err
@@ -63,6 +68,15 @@ func bridgeCard(realmJSON, url string, paid bool, receiptKey string) (*sdk.Agent
 			x.Params = map[string]any{"receiptKey": receiptKey, "receiptAlg": "ed25519", "receiptDomain": ReceiptDomain}
 		}
 		c.Capabilities.Extensions = append(c.Capabilities.Extensions, x)
+		if mppURL != "" {
+			c.Capabilities.Extensions = append(c.Capabilities.Extensions, sdk.AgentExtension{
+				URI:         MPPExtensionURI,
+				Description: "Tasks can also be paid with an MPP gno charge (Behalf hold).",
+				Params: map[string]any{
+					"method": "gno", "intent": "charge", "spec": MPPDraft, "endpoint": mppURL,
+				},
+			})
+		}
 	}
 	if len(c.DefaultInputModes) == 0 {
 		c.DefaultInputModes = []string{"text/plain"}

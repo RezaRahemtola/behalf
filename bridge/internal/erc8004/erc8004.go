@@ -23,13 +23,19 @@ type Renderer interface {
 
 // Agent is one served realm agent. AgentID is its id on the identity
 // registry, 0 until registered. X402 is whether the bridge takes x402
-// payments for it; it overrides the realm's x402Support.
+// payments for it; it overrides the realm's x402Support. MPP, when set, is
+// its MPP gno charge endpoint, listed as an "MPP" service.
 type Agent struct {
 	Name    string
 	Realm   string
 	AgentID uint64
 	X402    bool
+	MPP     string
 }
+
+// MPPVersion is the MPP gno method draft the bridge implements
+// (a2a.MPPDraft).
+const MPPVersion = "draft-gno-charge-00"
 
 type Config struct {
 	Chain       Renderer
@@ -138,6 +144,9 @@ func (s *Server) Build(ctx context.Context, a Agent) (*File, error) {
 		Service{Name: "A2A", Endpoint: CardURL(s.cfg.BaseURL, a.Name), Version: A2AVersion},
 		Service{Name: "gno", Endpoint: "gno:" + s.cfg.ChainID + ":" + RealmAddress(a.Realm)},
 	)
+	if a.MPP != "" {
+		f.Services = append(f.Services, Service{Name: "MPP", Endpoint: a.MPP, Version: MPPVersion})
+	}
 	f.X402Support = a.X402
 	if f.Image == "" {
 		f.Image = s.cfg.Image

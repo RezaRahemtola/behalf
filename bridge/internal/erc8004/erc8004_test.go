@@ -98,6 +98,16 @@ func TestAgentFile(t *testing.T) {
 
 // The realm render says x402Support true for every agent; only paid agents
 // keep it.
+func TestPaidAgentListsMPP(t *testing.T) {
+	srv := serve(t, []Agent{{Name: "echo", Realm: echoRealm, X402: true, MPP: "https://b.example/mpp/echo"}})
+	var f File
+	get(t, srv.URL+"/agents/echo/registration.json", &f)
+	last := f.Services[len(f.Services)-1]
+	if last != (Service{Name: "MPP", Endpoint: "https://b.example/mpp/echo", Version: MPPVersion}) || !f.X402Support {
+		t.Fatalf("services %+v x402 %v", f.Services, f.X402Support)
+	}
+}
+
 func TestX402SupportFollowsConfig(t *testing.T) {
 	srv := serve(t, []Agent{{Name: "echo", Realm: echoRealm}})
 	var f File
