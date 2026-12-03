@@ -89,10 +89,12 @@ type Service struct {
 	cfg     Config
 	handler http.Handler
 	mpp     *mppgno.Server
+	scheme  *authcapture.Scheme
 	window  time.Duration
 
 	mu       sync.Mutex
 	inflight map[string]bool
+	mppReady bool // the facilitator admitted the escrow realm
 	results  *resultStore
 }
 
@@ -150,7 +152,16 @@ func New(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{cfg: cfg, mpp: mppSrv, window: window, inflight: map[string]bool{}, results: newResultStore(1000)}
+	s := &Service{cfg: cfg, mpp: mppSrv, scheme: inner, window: window, inflight: map[string]bool{}, results: newResultStore(1000)}
+	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	err = s.mppSupported(sctx)
+	cancel()
+	if errors.Is(err, errUnsupported) {
+		return nil, err
+	}
+	if err != nil {
+		cfg.Logger.Warn("facilitator unreachable; MPP charges wait for it", "err", err)
+	}
 	accepts := x402http.PaymentOptions{{
 		Scheme: "auth-capture", Network: x402.Network(cfg.Network), PayTo: cfg.Realm,
 		Price: x402http.DynamicPriceFunc(func(ctx context.Context, _ x402http.HTTPRequestContext) (x402.Price, error) {
@@ -332,9 +343,41 @@ func (s *Service) bridgeInput(w http.ResponseWriter, id, inputHash string) (stri
 // it under a prefix with StripPrefix.
 func (s *Service) MPPHandler() http.Handler { return http.HandlerFunc(s.serveMPP) }
 
+var errUnsupported = errors.New("infer: the facilitator does not admit the escrow realm for auth-capture")
+
+// mppSupported checks, until it once succeeds, that the facilitator admits
+// the escrow realm as x402's scheme requires (ValidateFacilitatorSupport):
+// otherwise it would refuse every MPP credential.
+func (s *Service) mppSupported(ctx context.Context) error {
+	s.mu.Lock()
+	ready := s.mppReady
+	s.mu.Unlock()
+	if ready {
+		return nil
+	}
+	sup, err := s.cfg.Facilitator.GetSupported(ctx)
+	if err != nil {
+		return fmt.Errorf("infer: facilitator /supported: %w", err)
+	}
+	for _, k := range sup.Kinds {
+		if k.Scheme == "auth-capture" && k.Network == s.cfg.Network &&
+			s.scheme.ValidateFacilitatorSupport(x402.Network(k.Network), k, sup.Extensions) == nil {
+			s.mu.Lock()
+			s.mppReady = true
+			s.mu.Unlock()
+			return nil
+		}
+	}
+	return fmt.Errorf("%w %s on %s", errUnsupported, s.cfg.Escrow, s.cfg.Network)
+}
+
 func (s *Service) serveMPP(w http.ResponseWriter, r *http.Request) {
 	id, price, inputHash, ok := s.payable(w, r)
 	if !ok {
+		return
+	}
+	if err := s.mppSupported(r.Context()); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	input, ok := s.bridgeInput(w, id, inputHash)

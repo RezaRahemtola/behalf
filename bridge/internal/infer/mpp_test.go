@@ -1,16 +1,21 @@
 package infer
 
 import (
+	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
 	"github.com/tempoxyz/mpp-go/pkg/client"
 	"github.com/tempoxyz/mpp-go/pkg/mpp"
+	x402 "github.com/x402-foundation/x402/go/v2"
 
 	"behalf/bridge/internal/mppgno"
 	"behalf/bridge/internal/mppgno/mppgnotest"
@@ -221,5 +226,60 @@ func TestMPPPrecheckRefusesWhatCannotBeServed(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("unknown: %d", resp.StatusCode)
+	}
+}
+
+// supportVaries answers /supported from extra, or fails while down.
+type supportVaries struct {
+	supportOnly
+	mu    *sync.Mutex
+	down  *bool
+	extra string
+}
+
+func (f supportVaries) GetSupported(context.Context) (x402.SupportedResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if *f.down {
+		return x402.SupportedResponse{}, errors.New("connection refused")
+	}
+	var r x402.SupportedResponse
+	err := json.Unmarshal([]byte(`{"kinds":[{"x402Version":2,"scheme":"auth-capture","network":"gno:dev","extra":`+f.extra+`}],"extensions":[],"signers":{}}`), &r)
+	return r, err
+}
+
+func TestTheFacilitatorMustAdmitTheEscrowRealm(t *testing.T) {
+	down := false
+	f := supportVaries{supportOnly{t}, &sync.Mutex{}, &down, `{"operators":[{"address":"gno.land/r/g1x/other","operatorType":"custom"}]}`}
+	_, key, _ := ed25519.GenerateKey(nil)
+	_, err := New(Config{
+		Agent: "inference", Realm: realm, Escrow: escrow, Network: "gno:dev", Chain: newFakeChain(),
+		ReceiptKey: key, LLM: &fakeLLM{}, Facilitator: f, Inputs: inputs{},
+	})
+	if err == nil || !strings.Contains(err.Error(), "does not admit") {
+		t.Fatalf("New: %v", err)
+	}
+}
+
+// A facilitator down at start is asked again per MPP request; until it
+// answers, no challenge is issued.
+func TestAnUnreachableFacilitatorIsAskedAgain(t *testing.T) {
+	down := true
+	mu := &sync.Mutex{}
+	f := supportVaries{supportOnly{t}, mu, &down, `{"operators":[{"address":"` + escrow + `","operatorType":"custom"}]}`}
+	s := newService(t, newFakeChain(), &fakeLLM{}, f)
+	post := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		s.MPPHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/"+task, nil))
+		return rec
+	}
+	if rec := post(); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("WWW-Authenticate") != "" {
+		t.Fatalf("down: %d %s", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	down = false
+	mu.Unlock()
+	if rec := post(); rec.Code != http.StatusPaymentRequired || rec.Header().Get("WWW-Authenticate") == "" {
+		t.Fatalf("up: %d %s", rec.Code, rec.Body)
 	}
 }
