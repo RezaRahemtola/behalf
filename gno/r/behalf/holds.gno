@@ -248,7 +248,7 @@ func AuthorizeAP2(cur realm, gid uint64, payee string, amount int64, paymentID s
 		panic("behalf: attestation must be 128 hex")
 	}
 	pub, _ := hex.DecodeString(leaf.AP2Verifier)
-	msg := ap2Message(gid, leaf.AP2Mandate, closedHash, payee, amount, paymentID, deadline, ref)
+	msg := ap2Message(cur.PkgPath(), gid, leaf.AP2Mandate, closedHash, payee, amount, paymentID, deadline, ref)
 	if !ed25519.Verify(pub, []byte(msg), sig) {
 		return deny(cur, leaf, payee, amount, paymentID, reasonUnauth)
 	}
@@ -267,8 +267,8 @@ func AuthorizeAP2(cur realm, gid uint64, payee string, amount int64, paymentID s
 // ap2Message is the text an AP2 attestation signs. Its layout is shared with
 // the off-chain verifier (bridge/internal/ap2) and must not change. No field
 // contains a newline.
-func ap2Message(gid uint64, mandate, closedHash, payee string, amount int64, paymentID string, deadline int64, ref string) string {
-	return "behalf/ap2/v1\n" + runtime.ChainID() + "\n" + agents.BehalfPath + "\n" +
+func ap2Message(realmPath string, gid uint64, mandate, closedHash, payee string, amount int64, paymentID string, deadline int64, ref string) string {
+	return "behalf/ap2/v1\n" + runtime.ChainID() + "\n" + realmPath + "\n" +
 		strconv.FormatUint(gid, 10) + "\n" + mandate + "\n" + closedHash + "\n" + payee + "\n" +
 		strconv.FormatInt(amount, 10) + "\n" + paymentID + "\n" + strconv.FormatInt(deadline, 10) + "\n" + ref
 }

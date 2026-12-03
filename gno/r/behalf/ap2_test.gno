@@ -151,7 +151,7 @@ func TestBindAP2Inactive(cur realm, t *testing.T) {
 
 func TestAP2MessageGolden(t *testing.T) {
 	// bridge/internal/ap2/testdata/attestation-v1.json
-	msg := ap2Message(1, "1144b8db0e778ffc97c4d94f0070214c2fcee2223bd215ef015a5df3c8aa12bf",
+	msg := ap2Message(agents.BehalfPath, 1, "1144b8db0e778ffc97c4d94f0070214c2fcee2223bd215ef015a5df3c8aa12bf",
 		"a11f699eba7f998c04c023e714b5cb507f9c4e39e904dc4d71c7d1bdb1232ca4",
 		"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/inference/v0", 100000, "task-1", 1800000000, "in:3f2a")
 	uassert.Equal(t, "behalf/ap2/v1\ndev\ngno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0\n1\n"+
