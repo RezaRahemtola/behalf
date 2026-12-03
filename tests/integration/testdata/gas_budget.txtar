@@ -1,0 +1,174 @@
+# Gas budget: operator calls stay flat with maximal artifacts, and Authorize
+# on a grant with many settled holds stays under the bridge's 25M gasWanted.
+
+loadpkg gno.land/p/nt/avl/v0
+loadpkg gno.land/p/nt/seqid/v0
+loadpkg gno.land/p/moul/txlink/v0
+loadpkg gno.land/p/nt/bptree/v0
+loadpkg gno.land/r/sys/names
+loadpkg gno.land/p/nym-gfanton001/gnotif/trigger/v0 $WORK/gno/deps/p/nym-gfanton001/gnotif/trigger/v0
+loadpkg gno.land/r/nym-gfanton001/gnotif/v1 $WORK/gno/deps/r/nym-gfanton001/gnotif/v1
+loadpkg gno.land/p/$NS/a2a/v0 $WORK/gno/p/a2a
+loadpkg gno.land/p/$NS/policy/v0 $WORK/gno/p/policy
+loadpkg $AGENTS $WORK/gno/r/agents
+loadpkg $BEHALF $WORK/gno/r/behalf
+loadpkg $INFER $WORK/gno/r/agents/inference
+
+adduser alice
+adduser bob
+adduser agent
+
+gnoland start
+
+now DL 3600
+gnokey maketx call -pkgpath $BEHALF -func OpenGrant -args $agent_user_addr -args account -args 'budget=10000000;payees='$INFER','$bob_user_addr -args '' -args 0 -send 10000000ugnot -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test alice
+stdout '\(1 uint64\)'
+
+# A paid inference task completed with 512-byte artifact hash and URI.
+gnokey maketx call -pkgpath $INFER -func SubmitTask -args task-1 -args infer -args ctx-1 -args hello -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout TASK_STATE_INPUT_REQUIRED
+gasmax SubmitTask 20000000
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $INFER -args 100000 -args task-1 -args $DL -args 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/task-1'
+gnokey maketx call -pkgpath $INFER -func MarkPaid -args task-1 -args 1/task-1 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test test1
+stdout '"TASK_STATE_WORKING"'
+gasmax MarkPaid 15000000
+gnokey maketx call -pkgpath $INFER -func Complete -args task-1 -args '{"v":1,"sig":"a\\"b</script>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' -args 'data:text/plain;charset=utf-8,The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20quick%20brown%20fox%20The%20' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test test1
+stdout '"TASK_STATE_COMPLETED"'
+gasmax Complete 25000000
+gnokey query vm/qeval --data "$INFER.GetTaskStatus(\"task-1\")"
+stdout 'The%20quick'
+
+# 32 settled holds in their grace period on root grant 1: every later
+# Authorize scans them for garbage collection.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-01 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-01'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-01 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-02 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-02'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-02 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-03 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-03'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-03 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-04 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-04'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-04 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-05 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-05'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-05 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-06 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-06'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-06 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-07 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-07'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-07 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-08 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-08'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-08 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-09 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-09'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-09 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-10 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-10'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-10 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-11 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-11'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-11 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-12 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-12'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-12 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-13 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-13'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-13 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-14 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-14'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-14 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-15 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-15'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-15 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-16 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-16'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-16 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-17 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-17'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-17 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-18 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-18'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-18 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-19 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-19'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-19 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-20 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-20'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-20 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-21 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-21'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-21 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-22 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-22'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-22 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-23 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-23'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-23 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-24 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-24'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-24 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-25 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-25'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-25 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-26 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-26'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-26 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-27 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-27'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-27 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-28 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-28'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-28 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-29 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-29'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-29 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-30 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-30'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-30 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-31 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-31'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-31 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-32 -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-32'
+gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/p-32 -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test bob
+stdout '"ok"'
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 100000 -args p-busy -args $DL -args '' -gas-fee 1000000ugnot -gas-wanted 95000000 -chainid=tendermint_test agent
+stdout 'ok:1/p-busy'
+gasmax Authorize-busy 25000000

@@ -58,6 +58,7 @@ func TestScripts(t *testing.T) {
 		"capture":    captureCmd,
 		"gasline":    gaslineCmd,
 		"storagemax": storagemaxCmd,
+		"gasmax":     gasmaxCmd,
 		"now":        nowCmd,
 		"calc":       calcCmd,
 		"eq":         eqCmd,
@@ -195,6 +196,26 @@ func storagemaxCmd(ts *testscript.TestScript, neg bool, args []string) {
 	ts.Logf("STORAGE %s delta=%d max=%d", args[0], delta, limit)
 	if delta > limit {
 		ts.Fatalf("storagemax %s: delta %d > %d bytes", args[0], delta, limit)
+	}
+}
+
+// gasmax LABEL MAX logs the last tx's gas used as a "GASMAX" log line and
+// fails if it exceeds MAX.
+func gasmaxCmd(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 2 {
+		ts.Fatalf("usage: gasmax LABEL MAX")
+	}
+	limit, err := strconv.ParseInt(args[1], 10, 64)
+	ts.Check(err)
+	m := gasRe.FindStringSubmatch(ts.ReadFile("stdout"))
+	if m == nil {
+		ts.Fatalf("gasmax %s: no GAS USED in stdout", args[0])
+	}
+	gas, err := strconv.ParseInt(m[1], 10, 64)
+	ts.Check(err)
+	ts.Logf("GASMAX %s gas=%d max=%d", args[0], gas, limit)
+	if gas > limit {
+		ts.Fatalf("gasmax %s: %d > %d gas", args[0], gas, limit)
 	}
 }
 
