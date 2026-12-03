@@ -13,7 +13,7 @@
 //   BEHALF_ESCROW           r/behalf package path (the only escrow realm admitted)
 //   BEHALF_GNO_RPC          node RPC, e.g. http://127.0.0.1:26657
 //   BEHALF_APPROVER_ORIGIN  origin approval links must be at (the bridge)
-//   X402_GAS_WANTED         gas of one Authorize (default 25000000)
+//   X402_GAS_WANTED         gas of one Authorize (default 30000000)
 //   BEHALF_APPROVAL_TIMEOUT seconds to wait for an approval (default 300)
 //
 // Prints a JSON report on stdout: status, body, settle (PAYMENT-RESPONSE) and
@@ -57,7 +57,7 @@ const scheme = new AuthCaptureGnoScheme(wallet, {
   grantId: fromEnv("BEHALF_GRANT"),
   escrowRealms: [escrow],
   master: key.master,
-  gasWanted: BigInt(fromEnv("X402_GAS_WANTED", "25000000")),
+  gasWanted: BigInt(fromEnv("X402_GAS_WANTED", "30000000")),
   approverOrigin: fromEnv("BEHALF_APPROVER_ORIGIN"),
 });
 const client = new x402Client()

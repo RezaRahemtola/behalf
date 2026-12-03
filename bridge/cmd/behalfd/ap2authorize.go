@@ -36,8 +36,8 @@ func ap2Authorize(args []string, stdout, stderr io.Writer) int {
 	closed := fs.String("closed", "", "sha256 of the closed mandate, 64 lowercase hex")
 	attestation := fs.String("attestation", "", "verifier ed25519 signature, 128 hex")
 	maxDeposit := fs.String("max-deposit", "500000ugnot", "storage deposit cap")
-	gasFee := fs.String("gas-fee", "50000ugnot", "tx fee")
-	gasWanted := fs.Int64("gas-wanted", 25_000_000, "tx gas limit")
+	gasFee := fs.String("gas-fee", "60000ugnot", "tx fee")
+	gasWanted := fs.Int64("gas-wanted", 30_000_000, "tx gas limit")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *keyFile == "" || *escrow == "" || *grant == 0 ||
 		*payee == "" || *amount <= 0 || *paymentID == "" || *deadline <= 0 || *closed == "" || *attestation == "" {
 		fmt.Fprintln(stderr, "usage: behalfd ap2-authorize -key <session key file> -escrow <behalf realm> -grant <gid> -payee <p> -amount <ugnot> -payment-id <id> -deadline <unix> [-ref <ref>] -closed <hex> -attestation <hex> [-rpc URL]")

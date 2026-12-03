@@ -39,12 +39,14 @@ import (
 	"behalf/bridge/internal/infer"
 )
 
-// x402 client fee for one Authorize: r/behalf's Authorize used 16-17.5M gas
-// on the local stack. The fee is the fork's TypeScript client's: twice the
-// gas price (1ugnot/1000gas on gnodev and onyx-1).
+// x402 client fee for one Authorize: r/behalf's Authorize uses 16-17.5M gas
+// on the local stack and up to ~22.5M on a busy grant (gas_budget.txtar). The
+// fee is the fork's TypeScript client's: twice the gas price (1ugnot/1000gas on
+// gnodev and onyx-1).
 const (
-	authorizeGas = 25_000_000
-	authorizeFee = "50000ugnot"
+	authorizeGas      = 30_000_000
+	authorizeFeeUgnot = 60000
+	authorizeFee      = "60000ugnot"
 )
 
 func facilitatorURL() string { return getenv("BEHALF_FACILITATOR", "http://127.0.0.1:8402") }
@@ -379,7 +381,7 @@ func TestPaidInferenceCompletes(t *testing.T) {
 	}
 	spent := p.spendUsed(t, ctx) - before
 	t.Logf("x402 Authorize: gas used %d of %d; session spent %dugnot (fee %s, deposit %dugnot)",
-		st.GasUsed, authorizeGas, spent, authorizeFee, spent-50000)
+		st.GasUsed, authorizeGas, spent, authorizeFee, spent-authorizeFeeUgnot)
 	if st.GasUsed > authorizeGas*4/5 {
 		t.Errorf("Authorize used %d gas: raise the clients' gasWanted (%d)", st.GasUsed, authorizeGas)
 	}
@@ -435,7 +437,7 @@ func TestPaidInferenceApprovalRoundTrip(t *testing.T) {
 		t.Fatalf("first payment: %d %s %v %v", ans.status, ans.body, ans.settle, err)
 	}
 	spent := p.spendUsed(t, ctx) - before
-	t.Logf("x402 approval request: session spent %dugnot (fee %s, deposit %dugnot)", spent, authorizeFee, spent-50000)
+	t.Logf("x402 approval request: session spent %dugnot (fee %s, deposit %dugnot)", spent, authorizeFee, spent-authorizeFeeUgnot)
 	extra, _ := ans.settle["extra"].(map[string]any)
 	approval, _ := extra["approvalTask"].(string)
 	if !strings.HasPrefix(approval, p.gid+"."+string(task.ID)+".") || extra["approvalUrl"] != approvalOrigin()+"/a/"+p.gid+"/"+approval {

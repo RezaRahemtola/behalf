@@ -57,7 +57,7 @@ every Behalf realm), an expiry and a lifetime `SpendLimit`.
 ```sh
 behalfd session size -authorizes 20 -approvals 5 -calls 20     # just the number
 behalfd session create -config behalfd.json -name demo-agent -authorizes 20 -approvals 5 -ttl 168h
-behalfd session create -config behalfd.json -name x402-payer -authorize-gas-fee 50000 -authorizes 10 -approvals 2 -calls 0
+behalfd session create -config behalfd.json -name x402-payer -authorize-gas-fee 60000 -authorizes 10 -approvals 2 -calls 0
 behalfd session list   -config behalfd.json
 behalfd session revoke -config behalfd.json -name demo-agent   # or -address g1…
 ```
@@ -73,7 +73,7 @@ behalfd session revoke -config behalfd.json -name demo-agent   # or -address g1�
   a fresh grant, an approval request ~400k). The auth fee is `gas.fee`, or
   `-authorize-gas-fee` when another client signs the Authorize: for an x402
   payer that is the TypeScript client's fee, `2 × gasWanted × gas price`
-  (`50000` for `gasWanted` 25M at 1ugnot/1000gas, gnodev and onyx-1).
+  (`60000` for `gasWanted` 30M at 1ugnot/1000gas, gnodev and onyx-1).
   Defaults: 2000 bytes per other call, 20 % margin. `-spend-limit <ugnot>`
   overrides it. Each approval request is followed by an Authorize once
   approved, so count it in `-authorizes` too. The fee follows the chain's gas
@@ -291,7 +291,7 @@ The e2e stack's facilitator listens on `127.0.0.1:8402` and sends approvers to
 `http://127.0.0.1:8090`. `scripts/demo.sh adk` pays the inference task with
 the TypeScript client (`clients/x402-pay`, node ≥ 22; `npm ci` there installs
 the fork's client from GitHub and builds it), as an `x402-payer` session made
-by `behalfd session create -authorize-gas-fee 50000`.
+by `behalfd session create -authorize-gas-fee 60000`.
 
 ## Running against onyx
 

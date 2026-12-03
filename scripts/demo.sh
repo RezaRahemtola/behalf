@@ -38,8 +38,8 @@ FACILITATOR=${FACILITATOR:-127.0.0.1:8402}
 FAKE_LLM=${FAKE_LLM:-127.0.0.1:8091}
 # One x402 Authorize: r/behalf uses ~15-17.5M gas; the TypeScript client
 # offers twice the gas price (1ugnot/1000gas) for gasWanted.
-X402_GAS_WANTED=25000000
-X402_FEE=50000
+X402_GAS_WANTED=30000000
+X402_FEE=60000
 AMOUNT=${AMOUNT:-2500000}
 APPROVER=${APPROVER:-script}
 NS=g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5

@@ -30,8 +30,8 @@ func mppPay(args []string, stdout, stderr io.Writer) int {
 	escrow := fs.String("escrow", "", "Behalf realm path; challenges naming another are refused")
 	maxAmount := fs.Int64("max-amount", 0, "refuse challenges charging more ugnot (required, > 0)")
 	payee := fs.String("payee", "", "refuse challenges paying another recipient (realm path or g1 address)")
-	gasFee := fs.String("gas-fee", "50000ugnot", "Authorize tx fee")
-	gasWanted := fs.Int64("gas-wanted", 25_000_000, "Authorize tx gas limit")
+	gasFee := fs.String("gas-fee", "60000ugnot", "Authorize tx fee")
+	gasWanted := fs.Int64("gas-wanted", 30_000_000, "Authorize tx gas limit")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *keyFile == "" || *grant == "" || *escrow == "" || *maxAmount <= 0 {
 		fmt.Fprintln(stderr, "usage: behalfd mpp-pay -key <session key file> -grant <gid> -escrow <behalf realm> -max-amount <ugnot> [-payee <realm>] [-rpc URL] <url>")
 		return 2

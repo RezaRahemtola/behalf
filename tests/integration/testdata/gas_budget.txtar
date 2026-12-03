@@ -1,6 +1,6 @@
 # Gas budget: operator calls stay flat with maximal artifacts, and Authorize
 # on grants with many settled holds, approvals or AP2 presentations stays
-# under the bridge's 25M gasWanted.
+# well under the clients' 30M gasWanted.
 
 loadpkg gno.land/p/nt/avl/v0
 loadpkg gno.land/p/nt/seqid/v0

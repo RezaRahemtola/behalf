@@ -96,7 +96,7 @@ func Facilitator(t *testing.T, n *Node, escrow string) x402.FacilitatorClient {
 
 // Sign signs msg with Key at the account Node reports.
 func Sign(msg vm.MsgCall) ([]byte, error) {
-	tx := std.Tx{Msgs: []std.Msg{msg}, Fee: std.NewFee(25_000_000, std.NewCoin("ugnot", 50000))}
+	tx := std.Tx{Msgs: []std.Msg{msg}, Fee: std.NewFee(30_000_000, std.NewCoin("ugnot", 60000))}
 	sb, err := tx.GetSignBytes(ChainID, number, sequence)
 	if err != nil {
 		return nil, err
