@@ -152,7 +152,7 @@ demo-e2e: tools indexer facilitator bridge
 	$(ROOT)/scripts/demo.sh e2e
 
 clients-test:
-	@for d in clients/adk clients/a2a-cli; do \
+	@for d in clients/adk clients/a2a-cli clients/ap2; do \
 		(cd $$d && uv run --locked -q ruff format --check . && uv run --locked -q ruff check . && uv run --locked -q pytest -q) || exit 1; done
 	node --check clients/x402-pay/pay.mjs
 
