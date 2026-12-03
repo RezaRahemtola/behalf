@@ -273,7 +273,7 @@ def main(argv=None) -> int:
     r.add_argument("--verifier", required=True)
     r.add_argument("--hold", required=True)
     r.add_argument("--tx", required=True, help="capture tx hash (base64)")
-    r.add_argument("--authorize-tx", default="", help="AuthorizeAP2 tx hash, if presented twice")
+    r.add_argument("--authorize-tx", required=True, help="AuthorizeAP2 tx hash (pay's tx)")
     r.set_defaults(fn=cmd_receipt)
 
     w = sub.add_parser("verify-receipt")

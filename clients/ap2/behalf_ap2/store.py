@@ -1,5 +1,6 @@
 """Verifier state: attested payments and issued receipts, in one JSON file."""
 
+import copy
 import json
 import os
 import threading
@@ -21,11 +22,13 @@ class Store:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump(self.data, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, self.path)
 
     def attestation(self, grant: int, payment_id: str) -> dict | None:
         with self.lock:
-            return self.data["attestations"].get(f"{grant}/{payment_id}")
+            return copy.deepcopy(self.data["attestations"].get(f"{grant}/{payment_id}"))
 
     def put_attestation(self, grant: int, payment_id: str, terms: dict, closed: str) -> bool:
         """Records closed for (grant, payment_id); False when the pair was

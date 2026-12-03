@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from jwcrypto.jwk import JWK
 
 from . import attest, mandates, receipts
-from .chain import Chain, ChainError
+from .chain import Chain, ChainError, canonical_hash
 from .keys import ed25519_public_hex
 from .store import Store
 
@@ -155,14 +155,17 @@ class Verifier:
             "payment": p.as_json(),
         }
 
-    def receipt(self, hold_id: str, capture_tx: str, authorize_tx: str = "") -> str:
-        """The receipt of a captured hold this verifier attested. authorize_tx
-        (the AuthorizeAP2 tx) is needed only when the payment id was presented
-        more than once."""
+    def receipt(self, hold_id: str, capture_tx: str, authorize_tx: str) -> str:
+        """The receipt of a captured hold this verifier attested: authorize_tx
+        must carry the hold's AP2Presented event, capture_tx its HoldCaptured."""
         if self.receipt_key is None:
             raise Refused("no_receipts", "verifier has no receipt key")
         if got := self.store.receipt(hold_id):
             return got
+        try:
+            capture_tx, authorize_tx = canonical_hash(capture_tx), canonical_hash(authorize_tx)
+        except ValueError as e:
+            raise Refused("bad_request", str(e)) from e
         try:
             hold = self.chain.hold(hold_id)
         except ChainError as e:
@@ -172,19 +175,15 @@ class Verifier:
         rec = self.store.attestation(int(hold["grant"]), hold["paymentId"])
         if rec is None:
             raise Refused("unknown_hold", f"no attestation for hold {hold_id}")
-        closed = rec["closed"]
-        if len(closed) > 1:
-            if not authorize_tx:
-                raise Refused("ambiguous", "presented more than once: pass the AuthorizeAP2 tx")
-            ev = self._event(authorize_tx, "AP2Presented", hold_id)
-            closed = [c for c in closed if ev and ev["attrs"].get("closed") == c]
-            if not closed:
-                raise Refused("bad_authorize_tx", f"{authorize_tx} did not present {hold_id}")
+        ev = self._event(authorize_tx, "AP2Presented", hold_id)
+        closed = ev and ev["attrs"].get("closed")
+        if closed not in rec["closed"] or ev["attrs"].get("mandate") != rec["terms"]["mandate"]:
+            raise Refused("bad_authorize_tx", f"{authorize_tx} did not present {hold_id}")
         # Realm payees capture inside their own realm's call: the event, not
         # the tx's function, proves the capture.
         if not self._event(capture_tx, "HoldCaptured", hold_id):
             raise Refused("bad_capture_tx", f"{capture_tx} did not capture {hold_id}")
-        jwt = receipts.issue(self.receipt_key, self.iss, closed[0], hold_id, capture_tx)
+        jwt = receipts.issue(self.receipt_key, self.iss, closed, hold_id, capture_tx)
         return self.store.put_receipt(hold_id, jwt)
 
     def _event(self, tx_hash: str, kind: str, hold_id: str) -> dict | None:

@@ -10,6 +10,22 @@ class ChainError(Exception):
     pass
 
 
+def canonical_hash(tx_hash: str) -> str:
+    """A tx hash, base64 (RPC, indexer) or hex (behalfd), as lowercase hex."""
+    if len(tx_hash) == 64:
+        try:
+            return bytes.fromhex(tx_hash).hex()
+        except ValueError:
+            pass
+    try:
+        raw = base64.b64decode(tx_hash, validate=True)
+    except ValueError:
+        raw = b""
+    if len(raw) != 32:
+        raise ValueError(f"not a tx hash: {tx_hash!r}")
+    return raw.hex()
+
+
 def go_string(s: str) -> str:
     """A Go string literal for s (JSON escapes are valid Go escapes)."""
     return json.dumps(s, ensure_ascii=True)
@@ -68,8 +84,7 @@ class Chain:
         """A committed tx by hash (base64, or hex as behalfd prints it):
         {"height", "error", "events"}; each event is {"type", "pkg_path",
         "attrs": {key: value}}."""
-        if len(tx_hash) == 64 and all(c in "0123456789abcdefABCDEF" for c in tx_hash):
-            tx_hash = base64.b64encode(bytes.fromhex(tx_hash)).decode()
+        tx_hash = base64.b64encode(bytes.fromhex(canonical_hash(tx_hash))).decode()
         try:
             res = self._call("tx", {"hash": tx_hash})
         except ChainError as e:

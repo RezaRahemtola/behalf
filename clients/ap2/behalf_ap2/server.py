@@ -2,7 +2,7 @@
 
 GET  /info                      chain, realm, aud, verifier key, receipt key
 POST /attest                    Verifier.attest body -> attestation
-POST /receipts {hold, tx[, authorizeTx]}  receipt for a captured hold
+POST /receipts {hold, tx, authorizeTx}  receipt for a captured hold
 GET  /receipts/<hold id>        a receipt already issued
 """
 
@@ -73,12 +73,9 @@ def make_server(v: Verifier, host: str, port: int) -> ThreadingHTTPServer:
                     return self._send(200, v.attest(self._body()))
                 if self.path == "/receipts":
                     body = self._body()
-                    hold, tx = body.get("hold"), body.get("tx")
-                    if not isinstance(hold, str) or not isinstance(tx, str):
-                        raise Refused("bad_request", "hold and tx are strings")
-                    auth = body.get("authorizeTx", "")
-                    if not isinstance(auth, str):
-                        raise Refused("bad_request", "authorizeTx is a string")
+                    hold, tx, auth = body.get("hold"), body.get("tx"), body.get("authorizeTx")
+                    if not all(isinstance(x, str) for x in (hold, tx, auth)):
+                        raise Refused("bad_request", "hold, tx and authorizeTx are strings")
                     return self._send(200, {"receipt": v.receipt(hold, tx, auth)})
             except Refused as e:
                 return self._refused(e)

@@ -186,7 +186,7 @@ func TestAP2SameMandateTwoMerchants(t *testing.T) {
 		t.Fatalf("after capture: %d %+v", code, third)
 	}
 
-	jwt, code := ap2py(t, "receipt", "--verifier", a.verifier, "--hold", first.Hold, "--tx", captureTx)
+	jwt, code := ap2py(t, "receipt", "--verifier", a.verifier, "--hold", first.Hold, "--tx", captureTx, "--authorize-tx", first.Tx)
 	jwt = strings.TrimSpace(jwt)
 	if code != 0 || strings.Count(jwt, ".") != 2 {
 		t.Fatalf("receipt: %d %s", code, jwt)
@@ -198,7 +198,7 @@ func TestAP2SameMandateTwoMerchants(t *testing.T) {
 		t.Fatal("receipt verified against another closed mandate")
 	}
 	// Not captured yet: no receipt.
-	if out, code := ap2py(t, "receipt", "--verifier", a.verifier, "--hold", third.Hold, "--tx", captureTx); code != 1 || !strings.Contains(out, "not_captured") {
+	if out, code := ap2py(t, "receipt", "--verifier", a.verifier, "--hold", third.Hold, "--tx", captureTx, "--authorize-tx", third.Tx); code != 1 || !strings.Contains(out, "not_captured") {
 		t.Fatalf("receipt of a held hold: %d %s", code, out)
 	}
 }
@@ -268,7 +268,7 @@ func TestAP2PaysInference(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || res.Output != "answer: mandated" || res.CaptureTx == "" {
 		t.Fatalf("served: %d %+v", resp.StatusCode, res)
 	}
-	jwt, code := ap2py(t, "receipt", "--verifier", a.verifier, "--hold", paid.Hold, "--tx", res.CaptureTx)
+	jwt, code := ap2py(t, "receipt", "--verifier", a.verifier, "--hold", paid.Hold, "--tx", res.CaptureTx, "--authorize-tx", paid.Tx)
 	if code != 0 {
 		t.Fatalf("receipt: %s", jwt)
 	}

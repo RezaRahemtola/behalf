@@ -5,7 +5,7 @@ import httpx
 import pytest
 from conftest import REALM
 
-from behalf_ap2.chain import Chain, ChainError, first_string, go_string
+from behalf_ap2.chain import Chain, ChainError, canonical_hash, first_string, go_string
 
 
 def chain(handler) -> tuple[Chain, list]:
@@ -66,7 +66,16 @@ def test_tx_events_and_hex_hashes():
     }
     assert seen[0]["params"]["hash"] == base64.b64encode(bytes.fromhex("ab" * 32)).decode()
     c, _ = chain(lambda _b: {"error": {"message": "Could not find tx result"}})
-    assert c.tx("AAAA") is None
+    assert c.tx(base64.b64encode(bytes(32)).decode()) is None
+
+
+def test_canonical_hash():
+    raw = bytes(range(32))
+    assert canonical_hash(base64.b64encode(raw).decode()) == raw.hex()
+    assert canonical_hash(raw.hex().upper()) == raw.hex()
+    for bad in ["", "AAAA", "zz" * 32, base64.b64encode(bytes(31)).decode()]:
+        with pytest.raises(ValueError):
+            canonical_hash(bad)
 
 
 def test_go_string_is_ascii():
