@@ -27,8 +27,10 @@ done
 cast chain-id --rpc-url "$RPC" >/dev/null || fail "anvil not ready"
 
 echo pw >"$WORK/pass"
+chmod 600 "$WORK/pass"
 cast wallet import fork --keystore-dir "$WORK/ks" --private-key "$DEV_KEY" --unsafe-password pw >/dev/null
 KS=$WORK/ks/fork
+chmod 600 "$KS"
 
 jq '.baseURL = "http://127.0.0.1:8090" | del(.erc8004)' "$ROOT/bridge/behalfd.local.example.json" >"$WORK/behalfd.json"
 REGISTER=("$ROOT/scripts/erc8004-register.sh" --config "$WORK/behalfd.json" --keystore "$KS" --password-file "$WORK/pass" --rpc "$RPC" --allow-http)
@@ -40,6 +42,11 @@ echo "== dry run sends nothing"
 grep -q "dry run" "$WORK/dry.out" || fail "no dry-run notice"
 jq -e '.erc8004 == null' "$WORK/behalfd.json" >/dev/null || fail "dry run wrote the config"
 [ "$(cast call "$REGISTRY" 'balanceOf(address)(uint256)' 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --rpc-url "$RPC" | awk '{print $1}')" = "$before" ] || fail "dry run sent a tx"
+
+echo "== http origin needs --allow-http"
+if "$ROOT/scripts/erc8004-register.sh" --config "$WORK/behalfd.json" --keystore "$KS" --password-file "$WORK/pass" --rpc "$RPC" >/dev/null 2>&1; then
+	fail "http baseURL accepted without --allow-http"
+fi
 
 echo "== register"
 "${REGISTER[@]}" --confirm | tee "$WORK/reg.out"

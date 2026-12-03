@@ -42,6 +42,7 @@
   },
   "erc8004": {
     "registry": "eip155:84532:0x8004A818BFB912233c491871b3d84c89A494BD9e",
+    "image": "https://behalf.example.org/static/agent.png",
     "agents": {}
   },
   "inference": {

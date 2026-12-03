@@ -37,7 +37,7 @@ fields are errors. `"{ns}"` in `escrow` and agent `realm` is replaced by
 | `agents` | `{"name", "realm", "kind": "realm" or "approvals", "paid"}` |
 | `sessions` | `session` CLI defaults: `master` (signer of the account sessions are created on), `dir` (key files, default `sessions`) |
 | `reclaim` | `reclaim` CLI defaults: `signer` (pays the txs), `lookback` (100000 blocks), `max` (20 per run) |
-| `erc8004` | ERC-8004 registration files: `registry` (CAIP-10 identity registry), `agents` (`{name: agentId}`, written by `scripts/erc8004-register.sh`), optional `agentsRealm` (default `<namespace>/agents/v0`) and `image`. See [ERC-8004 registration](#erc-8004-registration) |
+| `erc8004` | ERC-8004 registration files: `registry` (CAIP-10 identity registry), `agents` (`{name: agentId}`, written by `scripts/erc8004-register.sh`), optional `agentsRealm` (default `<namespace>/agents/v0`) and `image` (registration-v1 image URL; 8004scan shows it, so set it to a public PNG/SVG). Only Base Sepolia (`eip155:84532`) is accepted. Files are cached for 60s. See [ERC-8004 registration](#erc-8004-registration) |
 | `web` | approval/notify pages: `gnoweb` (base URL for Approve/Reject links), `gnotif` (`server`, `network`), `push` (backup Web Push: `vapidFile` from `vapid-keygen`, `subject`, `storeFile`, limits), `rateLimit`, `trustForwardedFor` |
 
 Secrets never go in the config: bearer tokens are given as a sha256 digest or
@@ -201,9 +201,17 @@ Register the demo agents on Base Sepolia's Identity Registry
 ```sh
 # list the txs; sends nothing
 scripts/erc8004-register.sh --config behalfd.json --keystore ~/.foundry/keystores/behalf-8004
-# send them (cast prompts for the keystore password)
+# send them
 scripts/erc8004-register.sh --config behalfd.json --keystore ~/.foundry/keystores/behalf-8004 --confirm
 ```
+
+cast prompts for the keystore password, twice per run: once to read the owner
+address for the plan, once per tx. `--password-file <f>` (mode 600; the script
+warns otherwise) skips the prompts. `--agents echo,names` restricts the set
+(default: every realm agent without an id); `--allow-http` accepts a non-https
+`baseURL` and only works together with a non-default `--rpc` (local forks). The
+script refuses a registry whose `getVersion()` is not `2.0.0`. If the config
+write fails after a tx mined, it dies naming the agentId to record by hand.
 
 Each `register(string)` tx's `Registered` event gives the agent id; the script
 checks `tokenURI(id)` and writes the id and registry under `erc8004` in the
