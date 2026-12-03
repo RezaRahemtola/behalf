@@ -34,7 +34,7 @@ E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(IND
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
 .PHONY: deps test itest tools dev indexer bridge bridge-test facilitator e2e-up e2e-down e2e tck gnotifd gnotif-js-check \
-	demo-adk demo-approval demo-e2e clients-test
+	demo-adk demo-approval demo-e2e clients-test erc8004-fork-test
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
 	@test -d .cache/gnotif || (git clone -q https://github.com/gfanton/gnotif .cache/gnotif && git -C .cache/gnotif checkout -q $(GNOTIF_REV))
@@ -155,3 +155,9 @@ clients-test:
 	@for d in clients/adk clients/a2a-cli; do \
 		(cd $$d && uv run --locked -q ruff format --check . && uv run --locked -q ruff check . && uv run --locked -q pytest -q) || exit 1; done
 	node --check clients/x402-pay/pay.mjs
+
+# scripts/erc8004-register.sh against a local anvil fork of Base Sepolia (reads
+# the public RPC for fork state, sends only to the fork). Needs foundry and
+# network; not in CI.
+erc8004-fork-test:
+	$(ROOT)/scripts/erc8004-fork-test.sh
