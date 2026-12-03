@@ -122,8 +122,8 @@ func GetTaskStatus(taskID string) string {
 	return t.JSON()
 }
 
-// CancelTask cancels an unpaid task; only its client may cancel. Returns the
-// task JSON or "unauthorized", "bad_state", "not_found".
+// CancelTask cancels an unpaid task; only its client may cancel. Returns
+// a2a.StatusJSON or "unauthorized", "bad_state", "not_found".
 func CancelTask(cur realm, taskID string) string {
 	t, ok := store.Get(taskID)
 	if !ok {
@@ -136,11 +136,11 @@ func CancelTask(cur realm, taskID string) string {
 		return "bad_state"
 	}
 	move(t, a2a.StateCanceled, "canceled by client", time.Now().Unix())
-	return GetTaskStatus(taskID)
+	return a2a.StatusJSON(taskID, a2a.StateCanceled)
 }
 
 // MarkPaid links a held payment to an unpaid task and starts work. Operator
-// only. Returns the task JSON or a reason code. The hold's ref must be the
+// only. Returns a2a.StatusJSON or a reason code. The hold's ref must be the
 // task's inputHash, else "ref_mismatch". Behalf paymentIDs are unique per
 // root grant only, so several holds may carry a taskID; holdTask keeps each
 // hold linked to at most one task. A hold key behalf reused after
@@ -179,7 +179,7 @@ func MarkPaid(cur realm, taskID string, holdKey string) string {
 	holdTask.Set(holdKey, taskID)
 	taskHold.Set(taskID, holdKey)
 	move(t, a2a.StateWorking, "paid", time.Now().Unix())
-	return GetTaskStatus(taskID)
+	return a2a.StatusJSON(taskID, a2a.StateWorking)
 }
 
 // TaskHold returns the hold key MarkPaid linked to taskID, "" when none.
@@ -189,7 +189,7 @@ func TaskHold(taskID string) string {
 }
 
 // Complete stores the artifact, captures the task's hold and completes the
-// task. Operator only. Returns the task JSON or a reason code; a refused
+// task. Operator only. Returns a2a.StatusJSON or a reason code; a refused
 // capture leaves the task unchanged.
 func Complete(cur realm, taskID, artifactHash, artifactURI string) string {
 	if !isOperator(cur) {
@@ -213,11 +213,11 @@ func Complete(cur realm, taskID, artifactHash, artifactURI string) string {
 	forward(cur, amount)
 	store.SetArtifact(taskID, artifactHash, artifactURI)
 	move(t, a2a.StateCompleted, "done", time.Now().Unix())
-	return GetTaskStatus(taskID)
+	return a2a.StatusJSON(taskID, a2a.StateCompleted)
 }
 
 // Fail voids the task's hold, if any, and fails the task. Operator only.
-// Returns the task JSON or a reason code.
+// Returns a2a.StatusJSON or a reason code.
 func Fail(cur realm, taskID, reason string) string {
 	if !isOperator(cur) {
 		return "unauthorized"
@@ -239,7 +239,7 @@ func Fail(cur realm, taskID, reason string) string {
 		}
 	}
 	move(t, a2a.StateFailed, reason, time.Now().Unix())
-	return GetTaskStatus(taskID)
+	return a2a.StatusJSON(taskID, a2a.StateFailed)
 }
 
 // move is store.Move plus its TaskUpdated event.

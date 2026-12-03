@@ -134,3 +134,8 @@ func TestTaskPaymentJSON(t *testing.T) {
 	uassert.True(t, strings.HasSuffix(j, `,"paymentId":"p-1","deadline":9,"payee":"g1\"x","amount":1500000}}}`), j)
 	uassert.Equal(t, task.JSON(), strings.Replace(j, `,"payee":"g1\"x","amount":1500000`, "", 1))
 }
+
+func TestStatusJSON(t *testing.T) {
+	uassert.Equal(t, `{"id":"t-1","status":{"state":"TASK_STATE_COMPLETED"}}`, StatusJSON("t-1", StateCompleted))
+	uassert.Equal(t, `{"id":"a\"b","status":{"state":"TASK_STATE_FAILED"}}`, StatusJSON(`a"b`, StateFailed))
+}

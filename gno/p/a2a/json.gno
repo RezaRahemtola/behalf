@@ -58,6 +58,13 @@ func quote(s string) string {
 	return b.String()
 }
 
+// StatusJSON is {"id":..,"status":{"state":..}}, the result of a
+// state-changing call; GetTaskStatus has the full task. Building the full JSON
+// in a tx costs ~15M gas plus ~8K per byte of free text.
+func StatusJSON(id string, s State) string {
+	return `{"id":` + quote(id) + `,"status":{"state":"` + string(s) + `"}}`
+}
+
 func rfc3339(unix int64) string {
 	return time.Unix(unix, 0).UTC().Format(time.RFC3339)
 }

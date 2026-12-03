@@ -150,7 +150,7 @@ func GetTaskStatus(taskID string) string {
 }
 
 // CancelTask cancels a non-terminal task; only its client may cancel. Returns
-// the task JSON or "unauthorized", "bad_state", "not_found".
+// a2a.StatusJSON or "unauthorized", "bad_state", "not_found".
 func CancelTask(cur realm, taskID string) string {
 	t, ok := store.Get(taskID)
 	if !ok {
@@ -162,7 +162,7 @@ func CancelTask(cur realm, taskID string) string {
 	if move(t, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
 		return "bad_state"
 	}
-	return GetTaskStatus(taskID)
+	return a2a.StatusJSON(taskID, a2a.StateCanceled)
 }
 
 func card() a2a.Card {
