@@ -22,11 +22,13 @@ type Renderer interface {
 }
 
 // Agent is one served realm agent. AgentID is its id on the identity
-// registry, 0 until registered.
+// registry, 0 until registered. X402 is whether the bridge takes x402
+// payments for it; it overrides the realm's x402Support.
 type Agent struct {
 	Name    string
 	Realm   string
 	AgentID uint64
+	X402    bool
 }
 
 type Config struct {
@@ -121,7 +123,8 @@ func RealmAddress(realm string) string {
 }
 
 // Build composes the registration file of a: the realm's render with the
-// bridge's A2A endpoint and the realm address appended to its services.
+// bridge's A2A endpoint and the realm address appended to its services, and
+// x402Support from the bridge's config.
 func (s *Server) Build(ctx context.Context, a Agent) (*File, error) {
 	raw, err := s.cfg.Chain.Render(ctx, s.cfg.AgentsRealm, a.Realm+"/registration.json")
 	if err != nil {
@@ -135,6 +138,7 @@ func (s *Server) Build(ctx context.Context, a Agent) (*File, error) {
 		Service{Name: "A2A", Endpoint: CardURL(s.cfg.BaseURL, a.Name), Version: A2AVersion},
 		Service{Name: "gno", Endpoint: "gno:" + s.cfg.ChainID + ":" + RealmAddress(a.Realm)},
 	)
+	f.X402Support = a.X402
 	if f.Image == "" {
 		f.Image = s.cfg.Image
 	}

@@ -699,7 +699,7 @@ func (c *config) erc8004Server(r erc8004.Renderer) (*erc8004.Server, error) {
 	cfg := erc8004.Config{Chain: r, AgentsRealm: e.AgentsRealm, BaseURL: c.BaseURL, ChainID: c.ChainID, Registry: e.Registry, Image: e.Image}
 	for _, ac := range c.Agents {
 		if ac.Kind == a2a.KindRealm {
-			cfg.Agents = append(cfg.Agents, erc8004.Agent{Name: ac.Name, Realm: ac.Realm, AgentID: e.Agents[ac.Name]})
+			cfg.Agents = append(cfg.Agents, erc8004.Agent{Name: ac.Name, Realm: ac.Realm, AgentID: e.Agents[ac.Name], X402: c.payURL(ac.Name) != ""})
 		}
 	}
 	return erc8004.New(cfg)

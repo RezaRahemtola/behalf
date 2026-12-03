@@ -59,6 +59,9 @@ func TestERC8004FileMatchesRealmRender(t *testing.T) {
 		if a, b := withoutBridgeFields(t, []byte(raw)), withoutBridgeFields(t, servedRaw); !reflect.DeepEqual(a, b) {
 			t.Errorf("%s: served %v differs from render %v", name, b, a)
 		}
+		if served.X402Support {
+			t.Errorf("%s: unpaid agent claims x402Support", name)
+		}
 		if len(served.Services) != len(chainFile.Services)+2 {
 			t.Fatalf("%s: services %+v vs render %+v", name, served.Services, chainFile.Services)
 		}
@@ -95,5 +98,6 @@ func withoutBridgeFields(t *testing.T, raw []byte) map[string]any {
 	}
 	delete(m, "services")
 	delete(m, "registrations")
+	delete(m, "x402Support")
 	return m
 }

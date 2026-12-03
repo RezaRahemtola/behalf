@@ -70,7 +70,7 @@ func get(t *testing.T, url string, out any) int {
 }
 
 func TestAgentFile(t *testing.T) {
-	srv := serve(t, []Agent{{Name: "echo", Realm: echoRealm, AgentID: 11038}})
+	srv := serve(t, []Agent{{Name: "echo", Realm: echoRealm, AgentID: 11038, X402: true}})
 	var f File
 	if c := get(t, srv.URL+"/agents/echo/registration.json", &f); c != 200 {
 		t.Fatalf("status %d", c)
@@ -93,6 +93,16 @@ func TestAgentFile(t *testing.T) {
 	}
 	if len(f.Registrations) != 1 || f.Registrations[0] != (Registration{11038, registry}) {
 		t.Fatalf("registrations %+v", f.Registrations)
+	}
+}
+
+// The realm render says x402Support true for every agent; only paid agents
+// keep it.
+func TestX402SupportFollowsConfig(t *testing.T) {
+	srv := serve(t, []Agent{{Name: "echo", Realm: echoRealm}})
+	var f File
+	if c := get(t, srv.URL+"/agents/echo/registration.json", &f); c != 200 || f.X402Support {
+		t.Fatalf("unpaid agent: %d %+v", c, f)
 	}
 }
 
@@ -170,6 +180,7 @@ func TestFileEqualsRenderOutsideBridgeFields(t *testing.T) {
 	for _, m := range []map[string]any{served, rendered} {
 		delete(m, "services")
 		delete(m, "registrations")
+		delete(m, "x402Support")
 	}
 	if !reflect.DeepEqual(served, rendered) {
 		t.Fatalf("served %v, render %v", served, rendered)
