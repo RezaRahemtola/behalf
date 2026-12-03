@@ -22,7 +22,7 @@ die() { echo "error: $*" >&2; exit 1; }
 # warn_perms FILE: secrets must not be readable by group or others.
 warn_perms() {
 	local m
-	m=$(stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1")
+	m=$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1")
 	[ $((8#$m & 8#077)) -eq 0 ] || echo "warning: $1 is mode $m; chmod 600 it" >&2
 }
 
@@ -51,6 +51,7 @@ https://*) ;;
 *) [ "$ALLOW_HTTP" = 1 ] || die "baseURL $BASE is not https: 8004scan cannot crawl it (--allow-http for local forks)" ;;
 esac
 BASE=${BASE%/}
+[ "$ALLOW_HTTP" = 0 ] || [ "$RPC_SET" = 1 ] || die "--allow-http needs an explicit --rpc"
 
 [ "$(cast chain-id --rpc-url "$RPC")" = "$CHAIN_ID" ] || die "$RPC is not chain $CHAIN_ID (Base Sepolia)"
 [ "$(cast code "$REGISTRY" --rpc-url "$RPC")" != 0x ] || die "no contract at $REGISTRY on $RPC"
@@ -99,7 +100,7 @@ while IFS= read -r n <&3; do
 	tmp=$(mktemp)
 	jq --arg n "$n" --argjson id "$id" --arg reg "$CAIP" \
 		'.erc8004.registry = $reg | .erc8004.agents[$n] = $id' "$CONFIG" >"$tmp" && cat "$tmp" >"$CONFIG" && rm -f "$tmp" ||
-		die "tx $tx mined but the config was not updated: record $n agentId=$id under erc8004.agents manually"
+		{ rm -f "$tmp"; die "tx $tx mined but the config was not updated: record $n agentId=$id under erc8004.agents manually"; }
 	echo "registered $n agentId=$id tx=$tx"
 	echo "           https://8004scan.io/agents/base-sepolia/$id"
 	[ "$(cast call "$REGISTRY" 'tokenURI(uint256)(string)' "$id" --rpc-url "$RPC" | tr -d '"')" = "$uri" ] ||

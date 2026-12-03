@@ -48,6 +48,13 @@ if "$ROOT/scripts/erc8004-register.sh" --config "$WORK/behalfd.json" --keystore 
 	fail "http baseURL accepted without --allow-http"
 fi
 
+echo "== --allow-http needs an explicit --rpc"
+jq '.baseURL = "https://b.example"' "$WORK/behalfd.json" >"$WORK/https.json"
+if "$ROOT/scripts/erc8004-register.sh" --config "$WORK/https.json" --keystore "$KS" --password-file "$WORK/pass" --allow-http 2>"$WORK/err"; then
+	fail "--allow-http accepted with the default rpc"
+fi
+grep -q "needs an explicit --rpc" "$WORK/err" || fail "wrong refusal: $(cat "$WORK/err")"
+
 echo "== register"
 "${REGISTER[@]}" --confirm | tee "$WORK/reg.out"
 for n in echo names inference; do
