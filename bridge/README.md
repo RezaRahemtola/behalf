@@ -10,6 +10,8 @@
 - the paid inference service at `/pay/<agent>/<task>` (x402 `auth-capture`)
   and `/mpp/<agent>/<task>` (MPP `gno` charge).
 - `mpp-pay`: pays an MPP `gno` charge with a session key.
+- `ap2-authorize`: sends `AuthorizeAP2` with a session key and a verifier
+  attestation ([AP2 service](../clients/ap2/README.md)).
 - `verify-card`, `vapid-keygen`, `receipt-keygen`.
 
 Everything reads one JSON config file. Two examples (no secrets) load in the

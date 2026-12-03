@@ -44,6 +44,11 @@ has no auth option, so it can neither reach the bridge nor list or follow
 approval tasks, which the approvals agent only serves through
 list/get/subscribe.
 
+## `ap2/`: AP2 mandates
+
+Trusted Agent Provider, verifier and receipts for `AuthorizeAP2` on the stock
+AP2 SDK (v0.2.0): see [`ap2/README.md`](ap2/README.md).
+
 ## Protocol version
 
 The bridge serves A2A v1.0 only. a2a-sdk 1.4.0 (which google-adk 2.15.1
