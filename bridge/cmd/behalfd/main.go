@@ -50,6 +50,8 @@ func main() {
 		os.Exit(reclaimCmd(os.Args[2:], os.Stdout, os.Stderr))
 	case "mpp-pay":
 		os.Exit(mppPay(os.Args[2:], os.Stdout, os.Stderr))
+	case "ap2-authorize":
+		os.Exit(ap2Authorize(os.Args[2:], os.Stdout, os.Stderr))
 	default:
 		usage()
 		os.Exit(2)
@@ -68,7 +70,8 @@ func usage() {
   behalfd session revoke -config <file> (-address <g1...> | -name <agent>) [-master <signer>]
   behalfd session size [-authorizes N] [-approvals N] [-calls N] [-call-bytes B] [-gas-fee F] [-margin P]
   behalfd reclaim -config <file> [-signer <name>] [-lookback <blocks> | -from <height>] [-max N] [-dry-run]
-  behalfd mpp-pay -key <session key file> -grant <gid> -escrow <behalf realm> -max-amount <ugnot> [-payee <realm>] [-rpc URL] <url>`)
+  behalfd mpp-pay -key <session key file> -grant <gid> -escrow <behalf realm> -max-amount <ugnot> [-payee <realm>] [-rpc URL] <url>
+  behalfd ap2-authorize -key <session key file> -escrow <behalf realm> -grant <gid> -payee <p> -amount <ugnot> -payment-id <id> -deadline <unix> [-ref <ref>] -closed <hex> -attestation <hex> [-rpc URL]`)
 }
 
 func serve(args []string) int {
