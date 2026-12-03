@@ -37,6 +37,7 @@ fields are errors. `"{ns}"` in `escrow` and agent `realm` is replaced by
 | `agents` | `{"name", "realm", "kind": "realm" or "approvals", "paid"}` |
 | `sessions` | `session` CLI defaults: `master` (signer of the account sessions are created on), `dir` (key files, default `sessions`) |
 | `reclaim` | `reclaim` CLI defaults: `signer` (pays the txs), `lookback` (100000 blocks), `max` (20 per run) |
+| `erc8004` | ERC-8004 registration files: `registry` (CAIP-10 identity registry), `agents` (`{name: agentId}`, written by `scripts/erc8004-register.sh`), optional `agentsRealm` (default `<namespace>/agents/v0`) and `image`. See [ERC-8004 registration](#erc-8004-registration) |
 | `web` | approval/notify pages: `gnoweb` (base URL for Approve/Reject links), `gnotif` (`server`, `network`), `push` (backup Web Push: `vapidFile` from `vapid-keygen`, `subject`, `storeFile`, limits), `rateLimit`, `trustForwardedFor` |
 
 Secrets never go in the config: bearer tokens are given as a sha256 digest or
@@ -172,6 +173,49 @@ anyone) returns it to the grant. With an `inference` section, `behalfd
 reclaim` then has the operator `Fail` each task it stranded that way: a
 `WORKING` task whose linked hold (the realm's `TaskHold`) it just reclaimed. Two holds for one task (two grants paying at
 once) leave the second unlinked, likewise reclaimable after its deadline.
+
+## ERC-8004 registration
+
+With an `erc8004` section behalfd serves, for every `realm` agent,
+`GET /agents/<name>/registration.json` (ERC-8004 `registration-v1`) and
+`GET /.well-known/agent-registration.json` (the `registrations` of all agents).
+The file is r/agents' `<realm>/registration.json` render (name, description with
+`repo@sha`, the realm-path service) plus two services the bridge adds: `A2A`
+(the card at `<baseURL>/agents/<name>/.well-known/agent-card.json`) and `gno`
+(`gno:<chainId>:<realm g1 address>`), and `registrations` from config
+(`{agentId, agentRegistry: "eip155:84532:<registry>"}`, empty until registered).
+`make e2e` diffs the served file against the realm render.
+
+Register the demo agents on Base Sepolia's Identity Registry
+(`0x8004A818BFB912233c491871b3d84c89A494BD9e`; Reputation Registry
+`0x8004B663056A597Dffe9eCcC1965A193B7388713`). You provide:
+
+- the public HTTPS bridge origin as `baseURL`: the agentURI is
+  `<baseURL>/agents/<name>/registration.json` and 8004scan crawls it, so
+  register after the bridge is reachable;
+- an encrypted keystore (`cast wallet new ~/.foundry/keystores behalf-8004`);
+  the key never goes in the config or the shell history;
+- Base Sepolia ETH on that address from a faucet (3 registrations are about
+  165k gas each, well under 0.001 ETH).
+
+```sh
+# list the txs; sends nothing
+scripts/erc8004-register.sh --config behalfd.json --keystore ~/.foundry/keystores/behalf-8004
+# send them (cast prompts for the keystore password)
+scripts/erc8004-register.sh --config behalfd.json --keystore ~/.foundry/keystores/behalf-8004 --confirm
+```
+
+Each `register(string)` tx's `Registered` event gives the agent id; the script
+checks `tokenURI(id)` and writes the id and registry under `erc8004` in the
+config (agents with an id are skipped, so a rerun is safe). Restart behalfd so
+the served files carry the `registrations` entry 8004scan validates against the
+on-chain id. Agents show up at
+`https://8004scan.io/agents/base-sepolia/<agentId>` (also on
+`testnet.8004scan.io`). `--rpc` selects another endpoint, e.g. a local anvil
+fork: `make erc8004-fork-test` runs the whole flow against
+`anvil --fork-url https://sepolia.base.org` (needs foundry and network; not
+part of CI, which has neither). The realm agents' `repo@sha` is `@dev` until
+the realms are redeployed with the real commit.
 
 ## Running locally
 

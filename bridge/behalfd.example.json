@@ -40,6 +40,10 @@
     "rateLimit": {"perSecond": 2, "burst": 10},
     "trustForwardedFor": true
   },
+  "erc8004": {
+    "registry": "eip155:84532:0x8004A818BFB912233c491871b3d84c89A494BD9e",
+    "agents": {}
+  },
   "inference": {
     "operator": "owner",
     "facilitator": "http://127.0.0.1:8402",
