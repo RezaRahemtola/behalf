@@ -48,13 +48,18 @@ func taskJSON(state, msg string) string {
 	return string(bz)
 }
 
+// statusJSON is the operator calls' result (a2a.StatusJSON).
+func statusJSON(state string) string {
+	return `{"id":"` + task + `","status":{"state":"` + state + `"}}`
+}
+
 func newFakeChain() *fakeChain {
 	return &fakeChain{
 		status: taskJSON("TASK_STATE_INPUT_REQUIRED", "payment required: 100000 ugnot to "+realm),
 		answers: map[string]string{
-			"MarkPaid": taskJSON("TASK_STATE_WORKING", "paid"),
-			"Complete": taskJSON("TASK_STATE_COMPLETED", "done"),
-			"Fail":     taskJSON("TASK_STATE_FAILED", "upstream failure"),
+			"MarkPaid": statusJSON("TASK_STATE_WORKING"),
+			"Complete": statusJSON("TASK_STATE_COMPLETED"),
+			"Fail":     statusJSON("TASK_STATE_FAILED"),
 		},
 		hold: holdJSON("held", InputRef("summarize")),
 		lost: map[string]bool{},

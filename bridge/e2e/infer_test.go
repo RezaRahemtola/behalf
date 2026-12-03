@@ -124,8 +124,6 @@ func startPaidBridge(t *testing.T, e env, clients map[string]chain.Signer, llmUR
 	_, key, _ := ed25519.GenerateKey(nil)
 	svc, err := infer.New(infer.Config{
 		Agent: "inference", Realm: inference, Escrow: behalf, Network: "gno:dev", Chain: e.c, Operator: e.test1,
-		// Complete uses 46-50M gas once the suite has filled the realm.
-		TxOpts:     chain.TxOpts{GasFee: "200000ugnot", GasWanted: 100_000_000},
 		ReceiptKey: key, LLM: &infer.OpenAI{BaseURL: llmURL + "/v1", Model: "fake"},
 		Facilitator: x402http.NewHTTPFacilitatorClient(&x402http.FacilitatorConfig{URL: facilitatorURL()}),
 		ResultURL:   payURL, Inputs: srv, Logger: log,
