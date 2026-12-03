@@ -130,6 +130,10 @@ read them. Size the agent's session with `behalfd session create
 - **Mirrored, not parsed.** The open mandate's constraints are generated from
   the grant's rules by `mandates.open_mandate`. The realm does not parse
   mandates; it enforces the grant's rules.
+- **Only the leaf grant's mandate is attested.** `AuthorizeAP2` needs the leaf
+  bound; a mandate bound to an ancestor grant is not checked by the verifier
+  for a child's payment. The ancestors' rules and counters are still enforced
+  on chain.
 - **SDK v0.2.0 workarounds.** `AgentRecurrence` is built with
   `model_construct`, because its `Frequency` enum breaks `MandateClient.create`.
   `AgentRecurrenceEvaluator` counts lifetime uses, not per period, so the

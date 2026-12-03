@@ -67,7 +67,7 @@ behalfd session revoke -config behalfd.json -name demo-agent   # or -address g1�
   add, and never prints the key.
 - **SpendLimit sizing.** Storage deposits count against SpendUsed and are never
   re-credited, so the limit is
-  `(authorizes × (0.37 GNOT + auth fee) + approvals × (0.41 GNOT + auth fee) + calls × (call-bytes × 100 ugnot + fee)) × (1 + margin)`,
+  `(authorizes × (0.37 GNOT + auth fee) + ap2-authorizes × (0.38 GNOT + auth fee) + approvals × (0.41 GNOT + auth fee) + calls × (call-bytes × 100 ugnot + fee)) × (1 + margin)`,
   with the fee from `gas.fee` (spec §5.4, §6c). The storage figures are
   measured on the local stack, rounded up (an Authorize with a 64-character ref locked ~365k ugnot on
   a fresh grant, an approval request ~400k). The auth fee is `gas.fee`, or
@@ -205,6 +205,11 @@ that is not held, not to the realm, not for this task, under the price or too
 close to its deadline. On the x402 path the offer's `ref` is the task's input
 hash. Anyone may pay a task with its correct input: they pay for it, and the
 owner's own hold then stays held until its deadline, reclaimable.
+
+A grant bound to an AP2 mandate refuses `Authorize` (`ap2_required`): its
+holds are placed with `AuthorizeAP2`, e.g. `behalfd ap2-authorize` or
+`clients/ap2` `pay` ([AP2 service](../clients/ap2/README.md)), then asked for
+the same way with `?hold=`.
 
 **Crash.** If behalfd dies between the hold and `Complete`, the hold stays
 `held` (the task `WORKING`) until its deadline; then `behalfd reclaim` (or
