@@ -369,7 +369,7 @@ type payInfo struct {
 }
 
 // MPPDraft names the MPP payment method specification the mpp metadata
-// follows (bridge/docs/draft-gno-charge-00.md).
+// follows (specs/mpp/draft-gno-charge-00.md).
 const MPPDraft = "draft-gno-charge-00"
 
 // decorate adds the a2a-x402 payment-required metadata to an agent message

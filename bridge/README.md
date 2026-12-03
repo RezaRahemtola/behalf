@@ -7,7 +7,9 @@
   page and the backup Web Push channel.
 - `session create|list|revoke|size`: the session keys external agents sign with.
 - `reclaim`: returns expired held payments to their grant vaults.
-- the paid inference service at `/pay/<agent>/<task>` (x402 `auth-capture`).
+- the paid inference service at `/pay/<agent>/<task>` (x402 `auth-capture`)
+  and `/mpp/<agent>/<task>` (MPP `gno` charge).
+- `mpp-pay`: pays an MPP `gno` charge with a session key.
 - `verify-card`, `vapid-keygen`, `receipt-keygen`.
 
 Everything reads one JSON config file. Two examples (no secrets) load in the
@@ -125,7 +127,7 @@ the fork's facilitator with r/behalf as the escrow realm.
 | `operator` | signer of the realm's operator (the deployer, or the key `SetOperator` named): it signs `MarkPaid`, `Complete`, `Fail` |
 | `facilitator` | the fork's `gnofacilitator`, started with `-escrow-realm <escrow> -approval-url <origin of baseURL>` (scheme, host and port only) |
 | `receiptKeyFile` | ed25519 key signing every answer: `behalfd receipt-keygen -out keys/receipt.key` (0600, prints the public key). The public key is published on the agent's card, in the x402 extension's `params` (`receiptKey`, `receiptAlg`, `receiptDomain`) |
-| `secretFile` | optional offer HMAC key (≥ 32 bytes, 0600); unset, offers do not survive a restart |
+| `secretFile` | optional offer HMAC key (≥ 32 bytes, 0600), also keying MPP challenge ids; unset, offers and challenges do not survive a restart |
 | `holdWindow` | capture deadline after the offer (default 1h); at least 2 × (60 s `MarkPaid` margin + `llm.timeout`) |
 | `llm` | any OpenAI-compatible `/chat/completions`; the key from `apiKeyEnv` or `apiKeyFile` (0600), never in the config |
 
@@ -146,7 +148,7 @@ metadata whose `resource` is `<baseURL>/pay/<agent>/<task>`. Paying a task:
    as the artifact's hash, captures the hold and forwards it to the operator.
    The answer is the artifact (`data:text/plain;charset=utf-8,<percent-encoded>`, or
    `GET /pay/<agent>/<task>/result` when over the realm's 512 bytes). The 200
-   body is `{task, output, receipt, hold, payer, authorizeTx}`; the A2A task
+   body is `{task, output, receipt, hold, payer, authorizeTx, captureTx}`; the A2A task
    completes through the usual events, with `metadata.gno.receipt` on its
    artifact.
 4. An LLM failure calls `Fail`: the realm voids the hold and the grant has its
@@ -154,6 +156,35 @@ metadata whose `resource` is `<baseURL>/pay/<agent>/<task>`. Paying a task:
    with `invalid_auth_capture_gno_approval_required` and
    `extra.approvalUrl` = `<baseURL>/a/<grant>/<task>`; once approved, the same
    offer paid again is served.
+
+### MPP `gno` charge
+
+The same task can be paid through MPP (Machine Payments Protocol, mpp-go
+v0.11.0) at `<baseURL>/mpp/<agent>/<task>`; the payment-required metadata
+names it as `mpp.payment.required` beside the x402 offer. Method spec:
+[`specs/mpp/draft-gno-charge-00.md`](../specs/mpp/draft-gno-charge-00.md). The challenge
+(`WWW-Authenticate: Payment method="gno" intent="charge"`) carries the same
+terms as the x402 offer (`amount` ugnot, `currency` `ugnot`, `recipient` the
+realm, `methodDetails` = chain, escrow, `paymentId` = task, `captureDeadline`,
+`ref` = input hash); the credential is the signed, unbroadcast `Authorize`. The
+service settles it through the same facilitator (same checks: realm, function,
+every argument, empty `Send`, `MaxDeposit` cap, one signature, simulation),
+then runs the same `MarkPaid` → LLM → `Complete`/`Fail` path. The 200 carries
+`Payment-Receipt` (`reference` = hold id, `authorizeTx`, `captureTx`).
+Approval-required answers `payment-action-required` with `details.approvalUrl`;
+a replayed credential is refused (409 once served; `invalid-challenge` from the
+facilitator otherwise).
+
+```sh
+behalfd mpp-pay -key sessions/demo-agent.json -grant 7 \
+  -escrow gno.land/r/<ns>/behalf/v0 http://127.0.0.1:8090/mpp/inference/<task>
+```
+
+It signs once and never re-signs a refused challenge. Charge only: no MPP
+session intent (future work: a voucher realm). Limits are listed in the
+draft's §11.
+
+### Holds placed outside x402
 
 A client that placed the hold with its own `Authorize` (a gnomcp session, no
 x402) asks for it with `POST /pay/<agent>/<task>?hold=<root>/<task>`, body

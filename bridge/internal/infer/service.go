@@ -327,7 +327,7 @@ func (s *Service) bridgeInput(w http.ResponseWriter, id, inputHash string) (stri
 }
 
 // MPPHandler serves POST /{task} paid with an MPP gno charge
-// (bridge/docs/draft-gno-charge-00.md): the credential's Authorize is
+// (specs/mpp/draft-gno-charge-00.md): the credential's Authorize is
 // settled through the facilitator, then served as an x402-paid task is. Mount
 // it under a prefix with StripPrefix.
 func (s *Service) MPPHandler() http.Handler { return http.HandlerFunc(s.serveMPP) }

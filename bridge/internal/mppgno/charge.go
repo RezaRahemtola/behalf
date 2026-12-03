@@ -1,5 +1,5 @@
 // Package mppgno is the MPP (Machine Payments Protocol) "gno" payment method,
-// charge intent, as specified in bridge/docs/draft-gno-charge-00.md: the
+// charge intent, as specified in specs/mpp/draft-gno-charge-00.md: the
 // credential is a signed, unbroadcast MsgCall to the Behalf realm's Authorize,
 // and the server settles it through the x402 auth-capture facilitator, which
 // applies the same checks it applies to an x402 payment before broadcasting.
