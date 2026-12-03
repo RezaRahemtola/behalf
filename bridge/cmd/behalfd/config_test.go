@@ -269,7 +269,7 @@ func TestInferenceConfig(t *testing.T) {
 
 func TestERC8004Config(t *testing.T) {
 	const reg = "eip155:84532:0x8004A818BFB912233c491871b3d84c89A494BD9e"
-	base := `{"listen":"l","rpc":"r","chainId":"dev","namespace":"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5","agents":[{"name":"echo","realm":"gno.land/r/x/echo"},{"name":"ap","realm":"gno.land/r/x/b","kind":"approvals"}],"signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],"erc8004":`
+	base := `{"listen":"l","rpc":"r","chainId":"dev","namespace":"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5","agents":[{"name":"echo","realm":"gno.land/r/x/echo"},{"name":"names","realm":"gno.land/r/x/names"},{"name":"ap","realm":"gno.land/r/x/b","kind":"approvals"}],"signers":{"k":{"mnemonicFile":"m"}},"clients":[{"name":"c","signer":"k","tokenEnv":"T"}],"erc8004":`
 	for _, tc := range []struct {
 		e  string
 		ok bool
@@ -279,6 +279,8 @@ func TestERC8004Config(t *testing.T) {
 		{`{"registry":"` + reg + `","agents":{"nope":1}}`, false},
 		{`{"registry":"` + reg + `","agents":{"ap":1}}`, false},
 		{`{"registry":"` + reg + `","agents":{"echo":0}}`, false},
+		{`{"registry":"` + reg + `","agents":{"echo":5,"names":5}}`, false},
+		{`{"registry":"eip155:1:0x8004A818BFB912233c491871b3d84c89A494BD9e"}`, false},
 	} {
 		p := filepath.Join(t.TempDir(), "c.json")
 		os.WriteFile(p, []byte(base+tc.e+`}`), 0o600)

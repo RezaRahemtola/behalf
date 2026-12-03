@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/gnolang/gno/tm2/pkg/crypto"
@@ -74,6 +75,19 @@ type File struct {
 type Server struct {
 	cfg    Config
 	byName map[string]Agent
+	now    func() time.Time
+
+	mu    sync.Mutex
+	cache map[string]cached
+}
+
+// CacheTTL bounds how stale a served file is: each GET would otherwise cost
+// a chain Render.
+const CacheTTL = 60 * time.Second
+
+type cached struct {
+	f       *File
+	expires time.Time
 }
 
 func New(cfg Config) (*Server, error) {
@@ -83,7 +97,7 @@ func New(cfg Config) (*Server, error) {
 	if !RegistryPattern.MatchString(cfg.Registry) {
 		return nil, fmt.Errorf("erc8004: registry %q: want eip155:<chain>:0x<address>", cfg.Registry)
 	}
-	s := &Server{cfg: cfg, byName: map[string]Agent{}}
+	s := &Server{cfg: cfg, byName: map[string]Agent{}, now: time.Now, cache: map[string]cached{}}
 	for _, a := range cfg.Agents {
 		s.byName[a.Name] = a
 	}
@@ -148,6 +162,13 @@ func (s *Server) agentFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.mu.Lock()
+	c, ok := s.cache[a.Name]
+	s.mu.Unlock()
+	if ok && s.now().Before(c.expires) {
+		writeJSON(w, c.f)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	f, err := s.Build(ctx, a)
@@ -155,6 +176,9 @@ func (s *Server) agentFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "registration unavailable", http.StatusBadGateway)
 		return
 	}
+	s.mu.Lock()
+	s.cache[a.Name] = cached{f: f, expires: s.now().Add(CacheTTL)}
+	s.mu.Unlock()
 	writeJSON(w, f)
 }
 

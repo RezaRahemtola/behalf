@@ -4,8 +4,10 @@ package e2e
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -45,14 +47,17 @@ func TestERC8004FileMatchesRealmRender(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&served); err != nil || resp.StatusCode != 200 {
+		servedRaw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 {
 			t.Fatalf("%s: served %d: %v", name, resp.StatusCode, err)
 		}
-		resp.Body.Close()
+		if err := json.Unmarshal(servedRaw, &served); err != nil {
+			t.Fatal(err)
+		}
 
-		if served.Type != chainFile.Type || served.Name != chainFile.Name || served.Description != chainFile.Description ||
-			served.X402Support != chainFile.X402Support || served.Active != chainFile.Active {
-			t.Errorf("%s: served %+v differs from render %+v", name, served, chainFile)
+		if a, b := withoutBridgeFields(t, []byte(raw)), withoutBridgeFields(t, servedRaw); !reflect.DeepEqual(a, b) {
+			t.Errorf("%s: served %v differs from render %v", name, b, a)
 		}
 		if len(served.Services) != len(chainFile.Services)+2 {
 			t.Fatalf("%s: services %+v vs render %+v", name, served.Services, chainFile.Services)
@@ -78,4 +83,17 @@ func TestERC8004FileMatchesRealmRender(t *testing.T) {
 			t.Errorf("%s: registrations %+v", name, served.Registrations)
 		}
 	}
+}
+
+// withoutBridgeFields decodes a registration file without the fields the
+// bridge adds or overrides.
+func withoutBridgeFields(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	delete(m, "services")
+	delete(m, "registrations")
+	return m
 }

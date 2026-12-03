@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
+	"time"
 )
 
 const (
@@ -15,9 +17,15 @@ const (
 	registry    = "eip155:84532:0x8004A818BFB912233c491871b3d84c89A494BD9e"
 )
 
-type fakeChain struct{ out map[string]string }
+type fakeChain struct {
+	out   map[string]string
+	calls *int
+}
 
 func (f fakeChain) Render(_ context.Context, pkg, path string) (string, error) {
+	if f.calls != nil {
+		*f.calls++
+	}
 	if pkg != agentsRealm {
 		return "", errors.New("wrong realm")
 	}
@@ -120,5 +128,50 @@ func TestNewRejectsBadRegistry(t *testing.T) {
 	_, err := New(Config{Chain: chainWithEcho(), AgentsRealm: agentsRealm, BaseURL: "https://b", ChainID: "c", Registry: "0x8004"})
 	if err == nil {
 		t.Fatal("want error")
+	}
+}
+
+func TestFileCachedPerAgent(t *testing.T) {
+	calls := 0
+	fc := chainWithEcho()
+	fc.calls = &calls
+	s, err := New(Config{Chain: fc, AgentsRealm: agentsRealm, BaseURL: "https://b.example", ChainID: "c", Registry: registry,
+		Agents: []Agent{{Name: "echo", Realm: echoRealm}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	mux := http.NewServeMux()
+	s.Register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for i := 0; i < 3; i++ {
+		get(t, srv.URL+"/agents/echo/registration.json", nil)
+	}
+	if calls != 1 {
+		t.Fatalf("%d renders for 3 GETs", calls)
+	}
+	now = now.Add(CacheTTL + time.Second)
+	get(t, srv.URL+"/agents/echo/registration.json", nil)
+	if calls != 2 {
+		t.Fatalf("%d renders after expiry", calls)
+	}
+}
+
+func TestFileEqualsRenderOutsideBridgeFields(t *testing.T) {
+	srv := serve(t, []Agent{{Name: "echo", Realm: echoRealm, AgentID: 1}})
+	var served map[string]any
+	get(t, srv.URL+"/agents/echo/registration.json", &served)
+	var rendered map[string]any
+	if err := json.Unmarshal([]byte(chainWithEcho().out[echoRealm+"/registration.json"]), &rendered); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []map[string]any{served, rendered} {
+		delete(m, "services")
+		delete(m, "registrations")
+	}
+	if !reflect.DeepEqual(served, rendered) {
+		t.Fatalf("served %v, render %v", served, rendered)
 	}
 }

@@ -665,10 +665,18 @@ func (c *config) validateERC8004() error {
 	for _, ac := range c.Agents {
 		realms[ac.Name] = ac.Kind == a2a.KindRealm
 	}
+	if !strings.HasPrefix(e.Registry, "eip155:84532:") {
+		return fmt.Errorf("erc8004.registry %q: only Base Sepolia (eip155:84532) is supported", e.Registry)
+	}
+	ids := map[uint64]string{}
 	for name, id := range e.Agents {
 		if !realms[name] || id == 0 {
 			return fmt.Errorf("erc8004.agents[%s]: want a configured realm agent and a positive id", name)
 		}
+		if other, dup := ids[id]; dup {
+			return fmt.Errorf("erc8004.agents: %s and %s share id %d", other, name, id)
+		}
+		ids[id] = name
 	}
 	return nil
 }
