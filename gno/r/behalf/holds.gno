@@ -41,6 +41,7 @@ const (
 	reasonParent   = "exceeds_parent"
 	reasonNotAP2   = "not_ap2"
 	reasonInUse    = "mandate_in_use"
+	reasonNeedsAP2 = "ap2_required"
 
 	// settleGrace is how long a settled hold outlives its deadline; its
 	// paymentID cannot be reused before then.
@@ -195,12 +196,30 @@ func deny(cur realm, leaf *Grant, payee string, amount int64, paymentID, reason 
 // Authorize lets grant gid's agent hold amount ugnot for payee until deadline.
 // Returns "ok:<holdKey>", "needs_approval:<taskID>" or a reason code. Policy
 // refusals never panic so their Denied record persists; malformed input panics.
+// A grant under an AP2 mandate gets "ap2_required" (see BindAP2).
 func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID string, deadline int64, ref string) string {
 	leaf, now, r := authCheck(cur, gid, payee, paymentID, deadline, ref)
 	if leaf == nil {
 		return r
 	}
+	if ap2Bound(leaf) {
+		return reasonNeedsAP2
+	}
 	return placeHold(cur, leaf, payee, amount, paymentID, deadline, ref, now)
+}
+
+// ap2Bound reports whether g or an ancestor has an AP2 mandate: such grants
+// spend only through AuthorizeAP2 on a bound leaf.
+func ap2Bound(g *Grant) bool {
+	if g.AP2Mandate != "" {
+		return true
+	}
+	for _, a := range ancestors(g) {
+		if a.AP2Mandate != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // authCheck is the caller and input check shared by Authorize and

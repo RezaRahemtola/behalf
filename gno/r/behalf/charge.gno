@@ -66,6 +66,9 @@ func Charge(cur realm, gid uint64, amount int64, ref string) string {
 	if !chargeSigned(leaf) {
 		return reasonUnauth
 	}
+	if ap2Bound(leaf) {
+		return reasonNeedsAP2
+	}
 	if !inCharge(leaf, payee) {
 		appendLog(leaf.ID, "denied", reasonUnauth, payee, amount, "")
 		return reasonUnauth

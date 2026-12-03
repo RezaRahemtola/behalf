@@ -38,10 +38,11 @@ const (
 	sigBChain = "5f8ed41efacd6cfed07b0fa3364da9e26314eaa8a2658ddcd75e8c54ac72e596400a51d3f5a340097d8485beabf47e8348930998ac9ef873ecc3b3036e91be0b" // chain "other"
 	sigBRealm = "b90e76c889feb285aa7e444e784632dad50baf87a9ab3968526c45ae4d960eeef3c7ac30322f4a8bf5e27e49d282d5baa0e988b72d6b42bb513a1ac999ad6505" // realm gno.land/r/x/behalf/v0
 	sigBKey   = "9885b8cef057dc4696cd62ebc95af36bb9644fec49caaa94d2d8f9ccaefc74a260804ae1e6dc7b1049d37f42b9cdfe22b904c61e1231336e85655946988c8209" // another key
-	// closed1, 100, ap2D; grant 7004 ap2-s, 7005 ap2-a, 7006 ap2-c
+	// closed1, 100, ap2D; grant 7004 ap2-s, 7005 ap2-a
 	sigS = "e22ce60a4bb36f5638edc19f3509adcf9fdce88809a25eac82550c9df6d2f2c8ec7ebba51705cd9180405f722e2affc9d3b492ea8413afea3ec0b4430883680f"
 	sigA = "51f67d3cb5c3886dd07dc2742082be9e9b57ce40f3630a3c315309e0ed8b9b03d49fe534c37b5251764ef95cffe1908505b191dbbb379bd2d3eb83688ba9da03"
-	sigC = "4a2d5413894977bf42caad8ef5c0eb80e2134017616a712973dbe66863fc71d28aa91c676bdccb72be9ae6bef42d9f4a61f639584282a2f2df33d19fc38e0107"
+	// closed1, 100, ap2D; grant 7009 ap2-c
+	sigC = "5e5289e4e6b6fa96a7277897e10534a289ebdf2ad17420a0a84cd40d529bfac6101e22b2f229eec33d4d985ebb5f19de4b1c13cedf85c4d34a2cc62b7b05a10d"
 )
 
 // ap2Grant opens and binds grant id at block time ap2T; the attestations
@@ -295,20 +296,54 @@ func TestAP2Approval(cur realm, t *testing.T) {
 	task := taskOf(t, ap2(cur, ag, gid, shop, 100, "ap2-a", ap2D, "", closed1, sigA))
 	uassert.Equal(t, "", getGrant(gid).AP2Live)
 	uassert.Equal(t, "ok", approve(cur, owner, task))
+	// The approved payment completes only with its attestation.
+	uassert.Equal(t, "ap2_required", auth(cur, ag, gid, shop, 100, "ap2-a"))
 	uassert.Equal(t, "ok:7005/ap2-a", ap2(cur, ag, gid, shop, 100, "ap2-a", ap2D, "", closed1, sigA))
 	uassert.Equal(t, "7005/ap2-a", getGrant(gid).AP2Live)
 }
 
-// Plain Authorize still works on a bound grant and shares its counters.
+// A bound child of an unbound root shares the root's counters with the root's
+// plain Authorize payments.
 func TestAP2SharedCounters(cur realm, t *testing.T) {
 	t0 := now()
 	defer setNow(t0)
+	if lastID >= 7008 {
+		t.Fatalf("grant id 7008 already used")
+	}
+	lastID = 7007
+	setNow(ap2T)
 	ag := testutils.TestAddress("ap2-a6")
-	gid := ap2Grant(cur, t, 7006, ag, "account", "budget=300;payees="+shop)
-	uassert.Equal(t, "ok:7006/plain-1", auth(cur, ag, gid, shop, 250, "plain-1"))
-	uassert.Equal(t, "budget_exceeded", ap2(cur, ag, gid, shop, 100, "ap2-c", ap2D, "", closed1, sigC))
+	k := testutils.TestAddress("ap2-k6")
+	root := openFor(cur, ag, "account", "budget=300;sub_max=300;payees="+shop, 1000)
+	gid := delegate(cur, ag, root, k, "budget=300;payees="+shop)
+	uassert.Equal(t, uint64(7009), gid)
+	bindAs(cur, owner, gid, testMandate, testVerifier)
+	uassert.Equal(t, "ok:7008/plain-1", auth(cur, ag, root, shop, 250, "plain-1"))
+	uassert.Equal(t, "exceeds_parent", ap2(cur, k, gid, shop, 100, "ap2-c", ap2D, "", closed1, sigC))
 	uassert.Equal(t, "", getGrant(gid).AP2Live)
 	testing.SetRealm(testing.NewCodeRealm(shop))
-	uassert.Equal(t, "ok", Void(cross(cur), "7006/plain-1"))
-	uassert.Equal(t, "ok:7006/ap2-c", ap2(cur, ag, gid, shop, 100, "ap2-c", ap2D, "", closed1, sigC))
+	uassert.Equal(t, "ok", Void(cross(cur), "7008/plain-1"))
+	uassert.Equal(t, "ok:7008/ap2-c", ap2(cur, k, gid, shop, 100, "ap2-c", ap2D, "", closed1, sigC))
+	uassert.Equal(t, int64(100), getGrant(root).Counters.Spent)
+}
+
+// Binding a grant closes Authorize and Charge on it and its descendants;
+// AuthorizeAP2 needs the leaf itself bound.
+func TestAP2RequiredBelowBinding(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("ap2-a8")
+	k := testutils.TestAddress("ap2-k8")
+	root := openFor(cur, ag, "account", "budget=1000;sub_max=500;payees="+shop+";charge="+shop, 1000)
+	c := delegate(cur, ag, root, k, "budget=500;payees="+shop+";charge="+shop)
+	uassert.Equal(t, "ok:"+u64(root)+"/before", auth(cur, ag, root, shop, 10, "before"))
+	bindAs(cur, owner, root, testMandate, testVerifier)
+	n := getGrant(root).RecentN
+	uassert.Equal(t, "ap2_required", auth(cur, ag, root, shop, 10, "after"))
+	uassert.Equal(t, "ap2_required", auth(cur, k, c, shop, 10, "child"))
+	uassert.Equal(t, "ap2_required", charge(cur, shop, ag, root, 10))
+	uassert.Equal(t, "ap2_required", charge(cur, shop, k, c, 10))
+	uassert.Equal(t, "not_ap2", ap2(cur, k, c, shop, 10, "child", now()+3600, "", closed1, sigV1))
+	uassert.Equal(t, n, getGrant(root).RecentN)
+	uassert.Equal(t, uint64(0), getGrant(c).RecentN)
+	// Still the grant's agent check first.
+	uassert.Equal(t, "unauthorized", auth(cur, other, root, shop, 10, "x"))
 }

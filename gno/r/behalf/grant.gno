@@ -230,7 +230,8 @@ func Withdraw(cur realm, id uint64, amount int64) {
 }
 
 // BindAP2 binds an open AP2 mandate to grant gid, once: AuthorizeAP2 then
-// accepts payments attested by verifierKey for that mandate. Owner only.
+// accepts payments attested by verifierKey for that mandate, and gid and its
+// descendants no longer spend through Authorize or Charge. Owner only.
 func BindAP2(cur realm, gid uint64, mandateHash, verifierKey string) {
 	g := mustGrant(gid)
 	if !isMasterUser(cur, g.Owner) {
