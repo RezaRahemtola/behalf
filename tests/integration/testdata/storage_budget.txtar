@@ -183,7 +183,8 @@ stdout 'true'
 gnokey query vm/qrender --data "$AGENTS:gno.land/r/test/seller"
 stdout 'Earned\*\* \(captured, as payee\) \| 5 \| 0.5 \|'
 
-# AP2: binding, then AuthorizeAP2 warm-up (first AP2Live) and steady state.
+# AP2: binding, then AuthorizeAP2 warm-up (first AP2Live, 64-character ref:
+# session.StorageAuthorizeAP2) and steady state.
 env SEED=a69c51898cccb7b903d060283bfddb66df76ed12aba83d5ad7ecdd95e550df62
 env MANDATE=1144b8db0e778ffc97c4d94f0070214c2fcee2223bd215ef015a5df3c8aa12bf
 env CLOSED=5ab10563839b416e85cedac2110c0eae32fea0cea67dc0b0bdfe8f43ac74fb82
@@ -194,8 +195,8 @@ gnokey maketx call -pkgpath $BEHALF -func BindAP2 -args 5 -args $MANDATE -args $
 stdout '"type":"AP2Bound"'
 storagemax BindAP2 300
 gasline BindAP2
-ap2sign SIG $SEED 5 $MANDATE $CLOSED $bob_user_addr 100000 ap2-w1 $DL ''
-gnokey maketx call -pkgpath $BEHALF -func AuthorizeAP2 -args 5 -args $bob_user_addr -args 100000 -args ap2-w1 -args $DL -args '' -args $CLOSED -args $SIG -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+ap2sign SIG $SEED 5 $MANDATE $CLOSED $bob_user_addr 100000 ap2-w1 $DL rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+gnokey maketx call -pkgpath $BEHALF -func AuthorizeAP2 -args 5 -args $bob_user_addr -args 100000 -args ap2-w1 -args $DL -args rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr -args $CLOSED -args $SIG -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '"ok:5/ap2-w1"'
 gasline AuthorizeAP2-w1
 gnokey maketx call -pkgpath $BEHALF -func Capture -args 5/ap2-w1 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob

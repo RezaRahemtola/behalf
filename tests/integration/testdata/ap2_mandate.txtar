@@ -45,6 +45,9 @@ stdout 'AP2 mandate bound: `'$MANDATE'`'
 
 # Merchant A (bob): the session key presents the mandate.
 now DL 3600
+# A bound grant no longer spends through plain Authorize.
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 500000 -args order-a -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+stdout '\("ap2_required" string\)'
 ap2sign SIGA $SEED 1 $MANDATE $CLOSED1 $bob_user_addr 500000 order-a $DL ''
 gnokey maketx call -pkgpath $BEHALF -func AuthorizeAP2 -args 1 -args $bob_user_addr -args 500000 -args order-a -args $DL -args '' -args $CLOSED1 -args $SIGA -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\("ok:1/order-a" string\)'
