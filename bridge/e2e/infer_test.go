@@ -84,10 +84,12 @@ func fakeLLM(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// paidBridge is a bridge serving the inference agent and its paid endpoint.
+// paidBridge is a bridge serving the inference agent and its paid
+// endpoints (x402 at payURL, MPP at mppURL).
 type paidBridge struct {
 	*bridge
 	payURL string
+	mppURL string
 	key    ed25519.PrivateKey
 }
 
@@ -107,11 +109,12 @@ func startPaidBridge(t *testing.T, e env, clients map[string]chain.Signer, llmUR
 	hs := httptest.NewUnstartedServer(nil)
 	base := "http://" + hs.Listener.Addr().String()
 	payURL := base + "/pay/inference"
+	mppURL := base + "/mpp/inference"
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	ctx, cancel := context.WithCancel(context.Background())
 	srv, err := a2a.New(ctx, e.c, f, a2a.Config{
 		BaseURL: base, ChainID: "dev", Escrow: behalf, Default: "inference",
-		Agents:  []a2a.AgentConfig{{Name: "inference", Realm: inference, Kind: a2a.KindRealm, Paid: true, PayURL: payURL}},
+		Agents:  []a2a.AgentConfig{{Name: "inference", Realm: inference, Kind: a2a.KindRealm, Paid: true, PayURL: payURL, MPPURL: mppURL}},
 		Clients: cc, PollInterval: 500 * time.Millisecond, ResolveTimeout: 30 * time.Second, AllowPrivatePush: true,
 		Logger: log,
 	})
@@ -121,6 +124,8 @@ func startPaidBridge(t *testing.T, e env, clients map[string]chain.Signer, llmUR
 	_, key, _ := ed25519.GenerateKey(nil)
 	svc, err := infer.New(infer.Config{
 		Agent: "inference", Realm: inference, Escrow: behalf, Network: "gno:dev", Chain: e.c, Operator: e.test1,
+		// Complete uses 46-50M gas once the suite has filled the realm.
+		TxOpts:     chain.TxOpts{GasFee: "200000ugnot", GasWanted: 100_000_000},
 		ReceiptKey: key, LLM: &infer.OpenAI{BaseURL: llmURL + "/v1", Model: "fake"},
 		Facilitator: x402http.NewHTTPFacilitatorClient(&x402http.FacilitatorConfig{URL: facilitatorURL()}),
 		ResultURL:   payURL, Inputs: srv, Logger: log,
@@ -130,6 +135,7 @@ func startPaidBridge(t *testing.T, e env, clients map[string]chain.Signer, llmUR
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/pay/inference/", http.StripPrefix("/pay/inference", svc.Handler()))
+	mux.Handle("/mpp/inference/", http.StripPrefix("/mpp/inference", svc.MPPHandler()))
 	mux.Handle("/", srv.Handler())
 	hs.Config.Handler = mux
 	hs.Start()
@@ -138,7 +144,7 @@ func startPaidBridge(t *testing.T, e env, clients map[string]chain.Signer, llmUR
 	var once sync.Once
 	stop := func() { once.Do(func() { cancel(); <-done; hs.Close() }) }
 	t.Cleanup(stop)
-	return &paidBridge{bridge: &bridge{srv: srv, url: base, stop: stop}, payURL: payURL, key: key}
+	return &paidBridge{bridge: &bridge{srv: srv, url: base, stop: stop}, payURL: payURL, mppURL: mppURL, key: key}
 }
 
 // payer is a session key paying from grant gid through x402: a Go buyer
