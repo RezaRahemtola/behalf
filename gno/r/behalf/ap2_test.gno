@@ -41,8 +41,10 @@ const (
 	// closed1, 100, ap2D; grant 7004 ap2-s, 7005 ap2-a
 	sigS = "e22ce60a4bb36f5638edc19f3509adcf9fdce88809a25eac82550c9df6d2f2c8ec7ebba51705cd9180405f722e2affc9d3b492ea8413afea3ec0b4430883680f"
 	sigA = "51f67d3cb5c3886dd07dc2742082be9e9b57ce40f3630a3c315309e0ed8b9b03d49fe534c37b5251764ef95cffe1908505b191dbbb379bd2d3eb83688ba9da03"
-	// closed1, 100, ap2D; grant 7009 ap2-c
-	sigC = "5e5289e4e6b6fa96a7277897e10534a289ebdf2ad17420a0a84cd40d529bfac6101e22b2f229eec33d4d985ebb5f19de4b1c13cedf85c4d34a2cc62b7b05a10d"
+	// closed1/closed2, 100, ap2D; grant 7007 ap2-p1/ap2-p2, 7009 ap2-c
+	sigP1 = "9ee4e89862d56340b88c7b983438ee0017a46ab5a94d88f7a42654507bed4ce3cb24e1e89606316def6b9e3c9ebc27dfbd39ded1b2a4ffd422e8835508669c01"
+	sigP2 = "c72c6f58fd7e8f7494dfc116e37a7aa31403e479ac600a4aabaf770cf124fd5ba8a40210cbbe3540fe4cc7ffd9e5d2f84e1cf5c985f1a595ff97ed3310030f01"
+	sigC  = "5e5289e4e6b6fa96a7277897e10534a289ebdf2ad17420a0a84cd40d529bfac6101e22b2f229eec33d4d985ebb5f19de4b1c13cedf85c4d34a2cc62b7b05a10d"
 )
 
 // ap2Grant opens and binds grant id at block time ap2T; the attestations
@@ -300,6 +302,24 @@ func TestAP2Approval(cur realm, t *testing.T) {
 	uassert.Equal(t, "ap2_required", auth(cur, ag, gid, shop, 100, "ap2-a"))
 	uassert.Equal(t, "ok:7005/ap2-a", ap2(cur, ag, gid, shop, 100, "ap2-a", ap2D, "", closed1, sigA))
 	uassert.Equal(t, "7005/ap2-a", getGrant(gid).AP2Live)
+}
+
+// Approvals do not hold the mandate: two approved presentations still settle
+// one at a time.
+func TestAP2TwoApprovals(cur realm, t *testing.T) {
+	t0 := now()
+	defer setNow(t0)
+	ag := testutils.TestAddress("ap2-a7")
+	gid := ap2Grant(cur, t, 7007, ag, "account", "budget=1000;approve_above=50;payees="+shop)
+	t1 := taskOf(t, ap2(cur, ag, gid, shop, 100, "ap2-p1", ap2D, "", closed1, sigP1))
+	t2 := taskOf(t, ap2(cur, ag, gid, shop, 100, "ap2-p2", ap2D, "", closed2, sigP2))
+	uassert.Equal(t, "ok", approve(cur, owner, t1))
+	uassert.Equal(t, "ok", approve(cur, owner, t2))
+	uassert.Equal(t, "ok:7007/ap2-p1", ap2(cur, ag, gid, shop, 100, "ap2-p1", ap2D, "", closed1, sigP1))
+	uassert.Equal(t, "mandate_in_use", ap2(cur, ag, gid, shop, 100, "ap2-p2", ap2D, "", closed2, sigP2))
+	testing.SetRealm(testing.NewCodeRealm(shop))
+	uassert.Equal(t, "ok", Capture(cross(cur), "7007/ap2-p1"))
+	uassert.Equal(t, "ok:7007/ap2-p2", ap2(cur, ag, gid, shop, 100, "ap2-p2", ap2D, "", closed2, sigP2))
 }
 
 // A bound child of an unbound root shares the root's counters with the root's
