@@ -47,6 +47,10 @@ type chainEvent struct {
 // errNoTask is GetTaskStatus's "{}": unknown, or garbage-collected.
 var errNoTask = errors.New("no such task on chain")
 
+// errStatusOnly is a state-changing call's {"id","status"} result: the task
+// must be read back with GetTaskStatus.
+var errStatusOnly = errors.New("status-only task result")
+
 // parseChainTask decodes a GetTaskStatus/SubmitTask result. Reason codes
 // (bad_request, unauthorized, ...) are returned as *reasonError.
 func parseChainTask(s string) (*chainTask, error) {
@@ -60,6 +64,9 @@ func parseChainTask(s string) (*chainTask, error) {
 	var t chainTask
 	if err := json.Unmarshal([]byte(s), &t); err != nil {
 		return nil, fmt.Errorf("task json: %w", err)
+	}
+	if t.ID != "" && len(t.History) == 0 && t.Status.State != "" {
+		return nil, errStatusOnly
 	}
 	if t.ID == "" || len(t.History) == 0 {
 		return nil, fmt.Errorf("task json: missing id or history")

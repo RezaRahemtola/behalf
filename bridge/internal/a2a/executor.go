@@ -186,6 +186,9 @@ func (b *backend) finish(ctx context.Context, ec *a2asrv.ExecutorContext, out *e
 	switch {
 	case err == nil:
 		ct, perr := parseChainTask(res)
+		if errors.Is(perr, errStatusOnly) {
+			ct, perr = b.fetch(ctx, ec.TaskID)
+		}
 		var re *reasonError
 		if errors.As(perr, &re) {
 			b.refuse(ctx, ec, out, re.sdkError())
@@ -307,6 +310,8 @@ func (b *backend) resolve(ctx context.Context, id sdk.TaskID, hash string, known
 				switch {
 				case perr == nil:
 					return ct, nil
+				case errors.Is(perr, errStatusOnly):
+					return b.fetch(ctx, id)
 				case errors.As(perr, &re) && re.Code == "ok":
 					return b.fetch(ctx, id)
 				case errors.As(perr, &re):

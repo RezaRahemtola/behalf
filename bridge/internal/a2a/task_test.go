@@ -87,6 +87,9 @@ func TestParseChainTaskReasonCodes(t *testing.T) {
 	if _, err := parseChainTask(`{"id":""}`); err == nil {
 		t.Fatal("task without id accepted")
 	}
+	if _, err := parseChainTask(`{"id":"t1","status":{"state":"TASK_STATE_CANCELED"}}`); !errors.Is(err, errStatusOnly) {
+		t.Fatalf("status-only result: %v", err)
+	}
 }
 
 func TestStepsNewTask(t *testing.T) {

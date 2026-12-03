@@ -140,7 +140,7 @@ func (f *fakeChain) CallWith(ctx context.Context, s chain.Signer, o chain.TxOpts
 		if pkg == "r/approvals" {
 			return "ok", hash, nil
 		}
-		return js, hash, nil
+		return `{"id":"` + args[0] + `","status":{"state":"TASK_STATE_CANCELED"}}`, hash, nil
 	}
 	return "", hash, fmt.Errorf("unexpected call %s", fn)
 }
