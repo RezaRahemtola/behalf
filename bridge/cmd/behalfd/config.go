@@ -78,7 +78,8 @@ type config struct {
 	Agents  []agentConfig           `json:"agents"`
 
 	Web *webConfig `json:"web"`
-	// Inference enables the paid inference service at /pay/<agent>/<task>.
+	// Inference enables the paid inference service at /pay/<agent>/<task>
+	// (x402) and /mpp/<agent>/<task> (MPP gno charge).
 	Inference *inferenceConfig `json:"inference"`
 	// ERC8004 serves the agents' ERC-8004 registration files.
 	ERC8004 *erc8004Config `json:"erc8004"`
@@ -445,6 +446,14 @@ func (c *config) payURL(agent string) string {
 	return strings.TrimSuffix(c.BaseURL, "/") + "/pay/" + agent
 }
 
+// mppURL is the MPP gno charge endpoint of agent, or "" when it has none.
+func (c *config) mppURL(agent string) string {
+	if c.Inference == nil || c.Inference.Agent != agent {
+		return ""
+	}
+	return strings.TrimSuffix(c.BaseURL, "/") + "/mpp/" + agent
+}
+
 // receiptPub is the paid service's receipt public key (base64), "" without
 // an inference section.
 func (c *config) receiptPub() (string, error) {
@@ -617,7 +626,7 @@ func (c *config) serverConfig() (a2a.Config, error) {
 		return a2a.Config{}, err
 	}
 	for _, ac := range c.Agents {
-		a := a2a.AgentConfig{Name: ac.Name, Realm: ac.Realm, Kind: ac.Kind, Paid: ac.Paid, TCK: ac.TCK, PayURL: c.payURL(ac.Name)}
+		a := a2a.AgentConfig{Name: ac.Name, Realm: ac.Realm, Kind: ac.Kind, Paid: ac.Paid, TCK: ac.TCK, PayURL: c.payURL(ac.Name), MPPURL: c.mppURL(ac.Name)}
 		if a.PayURL != "" {
 			a.ReceiptKey = receiptKey
 		}

@@ -42,6 +42,9 @@ type AgentConfig struct {
 	// PayURL is the x402 endpoint paid tasks are paid at (PayURL/<task>);
 	// empty leaves the client to Authorize on chain itself.
 	PayURL string
+	// MPPURL is the MPP gno charge endpoint paid tasks are paid at
+	// (MPPURL/<task>); empty offers no MPP.
+	MPPURL string
 	// ReceiptKey is the base64 ed25519 public key the paid service signs
 	// delivery receipts with, published on the card.
 	ReceiptKey string
@@ -223,7 +226,7 @@ func (s *Server) newAgent(ctx context.Context, ac AgentConfig, sender push.Sende
 		b.skills = append(b.skills, sk.ID)
 	}
 	if ac.Paid {
-		b.pay = &payInfo{Network: "gno:" + s.cfg.ChainID, Escrow: s.cfg.Escrow, Resource: url, PayURL: ac.PayURL}
+		b.pay = &payInfo{Network: "gno:" + s.cfg.ChainID, Escrow: s.cfg.Escrow, Resource: url, PayURL: ac.PayURL, MPPURL: ac.MPPURL}
 	}
 	var exec a2asrv.AgentExecutor = realmExecutor{b}
 	if ac.Kind == KindApprovals {

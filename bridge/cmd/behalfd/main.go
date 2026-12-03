@@ -142,6 +142,8 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 		}
 		prefix := "/pay/" + ic.Agent
 		root.Handle(prefix+"/", http.StripPrefix(prefix, svc.Handler()))
+		mppPrefix := "/mpp/" + ic.Agent
+		root.Handle(mppPrefix+"/", http.StripPrefix(mppPrefix, svc.MPPHandler()))
 	}
 	root.Handle("/", srv.Handler())
 	ln, err := net.Listen("tcp", cfg.Listen)

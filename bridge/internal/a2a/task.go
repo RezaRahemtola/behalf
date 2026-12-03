@@ -363,12 +363,20 @@ type payInfo struct {
 	// PayURL, when set, is the x402 endpoint a task is paid at:
 	// PayURL + "/" + task id.
 	PayURL string
+	// MPPURL, when set, is the MPP gno charge endpoint a task is paid at:
+	// MPPURL + "/" + task id.
+	MPPURL string
 }
+
+// MPPDraft names the MPP payment method specification the mpp metadata
+// follows (bridge/docs/draft-gno-charge-00.md).
+const MPPDraft = "draft-gno-charge-00"
 
 // decorate adds the a2a-x402 payment-required metadata to an agent message
 // whose text is the realm's payment request. extra.ref is the task's input
 // hash, which the paying hold's ref must equal; the 402 at resource carries
-// the binding offer.
+// the binding offer. With an MPP endpoint, mpp.payment.required names it as
+// a second way to pay the same hold; its 402 carries the binding challenge.
 func (p *payInfo) decorate(m *sdk.Message, inputHash string) {
 	if p == nil || m == nil || len(m.Parts) != 1 {
 		return
@@ -407,5 +415,22 @@ func (p *payInfo) decorate(m *sdk.Message, inputHash string) {
 				},
 			}},
 		},
+	}
+	if p.MPPURL != "" {
+		m.Metadata["mpp.payment.required"] = map[string]any{
+			"method":    "gno",
+			"intent":    "charge",
+			"spec":      MPPDraft,
+			"resource":  p.MPPURL + "/" + string(m.TaskID),
+			"amount":    g[1],
+			"currency":  "ugnot",
+			"recipient": g[2],
+			"methodDetails": map[string]any{
+				"chainId":     strings.TrimPrefix(p.Network, "gno:"),
+				"escrowRealm": p.Escrow,
+				"paymentId":   string(m.TaskID),
+				"ref":         inputHash,
+			},
+		}
 	}
 }

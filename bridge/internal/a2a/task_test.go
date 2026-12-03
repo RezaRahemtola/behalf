@@ -225,6 +225,18 @@ func TestPaymentRequiredMetadata(t *testing.T) {
 	if acc["resource"] != "http://bridge/pay/inference/t9" {
 		t.Fatalf("resource %v", acc["resource"])
 	}
+	if _, ok := paid.Status.Message.Metadata["mpp.payment.required"]; ok {
+		t.Fatal("mpp offered without an MPP endpoint")
+	}
+	pay.MPPURL = "http://bridge/mpp/inference"
+	mppMeta := mustParse(t, hashed).toTask(testRealm, nil, pay).Status.Message.Metadata
+	mp := mppMeta["mpp.payment.required"].(map[string]any)
+	md := mp["methodDetails"].(map[string]any)
+	if mp["method"] != "gno" || mp["intent"] != "charge" || mp["resource"] != "http://bridge/mpp/inference/t9" || mp["amount"] != "100000" ||
+		mp["currency"] != "ugnot" || mp["recipient"] != "gno.land/r/test/agents/inference/v0" || md["chainId"] != "dev" ||
+		md["escrowRealm"] != "gno.land/r/test/behalf/v0" || md["paymentId"] != "t9" || md["ref"] != "ab12" || mppMeta["x402.payment.required"] == nil {
+		t.Fatalf("mpp %v", mp)
+	}
 	// Other agents' input requests are not payments.
 	plain := mustParse(t, realmJSON("t8", "c8", "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED")).toTask(testRealm, nil, pay)
 	if plain.Status.Message.Metadata != nil {
