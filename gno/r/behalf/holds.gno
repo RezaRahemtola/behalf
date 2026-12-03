@@ -3,6 +3,9 @@ package behalf
 import (
 	"chain"
 	"chain/banker"
+	"chain/runtime"
+	"crypto/ed25519"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +39,8 @@ const (
 	reasonBadState = "bad_state"
 	reasonSettled  = "already_settled"
 	reasonParent   = "exceeds_parent"
+	reasonNotAP2   = "not_ap2"
+	reasonInUse    = "mandate_in_use"
 
 	// settleGrace is how long a settled hold outlives its deadline; its
 	// paymentID cannot be reused before then.
@@ -191,12 +196,22 @@ func deny(cur realm, leaf *Grant, payee string, amount int64, paymentID, reason 
 // Returns "ok:<holdKey>", "needs_approval:<taskID>" or a reason code. Policy
 // refusals never panic so their Denied record persists; malformed input panics.
 func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID string, deadline int64, ref string) string {
+	leaf, now, r := authCheck(cur, gid, payee, paymentID, deadline, ref)
+	if leaf == nil {
+		return r
+	}
+	return placeHold(cur, leaf, payee, amount, paymentID, deadline, ref, now)
+}
+
+// authCheck is the caller and input check shared by Authorize and
+// AuthorizeAP2. A nil leaf comes with the reason to return.
+func authCheck(cur realm, gid uint64, payee, paymentID string, deadline int64, ref string) (*Grant, int64, string) {
 	leaf := getGrant(gid)
 	if leaf == nil {
-		return reasonNotFound
+		return nil, 0, reasonNotFound
 	}
 	if !agentMatches(cur, leaf) {
-		return reasonUnauth
+		return nil, 0, reasonUnauth
 	}
 	if !validToken(paymentID) {
 		panic("behalf: invalid paymentID")
@@ -209,7 +224,53 @@ func Authorize(cur realm, gid uint64, payee string, amount int64, paymentID stri
 	if deadline <= now || deadline-now > maxHoldWindow {
 		panic("behalf: deadline must be within 24 hours")
 	}
-	return placeHold(cur, leaf, payee, amount, paymentID, deadline, ref, now)
+	return leaf, now, ""
+}
+
+// AuthorizeAP2 is Authorize for a grant bound to an AP2 mandate (BindAP2):
+// attestation is the grant verifier's ed25519 signature over ap2Message,
+// stating that the closed mandate closedHash, presented under the bound open
+// mandate, allows this payment. One AP2 hold per grant may be held at a time.
+// Returns like Authorize, plus "not_ap2" and "mandate_in_use".
+func AuthorizeAP2(cur realm, gid uint64, payee string, amount int64, paymentID string, deadline int64, ref, closedHash, attestation string) string {
+	leaf, now, r := authCheck(cur, gid, payee, paymentID, deadline, ref)
+	if leaf == nil {
+		return r
+	}
+	if leaf.AP2Mandate == "" {
+		return reasonNotAP2
+	}
+	if !isHex(closedHash, 64) {
+		panic("behalf: closedHash must be 64 lowercase hex")
+	}
+	sig, err := hex.DecodeString(attestation)
+	if err != nil || len(sig) != 64 {
+		panic("behalf: attestation must be 128 hex")
+	}
+	pub, _ := hex.DecodeString(leaf.AP2Verifier)
+	msg := ap2Message(gid, leaf.AP2Mandate, closedHash, payee, amount, paymentID, deadline, ref)
+	if !ed25519.Verify(pub, []byte(msg), sig) {
+		return deny(cur, leaf, payee, amount, paymentID, reasonUnauth)
+	}
+	if h := getHold(leaf.AP2Live); h != nil && h.State == stateHeld {
+		return deny(cur, leaf, payee, amount, paymentID, reasonInUse)
+	}
+	r = placeHold(cur, leaf, payee, amount, paymentID, deadline, ref, now)
+	if strings.HasPrefix(r, "ok:") {
+		key := r[3:]
+		leaf.AP2Live = key
+		chain.Emit("AP2Presented", "hold", key, "grant", strconv.FormatUint(gid, 10), "mandate", leaf.AP2Mandate, "closed", closedHash)
+	}
+	return r
+}
+
+// ap2Message is the text an AP2 attestation signs. Its layout is shared with
+// the off-chain verifier (bridge/internal/ap2) and must not change. No field
+// contains a newline.
+func ap2Message(gid uint64, mandate, closedHash, payee string, amount int64, paymentID string, deadline int64, ref string) string {
+	return "behalf/ap2/v1\n" + runtime.ChainID() + "\n" + agents.BehalfPath + "\n" +
+		strconv.FormatUint(gid, 10) + "\n" + mandate + "\n" + closedHash + "\n" + payee + "\n" +
+		strconv.FormatInt(amount, 10) + "\n" + paymentID + "\n" + strconv.FormatInt(deadline, 10) + "\n" + ref
 }
 
 func checkRef(ref string) {
