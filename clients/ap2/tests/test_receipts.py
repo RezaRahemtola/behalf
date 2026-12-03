@@ -13,12 +13,16 @@ from behalf_ap2.verifier import Refused
 HOLD = "7/task-1"
 
 
-def capture(env, h="CAPTUREHASH=", hold=HOLD, ok=True, func=b"Capture"):
-    env.chain.txs[h] = {
+def tx(kind="HoldCaptured", hold=HOLD, ok=True, pkg=REALM, **attrs):
+    return {
         "height": 9,
-        "tx": b"\n\x0b" + func + b"\x12" + REALM.encode() + b"\x1a" + hold.encode(),
         "error": None if ok else {"@type": "/vm.VMError"},
+        "events": [{"type": kind, "pkg_path": pkg, "attrs": {"hold": hold, **attrs}}],
     }
+
+
+def capture(env, h="CAPTUREHASH=", **kw):
+    env.chain.txs[h] = tx(**kw)
     return h
 
 
@@ -63,8 +67,9 @@ def test_receipt_needs_a_captured_attested_hold(env):
     env.chain.holds[HOLD]["state"] = "captured"
     assert reason(env.v.receipt, HOLD, "missing") == "bad_capture_tx"
     assert reason(env.v.receipt, HOLD, capture(env, "F=", ok=False)) == "bad_capture_tx"
-    assert reason(env.v.receipt, HOLD, capture(env, "V=", func=b"Void")) == "bad_capture_tx"
+    assert reason(env.v.receipt, HOLD, capture(env, "V=", kind="HoldVoided")) == "bad_capture_tx"
     assert reason(env.v.receipt, HOLD, capture(env, "O=", hold="7/task-2")) == "bad_capture_tx"
+    assert reason(env.v.receipt, HOLD, capture(env, "R=", pkg=REALM + "x")) == "bad_capture_tx"
     env.chain.holds["7/zzz"] = {"grant": 7, "paymentId": "zzz", "state": "captured"}
     assert reason(env.v.receipt, "7/zzz", capture(env, hold="7/zzz")) == "unknown_hold"
 
@@ -74,11 +79,9 @@ def test_receipt_after_two_presentations_needs_the_authorize_tx(env):
     second = env.v.attest(env.request())
     h = capture(env)
     assert reason(env.v.receipt, HOLD, h) == "ambiguous"
-    env.chain.txs["AUTH="] = {
-        "height": 8,
-        "tx": b"AuthorizeAP2" + REALM.encode() + second["closed"].encode(),
-        "error": None,
-    }
+    env.chain.txs["AUTH="] = tx("AP2Presented", closed=second["closed"])
+    env.chain.txs["OTHER="] = tx("AP2Presented", closed="00" * 32)
+    assert reason(env.v.receipt, HOLD, h, "OTHER=") == "bad_authorize_tx"
     jwt = env.v.receipt(HOLD, h, "AUTH=")
     assert receipts.verify(jwt, env.receipt_key, second["closed"]) == {"verified": True}
 

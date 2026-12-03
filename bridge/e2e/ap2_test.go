@@ -23,6 +23,7 @@ import (
 
 	"behalf/bridge/internal/ap2"
 	"behalf/bridge/internal/chain"
+	"behalf/bridge/internal/infer"
 	"behalf/bridge/internal/session"
 )
 
@@ -35,6 +36,7 @@ type ap2Env struct {
 	keyFile  string
 	verifier string // base URL
 	merchant [2]account
+	agent    chain.Signer // the session key, as a session of the owner
 	mandate  string
 }
 
@@ -57,7 +59,8 @@ func ap2py(t *testing.T, args ...string) (string, int) {
 	return o.String(), 0
 }
 
-func setupAP2(t *testing.T, ctx context.Context) *ap2Env {
+// setupAP2 opens and binds a grant paying the two merchants and extraPayees.
+func setupAP2(t *testing.T, ctx context.Context, extraPayees ...string) *ap2Env {
 	t.Helper()
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Skip("uv not installed (clients/ap2)")
@@ -75,14 +78,15 @@ func setupAP2(t *testing.T, ctx context.Context) *ap2Env {
 		t.Fatal(err)
 	}
 	owner := master(t, ctx, e)
-	newSession(t, ctx, e.c, owner, key)
+	a.agent = newSession(t, ctx, e.c, owner, key)
 	kf, _ := json.Marshal(session.KeyFile{Name: "ap2-agent", ChainID: "dev", Master: owner.Caller().String(),
 		Address: key.Key().String(), Mnemonic: mnemonic})
 	a.keyFile = p("agent-session.json")
 	writeFile(t, a.keyFile, string(kf))
 
 	a.merchant = [2]account{fundedAccount(t, ctx, e, 5_000_000), fundedAccount(t, ctx, e, 5_000_000)}
-	rules := "budget=2000000;max=1000000;payees=" + a.merchant[0].Caller().String() + "," + a.merchant[1].Caller().String()
+	payees := append([]string{a.merchant[0].Caller().String(), a.merchant[1].Caller().String()}, extraPayees...)
+	rules := "budget=2000000;max=1000000;payees=" + strings.Join(payees, ",")
 	a.gid, _, err = e.c.CallWith(ctx, owner, chain.TxOpts{Send: "2000000ugnot"}, behalf, "OpenGrant",
 		key.Key().String(), "session", rules, freshKey(t).Key().String(), strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10))
 	if err != nil {
@@ -136,10 +140,15 @@ type ap2Paid struct {
 // pay runs the agent flow: present, attest, AuthorizeAP2 via behalfd.
 func (a *ap2Env) pay(t *testing.T, merchant int, pid string) (ap2Paid, int) {
 	t.Helper()
+	return a.payTo(t, a.merchant[merchant].Caller().String(), pid, "ap2:"+pid)
+}
+
+func (a *ap2Env) payTo(t *testing.T, payee, pid, ref string) (ap2Paid, int) {
+	t.Helper()
 	out, code := ap2py(t, "pay", "--rpc", getenv("BEHALF_RPC", "http://127.0.0.1:26657"), "--escrow", behalf,
 		"--agent-key", filepath.Join(a.dir, "agent.jwk"), "--open", filepath.Join(a.dir, "open.sdjwt"),
-		"--grant", a.gid, "--payee", a.merchant[merchant].Caller().String(), "--amount", "100000", "--payment-id", pid,
-		"--deadline", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10), "--ref", "ap2:"+pid,
+		"--grant", a.gid, "--payee", payee, "--amount", "100000", "--payment-id", pid,
+		"--deadline", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10), "--ref", ref,
 		"--verifier", a.verifier, "--session-key", a.keyFile, "--behalfd", behalfdBin(t))
 	var r ap2Paid
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
@@ -231,5 +240,39 @@ func TestAP2UnregisteredVerifier(t *testing.T) {
 	ok, code := a.pay(t, 0, pid)
 	if code != 0 || ok.Hold != a.gid+"/"+pid {
 		t.Fatalf("bound verifier: %d %+v", code, ok)
+	}
+}
+
+// An AP2 payment to the inference realm: the agent places the hold with
+// AuthorizeAP2 (paymentID = task, ref = input hash), the bridge serves it
+// through ?hold= and captures in Complete; the receipt names Complete's tx.
+func TestAP2PaysInference(t *testing.T) {
+	ctx := ctxT(t, 5*time.Minute)
+	a := setupAP2(t, ctx, inference)
+	b := startPaidBridge(t, a.e, one(a.agent), fakeLLM(t).URL)
+	id, input := token("ap2-infer"), "mandated"
+	if r, _, err := a.e.c.Call(ctx, a.agent, inference, "SubmitTask", id, "infer", "ctx-e2e", input); err != nil || !strings.Contains(r, "TASK_STATE_INPUT_REQUIRED") {
+		t.Fatalf("SubmitTask %q, %v", r, err)
+	}
+	paid, code := a.payTo(t, inference, id, infer.InputRef(input))
+	if code != 0 || paid.Hold != a.gid+"/"+id {
+		t.Fatalf("pay: %d %+v", code, paid)
+	}
+	resp, err := http.Post(b.payURL+"/"+id+"?hold="+paid.Hold, "application/json", strings.NewReader(`{"input":`+strconv.Quote(input)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res infer.Result
+	json.NewDecoder(resp.Body).Decode(&res)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || res.Output != "answer: mandated" || res.CaptureTx == "" {
+		t.Fatalf("served: %d %+v", resp.StatusCode, res)
+	}
+	jwt, code := ap2py(t, "receipt", "--verifier", a.verifier, "--hold", paid.Hold, "--tx", res.CaptureTx)
+	if code != 0 {
+		t.Fatalf("receipt: %s", jwt)
+	}
+	if out, code := ap2py(t, "verify-receipt", "--verifier", a.verifier, "--closed", paid.Closed, strings.TrimSpace(jwt)); code != 0 {
+		t.Fatalf("verify-receipt: %s", out)
 	}
 }

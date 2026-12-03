@@ -45,9 +45,9 @@ class Chain:
         data = base64.b64encode(f"{self.realm}.{expr}".encode()).decode()
         res = self._call("abci_query", {"path": "vm/qeval", "data": data})["response"]
         base = res["ResponseBase"]
-        if base.get("Error"):
+        if base.get("Error") is not None:
             raise ChainError(f"qeval {expr}: {base.get('Log', '')[:300]}")
-        return first_string(base64.b64decode(base["Data"] or "").decode())
+        return first_string(base64.b64decode(base.get("Data") or "").decode())
 
     def grant(self, gid: int) -> dict:
         g = json.loads(self.qeval(f"GetGrant({int(gid)})"))
@@ -65,16 +65,24 @@ class Chain:
         return self._call("status", {})["node_info"]["network"]
 
     def tx(self, tx_hash: str) -> dict | None:
-        """A committed tx by base64 hash: {"height", "tx" (bytes), "error"}."""
+        """A committed tx by hash (base64, or hex as behalfd prints it):
+        {"height", "error", "events"}; each event is {"type", "pkg_path",
+        "attrs": {key: value}}."""
+        if len(tx_hash) == 64 and all(c in "0123456789abcdefABCDEF" for c in tx_hash):
+            tx_hash = base64.b64encode(bytes.fromhex(tx_hash)).decode()
         try:
             res = self._call("tx", {"hash": tx_hash})
         except ChainError as e:
             if "not found" in str(e) or "Could not find" in str(e):
                 return None
             raise
-        result = res.get("tx_result", {}).get("ResponseBase", {})
-        return {
-            "height": int(res["height"]),
-            "tx": base64.b64decode(res["tx"]),
-            "error": result.get("Error"),
-        }
+        base = res.get("tx_result", {}).get("ResponseBase", {})
+        events = [
+            {
+                "type": ev.get("type"),
+                "pkg_path": ev.get("pkg_path"),
+                "attrs": {a["key"]: a["value"] for a in ev.get("attrs") or []},
+            }
+            for ev in base.get("Events") or []
+        ]
+        return {"height": int(res["height"]), "error": base.get("Error"), "events": events}

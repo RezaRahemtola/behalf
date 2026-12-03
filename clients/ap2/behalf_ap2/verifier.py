@@ -174,24 +174,27 @@ class Verifier:
         if len(closed) > 1:
             if not authorize_tx:
                 raise Refused("ambiguous", "presented more than once: pass the AuthorizeAP2 tx")
-            closed = [c for c in closed if self._committed(authorize_tx, "AuthorizeAP2", c)]
-            if len(closed) != 1:
-                raise Refused(
-                    "bad_authorize_tx", f"{authorize_tx} placed none of the attested holds"
-                )
-        if not self._committed(capture_tx, "Capture", hold_id):
-            raise Refused("bad_capture_tx", f"{capture_tx} is not a committed Capture of {hold_id}")
+            ev = self._event(authorize_tx, "AP2Presented", hold_id)
+            closed = [c for c in closed if ev and ev["attrs"].get("closed") == c]
+            if not closed:
+                raise Refused("bad_authorize_tx", f"{authorize_tx} did not present {hold_id}")
+        # Realm payees capture inside their own realm's call: the event, not
+        # the tx's function, proves the capture.
+        if not self._event(capture_tx, "HoldCaptured", hold_id):
+            raise Refused("bad_capture_tx", f"{capture_tx} did not capture {hold_id}")
         jwt = receipts.issue(self.receipt_key, self.iss, closed[0], hold_id, capture_tx)
         return self.store.put_receipt(hold_id, jwt)
 
-    def _committed(self, tx_hash: str, func: str, arg: str) -> bool:
-        """tx_hash is a committed, successful call of func on the realm with
-        arg among its args (a MsgCall's amino bytes hold them verbatim)."""
+    def _event(self, tx_hash: str, kind: str, hold_id: str) -> dict | None:
+        """The realm's kind event for hold_id in committed, successful tx_hash."""
         tx = self.chain.tx(tx_hash)
-        return (
-            tx is not None
-            and not tx["error"]
-            and func.encode() in tx["tx"]
-            and self.chain.realm.encode() in tx["tx"]
-            and arg.encode() in tx["tx"]
-        )
+        if tx is None or tx["error"]:
+            return None
+        for ev in tx["events"]:
+            if (
+                ev["type"] == kind
+                and ev["pkg_path"] == self.chain.realm
+                and ev["attrs"].get("hold") == hold_id
+            ):
+                return ev
+        return None
