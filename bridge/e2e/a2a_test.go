@@ -82,7 +82,7 @@ func startBridge(t *testing.T, e env, c a2a.Chain, clients map[string]chain.Sign
 	}
 	var cc []a2a.ClientConfig
 	for name, s := range clients {
-		cc = append(cc, a2a.ClientConfig{Name: name, TokenHash: sha256.Sum256([]byte(bearerToken(name))), Signer: s})
+		cc = append(cc, a2a.ClientConfig{Name: name, TokenHash: sha256.Sum256([]byte(bearerToken(name))), Signer: s, Managed: s.Key().IsZero()})
 	}
 	hs := httptest.NewUnstartedServer(nil)
 	base := "http://" + hs.Listener.Addr().String()

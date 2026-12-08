@@ -45,7 +45,7 @@ func (c *config) gasFee() (int64, error) {
 
 func sessionCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: behalfd session create|list|revoke|size [flags]")
+		fmt.Fprintln(stderr, "usage: behalfd session create|list|revoke|size|unbind [flags]")
 		return 2
 	}
 	switch args[0] {
@@ -57,8 +57,10 @@ func sessionCmd(args []string, stdout, stderr io.Writer) int {
 		return sessionRevoke(args[1:], stdout, stderr)
 	case "size":
 		return sessionSize(args[1:], stdout, stderr)
+	case "unbind":
+		return sessionUnbind(args[1:], stdout, stderr)
 	}
-	fmt.Fprintln(stderr, "usage: behalfd session create|list|revoke|size [flags]")
+	fmt.Fprintln(stderr, "usage: behalfd session create|list|revoke|size|unbind [flags]")
 	return 2
 }
 
@@ -356,6 +358,57 @@ func sessionRevoke(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "revoked session %s of %s\n", addr, ms.Caller())
 	fmt.Fprintln(stdout, "now remove its signers entry (and the clients entry using it) from the config and delete its key file in", cfg.path(cfg.Sessions.Dir))
+	return 0
+}
+
+// sessionUnbind frees a managed client: it deletes its key file and its
+// waiting keys. The owner's session stays on chain until they revoke it.
+func sessionUnbind(args []string, stdout, stderr io.Writer) int {
+	const usage = "behalfd session unbind -config <file> -name <managed client> [-yes]"
+	fs := flag.NewFlagSet("session unbind", flag.ContinueOnError)
+	name := fs.String("name", "", "managed client to free")
+	yes := fs.Bool("yes", false, "delete; without it only list what would be deleted")
+	cfg, ok := opsConfig(fs, args, stderr, usage)
+	if !ok {
+		return 2
+	}
+	var agent *session.ManagedAgent
+	for _, cc := range cfg.Clients {
+		if sc := cfg.Signers[cc.Signer]; cc.Name == *name && sc.Managed {
+			agent = &session.ManagedAgent{Name: cc.Name, File: cfg.path(sc.SessionFile)}
+		}
+	}
+	if agent == nil {
+		fmt.Fprintf(stderr, "%q is not a managed client\n", *name)
+		return 2
+	}
+	pending, _ := filepath.Glob(filepath.Join(session.PendingDir(agent.File), "*.json"))
+	files := pending
+	if kf, err := session.ReadKeyFile(agent.File); err == nil {
+		fmt.Fprintf(stdout, "%s is bound to %s (session %s, expires %s)\n", agent.Name, kf.Master, kf.Address,
+			time.Unix(kf.ExpiresAt, 0).UTC().Format(time.RFC3339))
+		files = append(files, agent.File)
+	}
+	if len(files) == 0 {
+		fmt.Fprintf(stdout, "%s has no key file and no waiting keys\n", agent.Name)
+		return 0
+	}
+	if !*yes {
+		for _, f := range files {
+			fmt.Fprintln(stdout, "would delete", f)
+		}
+		fmt.Fprintln(stdout, "run again with -yes to delete them")
+		return 2
+	}
+	removed, err := session.Unbind(*agent)
+	for _, f := range removed {
+		fmt.Fprintln(stdout, "deleted", f)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "restart behalfd: a running bridge keeps the agent's key until then")
 	return 0
 }
 

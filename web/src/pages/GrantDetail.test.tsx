@@ -89,7 +89,7 @@ describe('GrantDetail', () => {
     const doContract = setup([grant()])
     at('/grants/3')
     expect(await screen.findByText('Live')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Revoke/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Revoke.*Stop the agent/ }))
     const dialog = screen.getByRole('dialog', { name: 'Revoke grant #3?' })
     expect(within(dialog).getByText(/0.3 GNOT already held/)).toBeInTheDocument()
     const box = within(dialog).getByRole('checkbox', { name: /Also revoke the agent’s session key/ })
@@ -110,7 +110,7 @@ describe('GrantDetail', () => {
     const doContract = setup([grant(), grant({ id: 5, root: 5 })])
     at('/grants/3')
     expect(await screen.findByText('Live')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Revoke/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Revoke.*Stop the agent/ }))
     const dialog = screen.getByRole('dialog', { name: 'Revoke grant #3?' })
     expect(await within(dialog).findByText(/also acts for your grant #5/)).toBeInTheDocument()
     expect(within(dialog).getByRole('checkbox', { name: /Also revoke/ })).not.toBeChecked()
@@ -124,7 +124,7 @@ describe('GrantDetail', () => {
     const doContract = setup([grant()], true)
     at('/grants/3')
     expect(await screen.findByText('Live')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Revoke/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Revoke.*Stop the agent/ }))
     const dialog = screen.getByRole('dialog', { name: 'Revoke grant #3?' })
     expect(await within(dialog).findByText('Couldn’t check whether this key also serves your other grants.')).toBeInTheDocument()
     expect(within(dialog).queryByRole('checkbox')).toBeNull()
@@ -170,5 +170,50 @@ describe('Grants', () => {
     setup([])
     at('/grants')
     expect(await screen.findByText('No grants yet')).toBeInTheDocument()
+  })
+
+  it('finishes a bridge agent’s setup with the bridge’s terms read-only and says live only once bound', async () => {
+    localStorage.setItem('behalf.pendingSession.3', JSON.stringify({ key: SESSION_KEY, address: AGENT, expires: Math.floor(Date.now() / 1000) + 43200, limit: '14064000', bridgeAgent: 'app-agent' }))
+    let live = false
+    let commits = 0
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (u: string, init?: RequestInit) => {
+        if (init?.method === 'POST' && u === '/api/sessions/commit') {
+          return ++commits === 1
+            ? json({ error: 'no prepared key for this address', code: 'no_pending' }, 404)
+            : json({ name: 'app-agent', label: 'Behalf demo agent', bound: true, address: AGENT, master: OWNER })
+        }
+        if (u === '/api/config') return json({ ...config, gas: { CreateSession: { wanted: 1800000, fee: 1800 } } })
+        if (u === '/api/grants/3') return json(grant())
+        if (u === '/api/holds?grant=3') return json({ root: '3', holds: [] })
+        if (u === '/api/sessions?account=' + OWNER) {
+          return json({ sessions: live ? [{ address: AGENT, pubKey: SESSION_KEY, expiresAt: 4102444000, expired: false, spendLimit: '14064000ugnot', spendUsed: '0ugnot', allowPaths: [], bridgeManaged: true }] : [] })
+        }
+        return json({ error: 'x' }, 500)
+      }),
+    )
+    const DoContract = vi.fn(async () => {
+      live = true
+      return ok('TRANSACTION_SUCCESS', { hash: 'aGFzaA==', height: '9', deliverTx: { ResponseBase: { Error: null, Data: '' } } })
+    })
+    window.adena = {
+      AddEstablish: async () => ok('CONNECTION_SUCCESS'),
+      GetAccount: async () => ok('GET_ACCOUNT', { address: OWNER, chainId: 'dev' }),
+      DoContract,
+      On: () => {},
+    } as unknown as AdenaApi
+    at('/grants/3')
+    const card = (await screen.findByRole('heading', { name: 'Finish setup' })).closest('div')!
+    expect(within(card).queryByLabelText('Key spend allowance')).toBeNull()
+    expect(within(card).getByText('14.064 GNOT')).toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('button', { name: 'Create session key in Adena' }))
+    expect(await within(card).findByText('The bridge no longer holds this key — get a fresh one.')).toBeInTheDocument()
+    expect(within(card).queryByText('The bridge agent is live with its key.')).toBeNull()
+    fireEvent.click(within(card).getByRole('button', { name: 'Try again' }))
+    await vi.waitFor(() => expect(commits).toBe(2))
+    expect(DoContract).toHaveBeenCalledTimes(1)
+    localStorage.clear()
   })
 })

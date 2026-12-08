@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -206,9 +207,13 @@ func (c *config) webConfig() (*web.Config, error) {
 
 // signerConfig is a key: a session key file (behalfd session create), a
 // mnemonic file or a gnokey keybase entry. With master set, a mnemonic or
-// keybase key signs as that account's session key.
+// keybase key signs as that account's session key. A managed session file
+// may be missing: an owner gives it through the web app (POST
+// /api/sessions/prepare and commit), and the file is the binding after a
+// restart.
 type signerConfig struct {
 	SessionFile  string `json:"sessionFile"`
+	Managed      bool   `json:"managed"`
 	MnemonicFile string `json:"mnemonicFile"`
 	Keybase      *struct {
 		Home         string `json:"home"`
@@ -223,6 +228,7 @@ type signerConfig struct {
 // variable; the token is never written to the config or logs.
 type clientConfig struct {
 	Name        string `json:"name"`
+	Label       string `json:"label"` // shown in the web app for a managed client
 	TokenSHA256 string `json:"tokenSHA256"`
 	TokenEnv    string `json:"tokenEnv"`
 	Signer      string `json:"signer"`
@@ -323,6 +329,9 @@ func (c *config) validate() error {
 		if sc.SessionFile != "" && sc.Master != "" {
 			return fmt.Errorf("signer %q: a session file names its master; drop master", name)
 		}
+		if sc.Managed && sc.SessionFile == "" {
+			return fmt.Errorf("signer %q: managed needs sessionFile", name)
+		}
 		if sc.Master != "" {
 			if _, err := crypto.AddressFromBech32(sc.Master); err != nil {
 				return fmt.Errorf("signer %q master: %w", name, err)
@@ -334,11 +343,21 @@ func (c *config) validate() error {
 		plainOK = plainOK || ac.TCK
 	}
 	seen := map[string]bool{}
+	managedBy := map[string]string{}
 	for _, cc := range c.Clients {
 		if cc.Name == "" || seen[cc.Name] {
 			return fmt.Errorf("client name %q: empty or duplicate", cc.Name)
 		}
 		seen[cc.Name] = true
+		if c.Signers[cc.Signer].Managed {
+			if other, ok := managedBy[cc.Signer]; ok {
+				return fmt.Errorf("clients %s and %s share managed signer %q", other, cc.Name, cc.Signer)
+			}
+			managedBy[cc.Signer] = cc.Name
+			if !validName(cc.Name) {
+				return fmt.Errorf("client %s: a managed client's name must match [A-Za-z0-9_.-]{1,64}", cc.Name)
+			}
+		}
 		if _, ok := c.Signers[cc.Signer]; !ok {
 			return fmt.Errorf("client %s: signer %q not configured", cc.Name, cc.Signer)
 		}
@@ -381,10 +400,20 @@ func (c *config) validate() error {
 	if c.Web != nil && c.Web.Push != nil && (c.Web.Push.VAPIDFile == "" || c.Web.Push.Subject == "") {
 		return fmt.Errorf("web.push needs vapidFile and subject")
 	}
-	for _, ref := range []struct{ field, name string }{{"sessions.master", c.Sessions.Master}, {"reclaim.signer", c.Reclaim.Signer}} {
+	refs := []struct{ field, name string }{{"sessions.master", c.Sessions.Master}, {"reclaim.signer", c.Reclaim.Signer}}
+	if c.Inference != nil {
+		refs = append(refs, struct{ field, name string }{"inference.operator", c.Inference.Operator})
+	}
+	for _, ref := range refs {
 		if _, ok := c.Signers[ref.name]; ref.name != "" && !ok {
 			return fmt.Errorf("%s: signer %q not configured", ref.field, ref.name)
 		}
+		if c.Signers[ref.name].Managed {
+			return fmt.Errorf("%s: signer %q is managed; it belongs to its client", ref.field, ref.name)
+		}
+	}
+	if len(managedBy) > 0 && c.Namespace == "" {
+		return fmt.Errorf("managed signers need namespace (or an escrow under gno.land/r/<g1 address>/): AllowPaths is vm/exec:gno.land/r/<ns>")
 	}
 	if err := c.validateInference(); err != nil {
 		return err
@@ -635,7 +664,40 @@ func (c *config) signer(name string) (chain.Signer, error) {
 	return s, nil
 }
 
-func (c *config) serverConfig() (a2a.Config, error) {
+// managedSpend sizes every managed session: 10 holds, 2 approval requests
+// and 20 other calls at the bridge's gas fee, +20 %.
+func (c *config) managedSpend() (int64, error) {
+	fee, err := c.gasFee()
+	if err != nil {
+		return 0, err
+	}
+	return session.Sizing{Authorizes: 10, Approvals: 2, Calls: 20, CallBytes: 2000, GasFee: fee, MarginPct: 20}.SpendLimit()
+}
+
+// sessionManager is nil without managed clients; bind is called once the
+// A2A server exists.
+func (c *config) sessionManager(ch session.Chain, bind func(string, chain.Signer) error, log *slog.Logger) (*session.Manager, error) {
+	var agents []session.ManagedAgent
+	for _, cc := range c.Clients {
+		if sc := c.Signers[cc.Signer]; sc.Managed {
+			agents = append(agents, session.ManagedAgent{Name: cc.Name, Label: cc.Label, File: c.path(sc.SessionFile)})
+		}
+	}
+	if len(agents) == 0 {
+		return nil, nil
+	}
+	limit, err := c.managedSpend()
+	if err != nil {
+		return nil, err
+	}
+	return session.NewManager(session.ManagerConfig{
+		Chain: ch, ChainID: c.ChainID, Namespace: c.Namespace, SpendLimit: limit, Agents: agents, Bind: bind, Logger: log,
+	})
+}
+
+// serverConfig reads the clients' keys; m holds the managed ones (nil when
+// there are none).
+func (c *config) serverConfig(m *session.Manager) (a2a.Config, error) {
 	out := a2a.Config{
 		BaseURL: c.BaseURL, ChainID: c.ChainID, Escrow: c.Escrow, Default: c.Default,
 		PollInterval: time.Duration(c.PollInterval), AllowPrivatePush: c.AllowPrivatePush,
@@ -645,11 +707,22 @@ func (c *config) serverConfig() (a2a.Config, error) {
 		ApprovalsLookback: c.ApprovalsLookback,
 	}
 	for _, cc := range c.Clients {
-		s, err := c.signer(cc.Signer)
+		h, err := tokenHash(cc)
 		if err != nil {
 			return a2a.Config{}, fmt.Errorf("client %s: %w", cc.Name, err)
 		}
-		h, err := tokenHash(cc)
+		if c.Signers[cc.Signer].Managed {
+			if m == nil {
+				return a2a.Config{}, fmt.Errorf("client %s: managed signer without a session manager", cc.Name)
+			}
+			s, _, err := m.Signer(cc.Name)
+			if err != nil {
+				return a2a.Config{}, fmt.Errorf("client %s: %w", cc.Name, err)
+			}
+			out.Clients = append(out.Clients, a2a.ClientConfig{Name: cc.Name, TokenHash: h, Signer: s, Managed: true})
+			continue
+		}
+		s, err := c.signer(cc.Signer)
 		if err != nil {
 			return a2a.Config{}, fmt.Errorf("client %s: %w", cc.Name, err)
 		}

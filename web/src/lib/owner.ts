@@ -91,7 +91,12 @@ export function openGrant(c: Ctx, g: CheckedGrant, withSession: boolean): Action
     msgs,
     gas,
     {
-      before: async () => ok,
+      before: async () => {
+        if (!withSession) return ok
+        const { sessions } = await c.api.sessions(c.me)
+        if (liveSession(sessions, agent.address)) return no('the agent already has a live session key')
+        return sessions.length >= 16 ? no('you already have 16 session keys: revoke an expired one first') : ok
+      },
       after: async (tx) => {
         const v = await returned(c, tx)
         if (v === undefined || !/^\d+$/.test(v)) return no('unverified: grant id unknown')
@@ -121,6 +126,21 @@ export function addSession(c: Ctx, key: AnyKey, address: string, expires: number
       return ok
     },
     after: async () => sessionPresent(c, address),
+  })
+}
+
+// revokeKey removes one of my session keys by its on-chain public key.
+export function revokeKey(c: Ctx, s: SessionInfo): Action {
+  if (!s.pubKey) throw new Error('session without a public key')
+  return action(c, [revokeSession(c.me, s.pubKey)], ['RevokeSession'], {
+    before: async () => {
+      const { sessions } = await c.api.sessions(c.me)
+      return sessions.some((x) => x.address === s.address) ? ok : no('the session key is already gone')
+    },
+    after: async () => {
+      const { sessions } = await c.api.sessions(c.me)
+      return sessions.some((x) => x.address === s.address) ? no('session key still on chain') : ok
+    },
   })
 }
 

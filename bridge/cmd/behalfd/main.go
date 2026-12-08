@@ -70,6 +70,7 @@ func usage() {
   behalfd session create -config <file> -name <agent> [-master <signer>] [-ttl 168h] [sizing flags]
   behalfd session list -config <file> [-master <signer> | -account <g1...>]
   behalfd session revoke -config <file> (-address <g1...> | -name <agent>) [-master <signer>]
+  behalfd session unbind -config <file> -name <managed client> [-yes]
   behalfd session size [-authorizes N] [-approvals N] [-calls N] [-call-bytes B] [-gas-fee F] [-margin P]
   behalfd reclaim -config <file> [-signer <name>] [-lookback <blocks> | -from <height>] [-max N] [-dry-run]
   behalfd mpp-pay -key <session key file> -grant <gid> -escrow <behalf realm> -max-amount <ugnot> [-payee <realm>] [-rpc URL] <url>
@@ -108,14 +109,18 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	sc, err := cfg.serverConfig()
+	var srv *a2a.Server
+	mgr, err := cfg.sessionManager(c, func(n string, s chain.Signer) error { return srv.BindSigner(n, s) }, log.With("service", "sessions"))
+	if err != nil {
+		return err
+	}
+	sc, err := cfg.serverConfig(mgr)
 	if err != nil {
 		return err
 	}
 	sc.Logger = log
 	sc.Backlog = feed
-	srv, err := a2a.New(ctx, c, feed, sc)
-	if err != nil {
+	if srv, err = a2a.New(ctx, c, feed, sc); err != nil {
 		return err
 	}
 	wc, err := cfg.webConfig()
@@ -129,11 +134,14 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 		wc.Logger = log
 		managed := map[string]bool{}
 		for _, cl := range sc.Clients {
-			if cl.Signer.IsSession() {
+			if cl.Signer.IsSession() && !cl.Managed {
 				managed[cl.Signer.Key().String()] = true
 			}
 		}
-		wc.Managed = func(a string) bool { return managed[a] }
+		wc.Managed = func(a string) bool { return managed[a] || (mgr != nil && mgr.Managed(a)) }
+		if mgr != nil {
+			wc.BridgeAgents = mgr
+		}
 		if pages, err = web.New(c, feed, *wc); err != nil {
 			return err
 		}

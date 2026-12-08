@@ -12,6 +12,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"behalf/bridge/internal/session"
 )
 
 // appFS is the Vite build of web/ (make web). Without a build only .gitkeep
@@ -65,6 +67,7 @@ func (s *Server) registerApp(mux *http.ServeMux) {
 	mux.Handle("GET /app/{path...}", http.HandlerFunc(s.serveApp))
 	mux.Handle("GET /api/config", s.limitedBy(s.cfgLimiter, http.HandlerFunc(s.apiConfig)))
 	s.registerAPI(mux)
+	s.registerSessions(mux)
 }
 
 // serveApp serves a built file, or index.html for any other path outside
@@ -132,6 +135,8 @@ type apiConfig struct {
 	Gas         map[string]GasEntry `json:"gas"`
 	Agents      []RealmAgent        `json:"agents"`
 	Sizing      SessionSizing       `json:"sessionSizing"`
+	// BridgeAgents are the bridge-run agents an owner can give a session.
+	BridgeAgents []session.AgentInfo `json:"bridgeAgents"`
 }
 
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
@@ -139,11 +144,15 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 	if agents == nil {
 		agents = []RealmAgent{}
 	}
-	bz, err := json.Marshal(apiConfig{
+	out := apiConfig{
 		ChainID: s.cfg.ChainID, RPCPublic: s.cfg.App.RPCPublic, Gnoweb: s.gnoweb,
 		Escrow: s.cfg.Escrow, AgentsRealm: s.cfg.AgentsRealm, Namespace: s.cfg.Namespace,
-		Gas: GasTable(), Agents: agents, Sizing: sessionSizing(),
-	})
+		Gas: GasTable(), Agents: agents, Sizing: sessionSizing(), BridgeAgents: []session.AgentInfo{},
+	}
+	if s.cfg.BridgeAgents != nil {
+		out.BridgeAgents = s.cfg.BridgeAgents.Agents()
+	}
+	bz, err := json.Marshal(out)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

@@ -1,5 +1,6 @@
 import { isAddress, shortAddress } from './address'
 import { policyMessage } from './errors'
+import { bridgeExpiry, type BridgeKey } from './bridge'
 import { MAX_SESSION_SECONDS } from './msgs'
 import { parsePubKey, type AnyKey } from './pubkey'
 import { parseRules, rawRules, rulesString, type Period, type Rules, type RulesForm } from './rules'
@@ -12,6 +13,7 @@ export type AgentKind = 'bridge' | 'session' | 'account'
 
 export interface GrantForm {
   agentKind: AgentKind
+  bridgeAgent: string // bridge: the agent's name
   agentKey: string // session: gpub1… or base64 pubkey
   agentAddress: string // account
   sessionLimit: string // session: GNOT of network fees the key may spend
@@ -57,7 +59,7 @@ export function newGrantForm(now = new Date(), sessionLimit = '5'): GrantForm {
   const exp = new Date(now)
   exp.setDate(exp.getDate() + 30)
   return {
-    agentKind: 'session', agentKey: '', agentAddress: '', sessionLimit,
+    agentKind: 'session', bridgeAgent: '', agentKey: '', agentAddress: '', sessionLimit,
     budget: '10', deposit: '10', periodBudget: '6', period: 'day', maxPerCall: '5',
     payees: [], approveAbove: '2', approver: '', expiry: dateInput(exp), subMax: '0',
     min: '', recurrence: '', charge: [], notBefore: '',
@@ -90,7 +92,15 @@ const POLICY_FIELD: Record<string, Field> = {
 
 const AMOUNT_ERR = 'Enter a GNOT amount, up to 6 decimals.'
 
-export function checkGrant(f: GrantForm, owner: string, nowSeconds = Math.floor(Date.now() / 1000)): CheckedGrant {
+// bridge is the key of the chosen bridge agent, once the bridge drew it.
+// bridgeTtl is the chosen bridge agent's longest key, in seconds.
+export function checkGrant(
+  f: GrantForm,
+  owner: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+  bridge?: BridgeKey | null,
+  bridgeTtl?: number,
+): CheckedGrant {
   const errors: Partial<Record<Field, string>> = {}
   const out: CheckedGrant = {
     errors, agent: null, approver: '', deposit: 0n, sessionLimit: 0n, expires: 0,
@@ -98,7 +108,11 @@ export function checkGrant(f: GrantForm, owner: string, nowSeconds = Math.floor(
   }
 
   if (f.agentKind === 'bridge') {
-    errors.agent = 'Bridge agents are not available yet.'
+    if (f.bridgeAgent === '') errors.agent = 'Pick a bridge agent.'
+    else if (bridge && bridge.agent === f.bridgeAgent) {
+      out.agent = { address: bridge.address, keyType: 'session', any: bridge.any }
+      out.sessionLimit = bridge.spendLimit
+    }
   } else if (f.agentKind === 'session') {
     if (f.agentKey.trim() === '') errors.agentKey = 'Paste the agent’s session public key.'
     else {
@@ -161,7 +175,8 @@ export function checkGrant(f: GrantForm, owner: string, nowSeconds = Math.floor(
 
   if (f.payees.length === 0) errors.payees = 'Add at least one payee.'
 
-  const exp = dayEnd(f.expiry)
+  // A bridge agent's grant ends with its key, which the bridge keeps short.
+  const exp = f.agentKind === 'bridge' ? (bridge?.expiresAt ?? bridgeExpiry(bridgeTtl, nowSeconds)) : dayEnd(f.expiry)
   if (exp === null) errors.expiry = 'Pick an end date.'
   else if (exp <= nowSeconds) errors.expiry = 'The end date must be in the future.'
   else if (f.agentKind === 'session' && exp > nowSeconds + MAX_SESSION_SECONDS) {

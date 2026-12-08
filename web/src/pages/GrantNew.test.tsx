@@ -45,10 +45,12 @@ function stub(chain: Chain) {
 
 const canonicalShown = () => within(screen.getByText('Exact rules signed on chain').closest('details')!).getByText(/^approve_above=/).textContent!
 
-function adena(over: Partial<AdenaApi> = {}) {
-  const DoContract = vi.fn(async () =>
-    ok('TRANSACTION_SUCCESS', { hash: 'aGFzaA==', height: '9', deliverTx: { ResponseBase: { Error: null, Data: b64('(7 uint64)\n\n') } } }),
-  )
+// onSign runs as the tx lands (e.g. the session appears on chain).
+function adena(over: Partial<AdenaApi> = {}, onSign?: () => void) {
+  const DoContract = vi.fn(async () => {
+    onSign?.()
+    return ok('TRANSACTION_SUCCESS', { hash: 'aGFzaA==', height: '9', deliverTx: { ResponseBase: { Error: null, Data: b64('(7 uint64)\n\n') } } })
+  })
   window.adena = {
     AddEstablish: async () => ok('CONNECTION_SUCCESS'),
     AddNetwork: async () => ok('ADD_NETWORK_SUCCESS'),
@@ -94,11 +96,55 @@ async function fillToReview() {
   return screen.findByRole('button', { name: 'Sign in Adena' })
 }
 
+// bridgeWorld serves a free bridge agent whose prepares draw AGENT's key
+// (then, when keys is given, those addresses in turn).
+function bridgeWorld(chain: Chain) {
+  const posts: Array<{ path: string; body: Record<string, unknown> }> = []
+  const any = { type_url: '/tm.PubKeySecp256k1', value: btoa(String.fromCharCode(0x0a, 0x21, ...Uint8Array.from(atob(AGENT.pubkey), (c) => c.charCodeAt(0)))) }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (u: string, init?: RequestInit) => {
+      const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status })
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        posts.push({ path: u, body })
+        if (u === '/api/sessions/prepare') {
+          return json({ agent: 'app-agent', master: OWNER, address: AGENT.address, pubkey: AGENT.gpub, any, allowPaths: ['vm/exec:gno.land/r/' + OWNER], spendLimit: '14064000ugnot', expiresAt: body.expiresAt })
+        }
+        if (u === '/api/sessions/commit') return json({ name: 'app-agent', label: 'Behalf demo agent', bound: true, address: AGENT.address, master: OWNER })
+      }
+      if (u === '/api/config') return json({ ...config, bridgeAgents: [{ name: 'app-agent', label: 'Behalf demo agent', bound: false, maxTtlSeconds: 86400 }] })
+      if (u === '/api/grants/7') return json({ id: 7, owner: OWNER, agent: AGENT.address, keyType: 'session', deposit: 12000000, rules: chain.stored })
+      if (u === '/api/sessions?account=' + OWNER) return json({ sessions: chain.session ? [{ address: AGENT.address, expired: false }] : [] })
+      if (u === '/api/grants?owner=' + OWNER) return json({ grants: chain.listed ? [{ id: '7', root: '7', parent: '0', depth: 0 }] : [] })
+      return json({ error: 'x' }, 500)
+    }),
+  )
+  return { posts, any }
+}
+
+async function bridgeToReview() {
+  render(
+    <MemoryRouter initialEntries={['/grants/new']}>
+      <App />
+    </MemoryRouter>,
+  )
+  fireEvent.click(await screen.findByRole('radio', { name: /^Bridge agent/ }))
+  expect(screen.getByRole('radio', { name: /Behalf demo agent/ })).toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'Next: limits' }))
+  expect(screen.getByText(/bridge agents work for at most 24 hours/)).toBeInTheDocument()
+  expect(screen.queryByLabelText('Ends on')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Total budget'), { target: { value: '12' } })
+  fireEvent.click(screen.getByRole('button', { name: /\+ inference/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+  return screen.findByRole('button', { name: 'Sign in Adena' })
+}
+
 describe('GrantNew', () => {
   it('signs OpenGrant and the session in one DoContract and shows the stored rules', async () => {
-    const chain = { stored: '', listed: true, session: true }
+    const chain = { stored: '', listed: true, session: false }
     stub(chain)
-    const doContract = adena()
+    const doContract = adena({}, () => (chain.session = true))
     const sign = await fillToReview()
     const canonical = canonicalShown()
     chain.stored = canonical
@@ -207,7 +253,7 @@ describe('GrantNew', () => {
   })
 
   it('shows a sent but unverified grant as confirming, never offers a second signature, and links it once found', async () => {
-    const chain = { stored: 'x', listed: false, session: true }
+    const chain = { stored: 'x', listed: false, session: false }
     stub(chain)
     const doContract = adena()
     doContract.mockImplementationOnce(async () => {
@@ -221,4 +267,83 @@ describe('GrantNew', () => {
     expect(screen.getByRole('link', { name: 'View grant' })).toHaveAttribute('href', '/grants/7')
     expect(doContract).toHaveBeenCalledTimes(1)
   }, 10000)
+
+  it('gives a bridge agent a fresh key in the OpenGrant tx, then binds it', async () => {
+    const chain = { stored: '', listed: true, session: false }
+    const { posts, any } = bridgeWorld(chain)
+    const doContract = adena({}, () => (chain.session = true))
+    const before = Math.floor(Date.now() / 1000)
+    const sign = await bridgeToReview()
+    expect(posts).toEqual([{ path: '/api/sessions/prepare', body: { agent: 'app-agent', master: OWNER, expiresAt: expect.any(Number) } }])
+    const exp = posts[0]!.body.expiresAt as number
+    expect(exp).toBeGreaterThanOrEqual(before + 86400 - 600)
+    expect(exp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 86400 - 600)
+    expect(screen.getByText(/covers fees \+ storage, not payments \(those come from the grant\)/)).toBeInTheDocument()
+    chain.stored = canonicalShown()
+    fireEvent.click(sign)
+    expect(await screen.findByText('Behalf demo agent is live with its new key.', undefined, { timeout: 4000 })).toBeInTheDocument()
+    const [tx] = doContract.mock.calls[0] as unknown as [{ messages: Array<{ type: string; value: Record<string, unknown> }> }]
+    expect(tx.messages.map((m) => m.type)).toEqual(['/vm.m_call', '/auth.m_create_session'])
+    expect(tx.messages[0]!.value.args).toEqual([AGENT.address, 'session', expect.any(String), OWNER, String(exp)])
+    expect(tx.messages[1]!.value).toEqual({
+      creator: OWNER, session_key: any, expires_at: String(exp),
+      allow_paths: ['vm/exec:gno.land/r/' + OWNER], spend_limit: '14064000ugnot',
+    })
+    expect(posts[1]).toEqual({ path: '/api/sessions/commit', body: { agent: 'app-agent', address: AGENT.address } })
+  }, 10000)
+
+  it('draws a fresh key when the waiting one is over 10 minutes old', async () => {
+    const chain = { stored: '', listed: true, session: false }
+    const { posts } = bridgeWorld(chain)
+    const doContract = adena()
+    const sign = await bridgeToReview()
+    const real = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(real + 11 * 60_000)
+    fireEvent.click(sign)
+    expect(await screen.findByText('The agent got a fresh key.')).toBeInTheDocument()
+    clock.mockRestore()
+    const prepares = posts.filter((p) => p.path === '/api/sessions/prepare')
+    expect(prepares).toHaveLength(2)
+    expect(prepares[0]!.body).not.toHaveProperty('replaces')
+    expect(prepares[1]!.body).toMatchObject({ replaces: AGENT.address })
+    expect(doContract).not.toHaveBeenCalled()
+  })
+
+  it('never splits a bridge agent’s grant from its key', async () => {
+    const chain = { stored: '', listed: false, session: false }
+    bridgeWorld(chain)
+    const doContract = adena()
+    doContract.mockResolvedValueOnce({ code: 4000, status: 'failure', type: 'UNSUPPORTED_TYPE', message: 'unsupported', data: {} } as never)
+    fireEvent.click(await bridgeToReview())
+    expect(await screen.findByText('Adena couldn’t sign the grant and the agent’s key together.', undefined, { timeout: 6000 })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Continue in two steps' })).toBeNull()
+    expect(doContract).toHaveBeenCalledTimes(1)
+  }, 10000)
+
+  it('says when the bridge agent works for someone else', async () => {
+    const other = key('approver').address
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (u: string, init?: RequestInit) => {
+        const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status })
+        if (init?.method === 'POST') return json({ error: 'bound to ' + other + '; its owner must revoke first', code: 'bound', master: other }, 409)
+        if (u === '/api/config') return json({ ...config, bridgeAgents: [{ name: 'app-agent', label: 'Behalf demo agent', bound: true, master: other, address: AGENT.address, expiresAt: 4102444800 }] })
+        return json({ error: 'x' }, 500)
+      }),
+    )
+    const doContract = adena()
+    render(
+      <MemoryRouter initialEntries={['/grants/new']}>
+        <App />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('radio', { name: /^Bridge agent/ }))
+    expect(screen.getByText(/Works for g1ge87r9…plf8 until/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Next: limits' }))
+    fireEvent.click(screen.getByRole('button', { name: /\+ inference/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    expect(await screen.findByText(/works for g1ge87r9…plf8 until they revoke its key/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign in Adena' })).toBeNull()
+    expect(doContract).not.toHaveBeenCalled()
+  })
 })

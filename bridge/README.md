@@ -36,8 +36,8 @@ fields are errors. `"{ns}"` in `escrow` and agent `realm` is replaced by
 | `pollInterval`, `rateLimit`, `maxOpenTasks` | realm task polling (2s); per-client rate limit (5/s, burst 20); open tasks per client and agent (32) |
 | `cache` | `taskTTL` (1h): terminal tasks forgotten after this long unchanged; `maxTasks` (10000) per agent, least recently updated first (terminal ones first). A forgotten task is re-read from the chain when asked for; it just drops out of ListTasks. Its push configs go with it |
 | `approvalsLookback` | blocks searched at start for approval tasks still pending (50000), so a restart does not lose them |
-| `signers` | named keys: `{"sessionFile": …}` (written by `session create`), `{"mnemonicFile": …}` or `{"keybase": {"home", "name", "passwordFile"}}`; a mnemonic or keybase key with `"master": "g1…"` signs as that account's session |
-| `clients` | the only callers: `{"name", "signer", "tokenSHA256" or "tokenEnv"}`. Each client's txs are signed by its signer; tasks belong to the client whose key is their on-chain client |
+| `signers` | named keys: `{"sessionFile": …}` (written by `session create`), `{"mnemonicFile": …}` or `{"keybase": {"home", "name", "passwordFile"}}`; a mnemonic or keybase key with `"master": "g1…"` signs as that account's session; `{"sessionFile": …, "managed": true}` is a bridge agent's key that an owner gives through the web app (see [Bridge agents](#bridge-agents)) |
+| `clients` | the only callers: `{"name", "signer", "tokenSHA256" or "tokenEnv", "label"}` (`label` names a managed client in the app). Each client's txs are signed by its signer; tasks belong to the client whose key is their on-chain client |
 | `agents` | `{"name", "realm", "kind": "realm" or "approvals", "paid"}` |
 | `sessions` | `session` CLI defaults: `master` (signer of the account sessions are created on), `dir` (key files, default `sessions`) |
 | `reclaim` | `reclaim` CLI defaults: `signer` (pays the txs), `lookback` (100000 blocks), `max` (20 per run) |
@@ -47,6 +47,61 @@ fields are errors. `"{ns}"` in `escrow` and agent `realm` is replaced by
 Secrets never go in the config: bearer tokens are given as a sha256 digest or
 read from an environment variable; keys live in files (mode 0600 for session
 key files, which are refused otherwise).
+
+## Bridge agents
+
+A client whose signer is `{"sessionFile": "sessions/<client>.json", "managed": true}`
+is a bridge agent: behalfd runs it, but an owner gives it its session key from
+the web app, so the agent spends that owner's grants and the owner's fee
+allowance. Until then its A2A calls answer "agent has no session yet: give it
+one in the Behalf app".
+
+1. `POST /api/sessions/prepare {agent, master, expiresAt | ttlSeconds}` draws a
+   fresh key, writes it to `sessions/<client>.pending/<address>.json` (0600)
+   and answers its address and public key (`any`), `allowPaths`
+   (`vm/exec:gno.land/r/<namespace>`), `spendLimit` (10 holds, 2 approval
+   requests and 20 other calls at `gas.fee`, +20 %) and `expiresAt` (at most
+   24 hours: bridge agents are short-lived, so no owner holds one for long).
+   The mnemonic never leaves the file. An optional `replaces: <address>`
+   drops a key the same IP drew for the same master that is still unsigned
+   (the app's redraw of a stale key), so redraws never fill the per-IP cap.
+2. The owner signs `MsgCreateSession` for exactly those terms, in the same tx
+   as `OpenGrant`.
+3. `POST /api/sessions/commit {agent, address}` binds the agent once the
+   chain shows that session of the master, unexpired, with those terms (409
+   `not_on_chain` before). The key file becomes `sessions/<client>.json`,
+   which binds the agent again after a restart.
+
+An agent is bound to one owner at a time: while that owner's session for it
+is live, prepare and commit answer 409 `bound` for everyone, the owner
+included. Once the owner revokes the session (or it expires), anyone may
+bind it.
+
+Prepare proves nothing about `master` and keeps no per-master state: the
+proof is master's own create_session tx, checked on chain at commit. Both
+POSTs are same-origin JSON only and rate limited per IP; prepare has its own
+stricter bucket. Waiting keys are capped at 16 per agent and 4 per IP per
+agent; over a cap, prepare answers 429 `busy`. A waiting key is never dropped
+to make room:
+
+- A key whose session is live on chain is bound at the next prepare, oldest
+  first, even if the app never committed it. That includes a leftover from
+  a race: an owner who signed while someone else's binding was live gets the
+  agent once that binding ends.
+- Once a key binds, the same master's other signed waiting keys for that
+  agent are dropped, so nobody queues spare signed keys.
+- An unsigned key is dropped after 30 minutes.
+
+Many IPs can still fill an agent's 16 slots for a while, which delays new
+bindings but cannot take or rebind an agent.
+
+The operator frees an agent with `behalfd session unbind -config <file>
+-name <client> -yes` (without `-yes` it lists what it would delete), then
+restarts behalfd. The owner's session stays on chain until they revoke it.
+
+Deploy checklist: behind a reverse proxy set `web.trustForwardedFor` so the
+per-IP limits see client IPs (and only then: the header is trusted as is),
+and keep `sessions/` on persistent storage with mode 0700.
 
 ## Session keys
 
@@ -62,8 +117,9 @@ behalfd session list   -config behalfd.json
 behalfd session revoke -config behalfd.json -name demo-agent   # or -address g1…
 ```
 
-- `create` writes `<sessions.dir>/<name>.json` (0600, never overwritten) before
-  sending the tx, prints the address, limit, expiry and the `signers` entry to
+- `create` writes the key to `<sessions.dir>/<name>.pending/<address>.json`
+  (0600) before sending the tx, renames it to `<sessions.dir>/<name>.json`
+  (never overwritten) once the session is on chain with the expected terms, prints the address, limit, expiry and the `signers` entry to
   add, and never prints the key.
 - **SpendLimit sizing.** Storage deposits count against SpendUsed and are never
   re-credited, so the limit is

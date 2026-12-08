@@ -244,3 +244,134 @@ func TestReadSecretFileRefusesOpenMode(t *testing.T) {
 		t.Fatalf("%q, %v", bz, err)
 	}
 }
+
+// createFor broadcasts master's MsgCreateSession for a prepared key, with
+// edit applied to the msg.
+func createFor(t *testing.T, f *fakeChain, ms chain.Signer, kf *KeyFile, edit func(*auth.MsgCreateSession)) {
+	t.Helper()
+	pub, err := crypto.PubKeyFromBech32(kf.PubKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit, _ := std.ParseCoins(kf.SpendLimit)
+	msg := auth.MsgCreateSession{Creator: ms.Caller(), SessionKey: pub, ExpiresAt: kf.ExpiresAt, AllowPaths: kf.AllowPaths, SpendLimit: limit}
+	if edit != nil {
+		edit(&msg)
+	}
+	if _, _, err := f.Broadcast(context.Background(), ms, chain.TxOpts{}, msg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrepareCommit(t *testing.T) {
+	f := &fakeChain{now: time.Unix(1_800_000_000, 0)}
+	ms := master(t)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "agent.json")
+	req := Request{Name: "agent", ChainID: "dev", Namespace: "g1ns", ExpiresAt: f.now.Add(time.Hour).Unix(), SpendLimit: 1_000_000, Out: out}
+	kf, err := Prepare(context.Background(), f, ms.Caller(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("prepare wrote %s: %v", out, err)
+	}
+	fi, err := os.Stat(PendingPath(out, kf.Address))
+	if err != nil || fi.Mode().Perm() != 0o600 || kf.ExpiresAt != req.ExpiresAt || kf.Master != ms.Caller().String() || len(f.sent) != 0 {
+		t.Fatalf("pending %v %v %+v", fi, err, kf)
+	}
+	addr, _ := crypto.AddressFromBech32(kf.Address)
+	if _, err := Commit(context.Background(), f, out, addr); !errors.Is(err, ErrNotOnChain) {
+		t.Fatalf("commit before the tx: %v", err)
+	}
+	createFor(t, f, ms, kf, nil)
+	got, err := Commit(context.Background(), f, out, addr)
+	if err != nil || got.Address != kf.Address {
+		t.Fatalf("commit: %v %v", got, err)
+	}
+	back, err := ReadKeyFile(out)
+	if err != nil || back.Mnemonic != kf.Mnemonic {
+		t.Fatalf("key file: %v", err)
+	}
+	if _, err := os.Stat(PendingPath(out, kf.Address)); !os.IsNotExist(err) {
+		t.Fatalf("pending left: %v", err)
+	}
+	if _, err := Commit(context.Background(), f, out, addr); !errors.Is(err, ErrNoPending) {
+		t.Fatalf("second commit: %v", err)
+	}
+}
+
+// Review focus #2: a session for the prepared key whose terms differ from
+// the prepared ones never binds the key.
+func TestCommitRefusesOtherTerms(t *testing.T) {
+	for name, edit := range map[string]func(*auth.MsgCreateSession){
+		"allowPaths": func(m *auth.MsgCreateSession) { m.AllowPaths = []string{"vm/exec:gno.land/r/other"} },
+		"anyPath":    func(m *auth.MsgCreateSession) { m.AllowPaths = nil },
+		"expiresAt":  func(m *auth.MsgCreateSession) { m.ExpiresAt++ },
+		"spendLimit": func(m *auth.MsgCreateSession) { m.SpendLimit = std.Coins{std.NewCoin("ugnot", 2_000_000)} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeChain{now: time.Unix(1_800_000_000, 0)}
+			ms := master(t)
+			out := filepath.Join(t.TempDir(), "agent.json")
+			kf, err := Prepare(context.Background(), f, ms.Caller(), Request{Name: "agent", Namespace: "g1ns", TTL: time.Hour, SpendLimit: 1_000_000, Out: out})
+			if err != nil {
+				t.Fatal(err)
+			}
+			createFor(t, f, ms, kf, edit)
+			addr, _ := crypto.AddressFromBech32(kf.Address)
+			if _, err := Commit(context.Background(), f, out, addr); !errors.Is(err, ErrNotOnChain) {
+				t.Fatalf("got %v", err)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("key file written: %v", err)
+			}
+		})
+	}
+}
+
+func TestPrepareRefusesBadTerms(t *testing.T) {
+	f := &fakeChain{now: time.Unix(1_800_000_000, 0)}
+	ms := master(t)
+	out := filepath.Join(t.TempDir(), "agent.json")
+	day := int64(86400)
+	for name, req := range map[string]Request{
+		"both":      {TTL: time.Hour, ExpiresAt: f.now.Unix() + day},
+		"neither":   {},
+		"past":      {ExpiresAt: f.now.Unix()},
+		"tooLong":   {ExpiresAt: f.now.Unix() + 91*day, MaxTTL: 90 * 24 * time.Hour},
+		"ttlLong":   {TTL: 91 * 24 * time.Hour, MaxTTL: 90 * 24 * time.Hour},
+		"noLimit":   {TTL: time.Hour, SpendLimit: -1},
+		"namespace": {TTL: time.Hour, Namespace: "a/b"},
+	} {
+		if req.Namespace == "" {
+			req.Namespace = "g1ns"
+		}
+		if req.SpendLimit == 0 {
+			req.SpendLimit = 1
+		}
+		req.Out = out
+		if _, err := Prepare(context.Background(), f, ms.Caller(), req); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := Prepare(context.Background(), f, ms.Caller(), Request{Namespace: "g1ns", ExpiresAt: f.now.Unix() + 90*day, MaxTTL: 90 * 24 * time.Hour, SpendLimit: 1, Out: out}); err != nil {
+		t.Fatalf("90 days: %v", err)
+	}
+}
+
+func TestCommitRefusesExpiredSession(t *testing.T) {
+	f := &fakeChain{now: time.Unix(1_800_000_000, 0)}
+	ms := master(t)
+	out := filepath.Join(t.TempDir(), "agent.json")
+	kf, err := Prepare(context.Background(), f, ms.Caller(), Request{Name: "agent", Namespace: "g1ns", TTL: time.Hour, SpendLimit: 1, Out: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createFor(t, f, ms, kf, nil)
+	f.now = time.Unix(kf.ExpiresAt, 0)
+	addr, _ := crypto.AddressFromBech32(kf.Address)
+	if _, err := Commit(context.Background(), f, out, addr); !errors.Is(err, ErrNotOnChain) {
+		t.Fatalf("expired session committed: %v", err)
+	}
+}

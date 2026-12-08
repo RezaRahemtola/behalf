@@ -17,6 +17,31 @@ export interface RealmAgent {
   paid: boolean
 }
 
+// BridgeAgent is an agent this bridge runs; bound while it holds an
+// owner's session key.
+export interface BridgeAgent {
+  name: string
+  label: string
+  bound: boolean
+  address?: string
+  master?: string
+  expiresAt?: number
+  maxTtlSeconds?: number // longest key it takes
+}
+
+// PreparedSession is a key the bridge drew for a bridge agent, waiting for
+// the owner's create_session.
+export interface PreparedSession {
+  agent: string
+  master: string
+  address: string
+  pubkey: string
+  any: AnyKey
+  allowPaths: string[]
+  spendLimit: string // <n>ugnot
+  expiresAt: number
+}
+
 export interface AppConfig {
   chainId: string
   rpcPublic: string
@@ -27,6 +52,7 @@ export interface AppConfig {
   gas: Record<GasKey, GasEntry>
   agents?: RealmAgent[]
   sessionSizing?: { storageAuthorize: number; storageApproval: number; authorizeFee: number; marginPct: number }
+  bridgeAgents?: BridgeAgent[]
 }
 
 export interface GrantRef {
@@ -124,9 +150,11 @@ export interface TxRecord {
 
 export class ApiError extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  readonly code: string // the bridge's refusal code, e.g. bound or not_on_chain
+  constructor(status: number, message: string, code = '') {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -158,6 +186,26 @@ async function get<T>(f: Fetch, path: string): Promise<T | null> {
   return body as T
 }
 
+async function post<T>(f: Fetch, path: string, body: unknown): Promise<T> {
+  const r = await f(path, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+  })
+  let out: unknown = null
+  try {
+    out = await r.json()
+  } catch {
+    // non-JSON error page
+  }
+  if (!r.ok) {
+    const e = out as { error?: string; code?: string } | null
+    throw new ApiError(r.status, e?.error ?? r.statusText, e?.code ?? '')
+  }
+  return out as T
+}
+
 async function must<T>(p: Promise<T | null>, what: string): Promise<T> {
   const v = await p
   if (v === null) throw new ApiError(404, what + ' not found')
@@ -176,6 +224,9 @@ export function createApi(f: Fetch = (...a) => fetch(...a)) {
     receipt: (key: string) => get<Receipt>(f, '/api/holds/' + key.split('/').map(q).join('/') + '/receipt'),
     task: (id: string) => get<TaskStatus>(f, '/api/tasks/' + q(id)),
     tx: (hash: string) => get<TxRecord>(f, '/api/txs?hash=' + q(hash)),
+    prepareSession: (agent: string, master: string, expiresAt: number, replaces?: string) =>
+      post<PreparedSession>(f, '/api/sessions/prepare', replaces ? { agent, master, expiresAt, replaces } : { agent, master, expiresAt }),
+    commitSession: (agent: string, address: string) => post<BridgeAgent>(f, '/api/sessions/commit', { agent, address }),
     sessions: (account: string) => must(get<{ account: string; sessions: SessionInfo[] }>(f, '/api/sessions?account=' + q(account)), 'sessions'),
   }
 }

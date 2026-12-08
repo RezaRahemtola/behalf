@@ -24,3 +24,6 @@ clients/ap2/verifier-state.json*
 # Vite build output of web/ (make web); only the placeholder is tracked.
 bridge/internal/web/appdist/*
 !bridge/internal/web/appdist/.gitkeep
+
+# compiled behalfd binary
+bridge/behalfd

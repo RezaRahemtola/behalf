@@ -24,6 +24,8 @@ import {
 } from '../lib/grantForm'
 import { shortAddress } from '../lib/address'
 import { findNewGrant, grantIds } from '../lib/grants'
+import { bridgeError, bridgeKey, commitBridge, stale, type BridgeKey } from '../lib/bridge'
+import type { BridgeAgent } from '../lib/api'
 import { addSession, openGrant } from '../lib/owner'
 import { DEFAULT_PAYMENTS, sessionLimitGnot, storagePerPayment } from '../lib/sizing'
 import { clearPending, savePending } from '../lib/pending'
@@ -68,7 +70,7 @@ function Stepper({ step }: { step: number }) {
 }
 
 function Wizard() {
-  const { address, cfg, wallet } = useWallet()
+  const { address, cfg, wallet, api } = useWallet()
   // The owner is pinned when the wizard starts: an Adena account switch
   // never changes who signs or who the default approver is.
   const [owner, setOwner] = useState(address!)
@@ -79,6 +81,11 @@ function Wizard() {
   const [shown, setShown] = useState<boolean[]>([false, false])
   const sentRef = useRef(false)
   const switched = address !== null && address !== owner
+  const [bridge, setBridge] = useState<BridgeKey | null>(null)
+  const [bridgeBusy, setBridgeBusy] = useState(false)
+  const [bridgeErr, setBridgeErr] = useState('')
+  const key = form.agentKind === 'bridge' && bridge && bridge.agent === form.bridgeAgent ? bridge : null
+  const bridgeTtl = cfg?.bridgeAgents?.find((a) => a.name === form.bridgeAgent)?.maxTtlSeconds
 
   useEffect(() => {
     if (!wallet) return
@@ -92,9 +99,11 @@ function Wizard() {
     setForm(newGrantForm(new Date(), sessionLimitGnot(cfg)))
     setDepositLinked(true)
     setShown([false, false])
+    setBridge(null)
+    setBridgeErr('')
     setStep(0)
   }
-  const checked = useMemo(() => checkGrant(form, me), [form, me])
+  const checked = useMemo(() => checkGrant(form, me, undefined, key, bridgeTtl), [form, me, key, bridgeTtl])
   const labels: Labels = { me, agents: cfg?.agents }
 
   const set = <K extends keyof GrantForm>(k: K, v: GrantForm[K]) =>
@@ -108,12 +117,39 @@ function Wizard() {
   const stepErrors = (i: number) => STEP_FIELDS[i]!.filter((k) => checked.errors[k])
   const err = (k: FieldName) => (shown[step] ? checked.errors[k] : undefined)
 
-  const next = () => {
+  // drawKey has the bridge draw the agent's key for this owner.
+  const drawKey = async (): Promise<boolean> => {
+    setBridgeErr('')
+    setBridgeBusy(true)
+    try {
+      const k = await bridgeKey(api, cfg!, form.bridgeAgent, owner, undefined, bridge)
+      setBridge(k)
+      const errs = STEP_FIELDS[1]!.filter((f) => checkGrant(form, me, undefined, k, bridgeTtl).errors[f])
+      if (errs.length > 0) {
+        showErrors(1, errs)
+        return false
+      }
+      return true
+    } catch (e) {
+      setBridgeErr(bridgeError(e, owner))
+      return false
+    } finally {
+      setBridgeBusy(false)
+    }
+  }
+
+  const showErrors = (i: number, errs: FieldName[]) => {
+    setShown((s) => s.map((v, j) => (j === i ? true : v)))
+    document.querySelector<HTMLElement>(`[data-field="${errs[0]}"] input, [data-field="${errs[0]}"] textarea`)?.focus()
+  }
+
+  const next = async () => {
     if (stepErrors(step).length > 0) {
-      setShown((s) => s.map((v, i) => (i === step ? true : v)))
-      const first = stepErrors(step)[0]
-      document.querySelector<HTMLElement>(`[data-field="${first}"] input, [data-field="${first}"] textarea`)?.focus()
+      showErrors(step, stepErrors(step))
       return
+    }
+    if (step === 1 && form.agentKind === 'bridge' && (!key || stale(key))) {
+      if (!(await drawKey())) return
     }
     setStep(step + 1)
     window.scrollTo?.({ top: 0 })
@@ -135,7 +171,7 @@ function Wizard() {
           </Banner>
         </div>
       )}
-      {step === 0 && <AgentStep form={form} set={set} err={err} checked={checked} />}
+      {step === 0 && <AgentStep form={form} set={set} err={err} checked={checked} owner={owner} />}
       {step === 1 && (
         <LimitsStep
           form={form}
@@ -148,7 +184,25 @@ function Wizard() {
           setDepositLinked={setDepositLinked}
         />
       )}
-      {step === 2 && <ReviewStep checked={checked} labels={labels} owner={owner} switched={switched} onSent={() => (sentRef.current = true)} onBack={() => setStep(1)} />}
+      {step === 2 && (
+        <ReviewStep
+          checked={checked}
+          labels={labels}
+          owner={owner}
+          switched={switched}
+          bridge={key}
+          onRedraw={drawKey}
+          onSent={() => (sentRef.current = true)}
+          onBack={() => setStep(1)}
+        />
+      )}
+      {bridgeErr && step >= 1 && (
+        <div className="mt-6">
+          <Banner tone="danger" title="The bridge agent can’t take this grant.">
+            {bridgeErr}
+          </Banner>
+        </div>
+      )}
       {step < 2 && (
         <div className="mt-8 flex items-center justify-between gap-3">
           {step > 0 ? (
@@ -164,7 +218,8 @@ function Wizard() {
                 Fix the highlighted fields.
               </span>
             )}
-            <Button onClick={next} disabled={switched}>
+            <Button onClick={() => void next()} disabled={switched || bridgeBusy}>
+              {bridgeBusy && <Spinner />}
               {step === 0 ? 'Next: limits' : 'Review'}
             </Button>
           </div>
@@ -223,14 +278,25 @@ function Choice({
   )
 }
 
-function AgentStep({ form, set, err, checked }: { form: GrantForm; set: Setter; err: ErrFn; checked: CheckedGrant }) {
+function AgentStep({ form, set, err, checked, owner }: { form: GrantForm; set: Setter; err: ErrFn; checked: CheckedGrant; owner: string }) {
   const { cfg } = useWallet()
+  const bridgeAgents = cfg?.bridgeAgents ?? []
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-3 text-lg font-semibold">Who is the agent?</legend>
-        <Choice value="bridge" current={form.agentKind} onPick={(v) => set('agentKind', v)} title="Bridge agent" disabled badge="Soon">
-          An agent run by this Behalf bridge. It gets a fresh key that only you can authorize.
+        <Choice
+          value="bridge"
+          current={form.agentKind}
+          onPick={(v) => {
+            set('agentKind', v)
+            if (form.bridgeAgent === '' && bridgeAgents.length > 0) set('bridgeAgent', bridgeAgents[0]!.name)
+          }}
+          title="Bridge agent"
+          disabled={bridgeAgents.length === 0}
+          badge={bridgeAgents.length === 0 ? 'None here' : undefined}
+        >
+          An agent this Behalf bridge runs. It gets a fresh key that only you authorize, and works for you until you revoke it.
         </Choice>
         <Choice value="session" current={form.agentKind} onPick={(v) => set('agentKind', v)} title="My own agent">
           Paste your agent’s public key. Behalf turns it into a session key on your account, limited to Behalf realms and a spend allowance you set.
@@ -292,10 +358,41 @@ function AgentStep({ form, set, err, checked }: { form: GrantForm; set: Setter; 
             </Field>
           </div>
         )}
-        {form.agentKind === 'bridge' && <p className="text-sm text-muted">Bridge agents arrive in a later version.</p>}
+        {form.agentKind === 'bridge' && (
+          <fieldset className="flex flex-col gap-2" data-field="agent">
+            <legend className="mb-1 text-sm font-medium">Which agent</legend>
+            {bridgeAgents.map((a) => (
+              <label key={a.name} className="flex items-start gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="bridgeAgent"
+                  checked={form.bridgeAgent === a.name}
+                  onChange={() => set('bridgeAgent', a.name)}
+                  className="mt-1 accent-[var(--accent)]"
+                />
+                <span className="flex flex-col">
+                  <span className="font-medium">{a.label}</span>
+                  <span className="text-xs text-muted">{bridgeStatus(a, owner)}</span>
+                </span>
+              </label>
+            ))}
+            {err('agent') && <p className="text-xs text-danger">{err('agent')}</p>}
+            <p className="text-xs text-muted">
+              Its key is a session key on your account, limited to Behalf realms and an allowance for network fees and storage. Grant payments come from the
+              deposit.
+            </p>
+          </fieldset>
+        )}
       </Card>
     </div>
   )
+}
+
+function bridgeStatus(a: BridgeAgent, owner: string): string {
+  const until = a.expiresAt ? ' until ' + formatDate(a.expiresAt) : ''
+  if (!a.bound || (a.expiresAt && a.expiresAt * 1000 <= Date.now())) return 'Free: it gets a fresh key for this grant.'
+  if (a.master === owner) return 'Already works for you' + until + ': this grant reuses its key.'
+  return `Works for ${shortAddress(a.master ?? '')}${until}, unless they revoked its key.`
 }
 
 function Section({ title, children, hint }: { title: string; hint?: string; children: ReactNode }) {
@@ -331,6 +428,7 @@ function LimitsStep({
 }) {
   const { cfg } = useWallet()
   const agents = cfg?.agents ?? []
+  const bridgeTtl = cfg?.bridgeAgents?.find((a) => a.name === form.bridgeAgent)?.maxTtlSeconds
   const [otherApprover, setOtherApprover] = useState(form.approver !== '')
   const realmPayees = form.payees.filter((p) => p.startsWith('gno.land/r/'))
 
@@ -454,9 +552,19 @@ function LimitsStep({
         <Section title="Duration and sub-agents">
           <div className="grid gap-4 sm:grid-cols-2">
             <div data-field="expiry">
-              <Field label="Ends on" hint="The grant and the agent’s key stop working after this day." error={err('expiry')}>
-                {(p) => <TextInput {...p} type="date" value={form.expiry} onChange={(e) => set('expiry', e.target.value)} />}
-              </Field>
+              {form.agentKind === 'bridge' ? (
+                <div className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-medium">Ends</span>
+                  <p className="text-muted">
+                    With the agent’s key: bridge agents work for at most {Math.round((bridgeTtl ?? 86400) / 3600)} hours, then the grant ends too.
+                  </p>
+                  {err('expiry') && <p className="text-xs text-danger">{err('expiry')}</p>}
+                </div>
+              ) : (
+                <Field label="Ends on" hint="The grant and the agent’s key stop working after this day." error={err('expiry')}>
+                  {(p) => <TextInput {...p} type="date" value={form.expiry} onChange={(e) => set('expiry', e.target.value)} />}
+                </Field>
+              )}
             </div>
             <div data-field="subMax">
               <Field label="Sub-delegation cap" hint="How much the agent may pass on to other agents. 0 = none." error={err('subMax')}>
@@ -527,7 +635,7 @@ function LimitsStep({
 }
 
 type Mode = 'together' | 'split'
-type Landing = 'idle' | 'confirming' | 'lost' | 'checking' | 'offerSplit'
+type Landing = 'idle' | 'confirming' | 'lost' | 'checking' | 'offerSplit' | 'noSplit' | 'redrawn'
 
 const POLL_MS = 1500
 
@@ -536,6 +644,8 @@ function ReviewStep({
   labels,
   owner,
   switched,
+  bridge,
+  onRedraw,
   onSent,
   onBack,
 }: {
@@ -543,6 +653,8 @@ function ReviewStep({
   labels: Labels
   owner: string
   switched: boolean
+  bridge: BridgeKey | null
+  onRedraw: () => Promise<boolean>
   onSent: () => void
   onBack: () => void
 }) {
@@ -562,7 +674,19 @@ function ReviewStep({
   const agent = checked.agent!
   const rules = checked.rules!
   const isSession = agent.keyType === 'session'
-  const withSession = isSession && mode === 'together'
+  const withSession = isSession && mode === 'together' && !bridge?.reuse
+  const [bind, setBind] = useState<{ phase: 'idle' | 'binding' | 'bound' | 'failed'; msg?: string }>({ phase: 'idle' })
+  // bindAgent asks the bridge to take the key once its session is on chain.
+  const bindAgent = async () => {
+    if (!bridge || bridge.reuse) return
+    setBind({ phase: 'binding' })
+    try {
+      await commitBridge(api, bridge.agent, bridge.address)
+      if (live.current) setBind({ phase: 'bound' })
+    } catch (e) {
+      if (live.current) setBind({ phase: 'failed', msg: bridgeError(e, owner) })
+    }
+  }
   const gasKeys: GasKey[] = withSession ? ['OpenGrant', 'CreateSession'] : ['OpenGrant']
   const fee = gasKeys.reduce((s, k) => s + BigInt(cfg?.gas[k]?.fee ?? 0), 0n)
 
@@ -570,8 +694,12 @@ function ReviewStep({
     if (!live.current) return
     setLanded(id)
     if (isSession && !withSession && agent.any) {
-      savePending(id, { key: agent.any, address: agent.address, expires: checked.expires, limit: checked.sessionLimit.toString() })
+      savePending(id, {
+        key: agent.any, address: agent.address, expires: checked.expires, limit: checked.sessionLimit.toString(),
+        ...(bridge ? { bridgeAgent: bridge.agent } : {}),
+      })
     }
+    if (withSession && bridge) void bindAgent()
   }
 
   // pollFor looks for the grant this tx opened, for at most ms.
@@ -592,6 +720,12 @@ function ReviewStep({
 
   const sign = async () => {
     setSnapError(false)
+    if (bridge && stale(bridge)) {
+      // An old waiting key may be gone from the bridge: sign a fresh one.
+      if (await onRedraw()) setLanding('redrawn')
+      return
+    }
+    if (landing === 'redrawn' || landing === 'noSplit') setLanding('idle')
     let known: Set<string>
     try {
       known = await grantIds(api, owner)
@@ -616,14 +750,14 @@ function ReviewStep({
       setLanding('checking')
       const id = await pollFor(known, 3_000)
       if (id) land(id)
-      else if (live.current) setLanding('offerSplit')
+      else if (live.current) setLanding(bridge ? 'noSplit' : 'offerSplit')
     }
   }
 
   const sent = landed !== null || landing === 'confirming' || landing === 'lost' || tx.state.phase === 'ok' || (tx.state.phase === 'refused' && tx.state.sent)
   // A refused-but-sent tx without a grant id is found by polling.
   const unverified = tx.state.phase === 'refused' && tx.state.sent && !tx.state.id
-  const needsSecond = landed && isSession && mode === 'split'
+  const needsSecond = landed && isSession && mode === 'split' && !bridge?.reuse
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -646,7 +780,14 @@ function ReviewStep({
             <dd className="mt-0.5">{checked.approver === owner ? 'You' : <Address value={checked.approver} />}</dd>
           </div>
         </dl>
-        {isSession && (
+        {bridge && (
+          <Banner tone="info" title={`${bridge.label}’s key`}>
+            {bridge.reuse
+              ? `This grant reuses the key ${bridge.label} already holds for you (until ${formatDate(bridge.expiresAt)}). Nothing else is signed for it.`
+              : `This transaction also registers the key the bridge drew for ${bridge.label} as a session key on your account: it can call Behalf realms (gno.land/r/${shortAddress(cfg?.namespace ?? '')}/…) until ${formatDate(checked.expires)} and spend up to ${toGnot(checked.sessionLimit)} GNOT of your balance. That covers fees + storage, not payments (those come from the grant). The secret half never leaves the bridge; revoke the key any time on the Sessions page.`}
+          </Banner>
+        )}
+        {isSession && !bridge && (
           <Banner tone="info" title="The agent’s session key">
             A key on your account that can call Behalf realms (gno.land/r/{shortAddress(cfg?.namespace ?? '')}/…, including its agents) until{' '}
             {formatDate(checked.expires)}. It may spend up to {toGnot(checked.sessionLimit)} GNOT of your balance itself: network fees, storage
@@ -701,6 +842,16 @@ function ReviewStep({
               It will appear in <Link to="/grants" className="underline">your grants</Link> once the chain confirms it. Don’t sign again.
             </Banner>
           )}
+          {landing === 'redrawn' && (
+            <Banner tone="info" title="The agent got a fresh key.">
+              The one drawn earlier was over 10 minutes old, so the bridge drew a new one. Check the agent address and sign again.
+            </Banner>
+          )}
+          {landing === 'noSplit' && (
+            <Banner tone="danger" title="Adena couldn’t sign the grant and the agent’s key together.">
+              A bridge agent needs both in one transaction, so nothing was sent. Try again, or update Adena.
+            </Banner>
+          )}
           {landing === 'offerSplit' && (
             <Banner tone="warn" title="Adena couldn’t sign both steps at once.">
               <p>Open the grant first, then give the agent its key in a second signature.</p>
@@ -718,14 +869,44 @@ function ReviewStep({
             </Banner>
           )}
         </Card>
-        {needsSecond && <FinishSetupStep id={landed} checked={checked} owner={owner} switched={switched} />}
+        {needsSecond && <FinishSetupStep id={landed} checked={checked} owner={owner} switched={switched} onDone={() => void bindAgent()} />}
+        {bridge && !bridge.reuse && bind.phase !== 'idle' && (
+          <BindStatus label={bridge.label} state={bind} retry={() => void bindAgent()} />
+        )}
         {landed && <Opened id={landed} expected={checked.stored} owner={owner} />}
       </aside>
     </div>
   )
 }
 
-function FinishSetupStep({ id, checked, owner, switched }: { id: string; checked: CheckedGrant; owner: string; switched: boolean }) {
+function BindStatus({ label, state, retry }: { label: string; state: { phase: string; msg?: string }; retry: () => void }) {
+  if (state.phase === 'binding') {
+    return <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Handing the key to {label}…</span>} />
+  }
+  if (state.phase === 'bound') return <Banner tone="ok" title={`${label} is live with its new key.`} />
+  return (
+    <Banner tone="warn" title={`${label} hasn’t taken its key yet.`}>
+      <p>{state.msg}</p>
+      <Button variant="secondary" className="mt-2" onClick={retry}>
+        Try again
+      </Button>
+    </Banner>
+  )
+}
+
+function FinishSetupStep({
+  id,
+  checked,
+  owner,
+  switched,
+  onDone,
+}: {
+  id: string
+  checked: CheckedGrant
+  owner: string
+  switched: boolean
+  onDone: () => void
+}) {
   const second = useTx(owner)
   const agent = checked.agent!
   return (
@@ -738,7 +919,10 @@ function FinishSetupStep({ id, checked, owner, switched }: { id: string; checked
           state={second.state}
           onClick={async () => {
             const s = await second.run((c) => addSession(c, agent.any!, agent.address, checked.expires, checked.sessionLimit))
-            if (s.phase === 'ok') clearPending(id)
+            if (s.phase === 'ok') {
+              clearPending(id)
+              onDone()
+            }
           }}
         >
           Create session key in Adena

@@ -5,8 +5,9 @@
 # usage: demo.sh up|down|adk|approval|x402-approval|e2e
 #   up        start behalfd (names, inference, approvals agents; /a/ pages; the
 #             paid inference service at /pay/inference, answering with a local
-#             fake LLM unless BEHALF_LLM_BASE_URL is set) for one client,
-#             signing with dev-seed's agent session key
+#             fake LLM unless BEHALF_LLM_BASE_URL is set; the web app at
+#             /app/) for demo-agent, signing with dev-seed's agent session
+#             key, and app-agent, a bridge agent an owner binds in the app
 #   adk       verify-card, then the ADK agent: names lookup, inference hire,
 #             paid over x402 by an x402-payer session key (behalfd session
 #             create) from its own grant: hold, answer, receipt, capture
@@ -70,10 +71,12 @@ trap on_exit EXIT
 trap 'exit 130' INT TERM
 addr() { "$BIN/gnokey" list -home "$KB" | grep "\. $1 (local)" | sed -E 's/.*addr: (g1[a-z0-9]+).*/\1/'; }
 
+# token [NAME]: the bearer token of a client (one file per name).
 token() {
+	local f="$DIR/${1:-token}"
 	mkdir -p "$DIR"
-	[ -s "$DIR/token" ] || (umask 077 && printf 'demo-%s' "$(openssl rand -hex 16)" >"$DIR/token")
-	cat "$DIR/token"
+	[ -s "$f" ] || (umask 077 && printf 'demo-%s' "$(openssl rand -hex 16)" >"$f")
+	cat "$f"
 }
 
 # running [NAME [BIN]]: the recorded pid runs BIN (a reused pid does not count).
@@ -117,16 +120,20 @@ up() {
   "pollInterval": "1s",
   "signers": {
     "agent": {"mnemonicFile": "$KB/agent.mnemonic", "master": "$NS"},
-    "operator": {"mnemonicFile": "$KB/test1.mnemonic"}
+    "operator": {"mnemonicFile": "$KB/test1.mnemonic"},
+    "app-agent": {"sessionFile": "sessions/app-agent.json", "managed": true}
   },
   "sessions": {"master": "operator"},
-  "clients": [{"name": "demo-agent", "tokenEnv": "BEHALF_TOKEN", "signer": "agent"}],
+  "clients": [
+    {"name": "demo-agent", "tokenEnv": "BEHALF_TOKEN", "signer": "agent"},
+    {"name": "app-agent", "label": "Behalf demo agent", "tokenEnv": "BEHALF_APP_AGENT_TOKEN", "signer": "app-agent"}
+  ],
   "agents": [
     {"name": "names", "realm": "$NAMES", "kind": "realm"},
     {"name": "inference", "realm": "$INFER", "kind": "realm", "paid": true},
     {"name": "approvals", "realm": "$BEHALF", "kind": "approvals"}
   ],
-  "web": {"gnoweb": "http://$WEB"},
+  "web": {"gnoweb": "http://$WEB", "app": {"enabled": true, "rpcPublic": "http://$RPC"}},
   "inference": {
     "operator": "operator",
     "facilitator": "http://$FACILITATOR",
@@ -136,7 +143,7 @@ up() {
 }
 EOF
 	log "behalfd on $BRIDGE (log: $DIR/behalfd.log)"
-	BEHALF_TOKEN=$(token) nohup "$BIN/behalfd" serve -config "$DIR/behalfd.json" >"$DIR/behalfd.log" 2>&1 </dev/null &
+	BEHALF_TOKEN=$(token) BEHALF_APP_AGENT_TOKEN=$(token app-agent.token) nohup "$BIN/behalfd" serve -config "$DIR/behalfd.json" >"$DIR/behalfd.log" 2>&1 </dev/null &
 	echo $! >"$DIR/behalfd.pid"
 	for _ in $(seq 1 120); do
 		curl -sf "$BRIDGE/agents/names/.well-known/agent-card.json" >/dev/null && return 0

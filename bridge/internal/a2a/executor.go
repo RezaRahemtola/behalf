@@ -69,7 +69,7 @@ func signer(ctx context.Context) (chain.Signer, error) {
 	if c == nil {
 		return chain.Signer{}, sdk.ErrUnauthenticated
 	}
-	return c.cfg.Signer, nil
+	return c.cs.signer(c)
 }
 
 // fetch reads a task from the chain.

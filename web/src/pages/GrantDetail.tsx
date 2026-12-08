@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import { Bar } from '../components/Bar'
+import { SessionList } from '../components/SessionList'
 import { Address } from '../components/Copy'
 import { Dialog } from '../components/Dialog'
 import { Field, GnotInput, TextInput, inputClass, selectClass } from '../components/forms'
@@ -17,6 +18,7 @@ import { countNodes, grantStatus, loadTree, otherGrantsOfAgent, statusLabel, sta
 import { sessionLimitGnot } from '../lib/sizing'
 import { addSession, bindAP2, delegate, reclaim, revoke, withdraw } from '../lib/owner'
 import { clearPending, loadPending } from '../lib/pending'
+import { bridgeError, commitBridge } from '../lib/bridge'
 import { parsePubKey } from '../lib/pubkey'
 import type { Period } from '../lib/rules'
 import { toGnot, toUgnot } from '../lib/units'
@@ -199,7 +201,12 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
               <Row label="Approver">{g.approver === address ? 'You' : <Address value={g.approver} />}</Row>
               <Row label="Ends">{g.expires > 0 ? formatDate(g.expires) : 'No end date'}</Row>
             </dl>
-            {g.keyType === 'session' && <SessionBox session={sessions.filter((s) => s.address === g.agent)} />}
+            {g.keyType === 'session' &&
+              (sessionsReady ? (
+                <SessionList sessions={sessions.filter((s) => s.address === g.agent)} onChange={reload} canRevoke={isOwner} />
+              ) : (
+                <p className="text-muted">Reading your session keys…</p>
+              ))}
           </Card>
           <Actions data={data} isOwner={isOwner} session={session} sessionsReady={sessionsReady} reload={reload} />
         </div>
@@ -225,45 +232,6 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: str
         {toGnot(value)} <span className="text-xs font-normal text-muted">GNOT</span>
       </dd>
     </div>
-  )
-}
-
-// allowedRealms names a session's allow paths in words.
-function allowedRealms(paths: string[]): string {
-  return paths
-    .map((p) => {
-      const m = /^vm\/exec:gno\.land\/r\/(g1[0-9a-z]+)(\/.*)?$/.exec(p)
-      return m ? `Behalf realms (gno.land/r/${shortAddress(m[1]!)}${m[2] ?? ''}/…)` : p
-    })
-    .join(', ')
-}
-
-function SessionBox({ session }: { session: SessionInfo[] }) {
-  if (session.length === 0) return <p className="text-muted">No session key of yours for this agent.</p>
-  return (
-    <ul className="flex flex-col gap-3">
-      {session.map((s) => {
-        const limit = BigInt(/^(\d+)ugnot$/.exec(s.spendLimit)?.[1] ?? '0')
-        const used = BigInt(/^(\d+)ugnot$/.exec(s.spendUsed)?.[1] ?? '0')
-        return (
-          <li key={s.address} className="flex flex-col gap-2 rounded-lg border border-border p-3">
-            <div className="flex items-center justify-between">
-              <span className="font-medium">Session key</span>
-              <Badge tone={s.expired ? 'warn' : 'ok'}>{s.expired ? 'Expired' : 'Live'}</Badge>
-            </div>
-            {limit > 0n && <Bar label="Fees & deposits used" used={used} limit={limit} />}
-            {!s.expired && limit > 0n && used * 10n > limit * 8n && (
-              <p className="text-xs text-warn" role="alert">
-                Over 80% used: once it runs out, the agent can’t act. Give it a new key with a higher allowance.
-              </p>
-            )}
-            <p className="text-xs text-muted">
-              {s.expired ? 'Expired' : 'Expires'} {formatDate(s.expiresAt)} · can call {allowedRealms(s.allowPaths)}
-            </p>
-          </li>
-        )
-      })}
-    </ul>
   )
 }
 
@@ -372,8 +340,11 @@ function Holds({ holds, labels, onChange }: { holds: HoldEntry[]; labels: Labels
 }
 
 function FinishSetup({ grant, expired, onDone }: { grant: Grant; expired?: SessionInfo; onDone: () => void }) {
-  const { cfg } = useWallet()
+  const { cfg, api } = useWallet()
+  const [binding, setBinding] = useState('')
   const pending = loadPending(String(grant.id))
+  // A bridge agent's key terms are the bridge's: shown, not edited.
+  const fromBridge = pending?.bridgeAgent
   const [key, setKey] = useState('')
   const [limit, setLimit] = useState(pending ? toGnot(pending.limit) : sessionLimitGnot(cfg))
   const tx = useTx()
@@ -390,9 +361,21 @@ function FinishSetup({ grant, expired, onDone }: { grant: Grant; expired?: Sessi
       }
     }
   }
-  const lim = toUgnot(limit)
+  const lim = fromBridge ? BigInt(pending!.limit) : toUgnot(limit)
   const now = useNow()
   const expires = pending?.expires ?? Math.min(grant.expires || now + 30 * 86400, now + 90 * 86400 - 60)
+  const bind = async () => {
+    setBinding('binding')
+    try {
+      await commitBridge(api, fromBridge!, grant.agent)
+    } catch (e) {
+      setBinding(bridgeError(e, grant.owner))
+      return
+    }
+    setBinding('bound')
+    clearPending(String(grant.id))
+    onDone()
+  }
   return (
     <Card className="flex flex-col gap-3 border-accent/50">
       <h2 className="font-semibold">Finish setup</h2>
@@ -406,29 +389,57 @@ function FinishSetup({ grant, expired, onDone }: { grant: Grant; expired?: Sessi
           {(p) => <textarea {...p} rows={2} value={key} onChange={(e) => setKey(e.target.value)} className={inputClass + ' font-mono text-xs'} spellCheck={false} />}
         </Field>
       )}
-      <Field
-        label="Key spend allowance"
-        hint="Network fees, storage deposits and anything the key sends directly, from your balance."
-        error={lim === null || lim === 0n ? 'Enter an amount above 0.' : undefined}
-      >
-        {(p) => <GnotInput {...p} value={limit} onChange={(e) => setLimit(e.target.value)} />}
-      </Field>
-      <div>
-        <SignButton
-          state={tx.state}
-          disabled={!any || !lim || lim === 0n}
-          onClick={async () => {
-            const s = await tx.run((c) => addSession(c, any!, grant.agent, expires, lim!, expired?.pubKey ?? undefined))
-            if (s.phase === 'ok') {
-              clearPending(String(grant.id))
-              onDone()
-            }
-          }}
+      {fromBridge ? (
+        <dl className="flex flex-col gap-1 text-sm">
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">Key spend allowance</dt>
+            <dd className="tabular-nums">{toGnot(lim!)} GNOT</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">Key ends</dt>
+            <dd>{formatDateTime(expires)}</dd>
+          </div>
+          <p className="text-xs text-muted">Set by the bridge for its agent: fees + storage, not payments.</p>
+        </dl>
+      ) : (
+        <Field
+          label="Key spend allowance"
+          hint="Network fees, storage deposits and anything the key sends directly, from your balance."
+          error={lim === null || lim === 0n ? 'Enter an amount above 0.' : undefined}
         >
-          {expired ? 'Replace session key in Adena' : 'Create session key in Adena'}
-        </SignButton>
-      </div>
-      <TxStatus state={tx.state} success="The agent’s key is live." />
+          {(p) => <GnotInput {...p} value={limit} onChange={(e) => setLimit(e.target.value)} />}
+        </Field>
+      )}
+      {tx.state.phase !== 'ok' && (
+        <div>
+          <SignButton
+            state={tx.state}
+            disabled={!any || !lim || lim === 0n}
+            onClick={async () => {
+              const s = await tx.run((c) => addSession(c, any!, grant.agent, expires, lim!, expired?.pubKey ?? undefined))
+              if (s.phase !== 'ok') return
+              if (fromBridge) await bind()
+              else {
+                clearPending(String(grant.id))
+                onDone()
+              }
+            }}
+          >
+            {expired ? 'Replace session key in Adena' : 'Create session key in Adena'}
+          </SignButton>
+        </div>
+      )}
+      <TxStatus state={tx.state} success={fromBridge ? 'The key is on chain.' : 'The agent’s key is live.'} />
+      {binding === 'binding' && <Banner tone="info" title="Handing the key to the bridge agent…" />}
+      {binding === 'bound' && <Banner tone="ok" title="The bridge agent is live with its key." />}
+      {binding !== '' && binding !== 'binding' && binding !== 'bound' && (
+        <Banner tone="warn" title="The bridge agent hasn’t taken its key yet.">
+          <p>{binding}</p>
+          <Button variant="secondary" className="mt-2" onClick={() => void bind()}>
+            Try again
+          </Button>
+        </Banner>
+      )}
     </Card>
   )
 }

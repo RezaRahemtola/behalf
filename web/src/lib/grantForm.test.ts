@@ -50,7 +50,7 @@ describe('checkGrant', () => {
       [{ recurrence: '0' }, 'recurrence', /whole number/],
       [{ charge: [PAYEE] }, 'charge', /Only realms can pull/],
       [{ agentKind: 'account', agentAddress: 'g1xyz' }, 'agentAddress', /valid g1/],
-      [{ agentKind: 'bridge' }, 'agent', /not available/],
+      [{ agentKind: 'bridge' }, 'agent', /Pick a bridge agent/],
     ]
     for (const [over, field, re] of cases) {
       const c = checkGrant(form(over), OWNER, NOW)

@@ -273,7 +273,7 @@ func TestInferenceConfig(t *testing.T) {
 		t.Fatalf("%+v", ic)
 	}
 	t.Setenv("T", "a-token-of-16-chars")
-	sc, err := c.serverConfig()
+	sc, err := c.serverConfig(nil)
 	if err != nil || sc.Agents[0].PayURL != "http://127.0.0.1:1/pay/inference" || sc.Agents[1].PayURL != "" ||
 		sc.Agents[0].MPPURL != "http://127.0.0.1:1/mpp/inference" || sc.Agents[1].MPPURL != "" ||
 		sc.Agents[0].ReceiptKey == "" || !strings.Contains(out.String(), sc.Agents[0].ReceiptKey) || sc.Agents[1].ReceiptKey != "" {
@@ -339,5 +339,83 @@ func TestWarnLocalRPC(t *testing.T) {
 		if got := strings.Contains(b.String(), "rpcPublic"); got != tc.warn {
 			t.Errorf("%s vs %s: warned %v", tc.rpc, tc.base, got)
 		}
+	}
+}
+
+// gnodev's test1, public.
+const test1Mnemonic = "source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
+
+func TestManagedSignerConfig(t *testing.T) {
+	const ns = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+	cfg := func(signers, clients, extra string) string {
+		return `{"listen":"127.0.0.1:1","rpc":"r","chainId":"dev","escrow":"gno.land/r/` + ns + `/behalf/v0","agents":[{"name":"a","realm":"gno.land/r/x/a"}],
+			"signers":{` + signers + `},"clients":[` + clients + `]` + extra + `}`
+	}
+	const m = `"bot":{"sessionFile":"sessions/bot.json","managed":true}`
+	const c1 = `{"name":"bot","label":"Demo bot","signer":"bot","tokenEnv":"T"}`
+	for name, bad := range map[string]string{
+		"noFile":   cfg(`"bot":{"mnemonicFile":"m","managed":true}`, c1, ""),
+		"shared":   cfg(m, c1+`,{"name":"bot2","signer":"bot","tokenEnv":"U"}`, ""),
+		"master":   cfg(m+`,"k":{"mnemonicFile":"m"}`, c1, `,"sessions":{"master":"bot"}`),
+		"reclaim":  cfg(m, c1, `,"reclaim":{"signer":"bot"}`),
+		"badName":  cfg(m, `{"name":"bot one","signer":"bot","tokenEnv":"T"}`, ""),
+		"noNsHere": strings.Replace(cfg(m, c1, ""), "gno.land/r/"+ns+"/behalf/v0", "gno.land/r/x/behalf/v0", 1),
+	} {
+		if _, err := loadConfig(writeConfig(t, bad)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	p := writeConfig(t, cfg(m+`,"k":{"mnemonicFile":"m"}`, c1+`,{"name":"c","signer":"k","tokenEnv":"U"}`, ""))
+	c, err := loadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(filepath.Dir(p), "m"), []byte(test1Mnemonic), 0o600)
+	t.Setenv("T", "a-token-of-16-chars")
+	t.Setenv("U", "another-token-of-16")
+	if limit, err := c.managedSpend(); err != nil || limit != (10*470_000+2*510_000+20*300_000)*120/100 {
+		t.Fatalf("spend %d %v", limit, err)
+	}
+	mgr, err := c.sessionManager(nil, nil, slog.Default())
+	if err != nil || mgr == nil {
+		t.Fatal(err)
+	}
+	if ag := mgr.Agents(); len(ag) != 1 || ag[0].Name != "bot" || ag[0].Label != "Demo bot" || ag[0].Bound {
+		t.Fatalf("%+v", ag)
+	}
+	sc, err := c.serverConfig(mgr)
+	if err != nil || len(sc.Clients) != 2 || !sc.Clients[0].Managed || !sc.Clients[0].Signer.Key().IsZero() || sc.Clients[1].Managed {
+		t.Fatalf("%+v %v", sc.Clients, err)
+	}
+	if _, err := c.serverConfig(nil); err == nil {
+		t.Fatal("managed client without a manager")
+	}
+}
+
+func TestSessionUnbind(t *testing.T) {
+	const ns = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+	p := writeConfig(t, `{"listen":"127.0.0.1:1","rpc":"r","chainId":"dev","escrow":"gno.land/r/`+ns+`/behalf/v0","agents":[{"name":"a","realm":"gno.land/r/x/a"}],
+		"signers":{"bot":{"sessionFile":"sessions/bot.json","managed":true}},"clients":[{"name":"bot","signer":"bot","tokenEnv":"T"}]}`)
+	dir := filepath.Join(filepath.Dir(p), "sessions")
+	os.MkdirAll(filepath.Join(dir, "bot.pending"), 0o700)
+	key := `{"name":"bot","master":"` + ns + `","address":"g1x","expiresAt":1800000000}`
+	os.WriteFile(filepath.Join(dir, "bot.json"), []byte(key), 0o600)
+	os.WriteFile(filepath.Join(dir, "bot.pending", "g1y.json"), []byte(key), 0o600)
+	var out, errb strings.Builder
+	if code := sessionUnbind([]string{"-config", p, "-name", "bot"}, &out, &errb); code != 2 || !strings.Contains(out.String(), "would delete") {
+		t.Fatalf("dry run %d: %s %s", code, out.String(), errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bot.json")); err != nil {
+		t.Fatal("dry run deleted")
+	}
+	out.Reset()
+	if code := sessionUnbind([]string{"-config", p, "-name", "bot", "-yes"}, &out, &errb); code != 0 || strings.Count(out.String(), "deleted ") != 2 {
+		t.Fatalf("unbind %d: %s %s", code, out.String(), errb.String())
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("left %v", entries)
+	}
+	if code := sessionUnbind([]string{"-config", p, "-name", "nope", "-yes"}, &out, &errb); code != 2 {
+		t.Fatal("unknown client accepted")
 	}
 }

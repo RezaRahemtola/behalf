@@ -51,11 +51,21 @@ describe('openGrant', () => {
   const f = { ...newGrantForm(new Date(NOW * 1000)), agentKey: key('agent').gpub, payees: [PAYEE] }
   const checked = checkGrant(f, OWNER, NOW)
 
+  it('refuses a 17th session key before signing', async () => {
+    const full = Array.from({ length: 16 }, (_, i) => ({ address: 'g1' + i, expired: i < 2 }))
+    const { c, sign } = ctx({ ['/api/sessions?account=' + OWNER]: [200, { sessions: full }] })
+    expect(await openGrant(c, checked, true).run()).toMatchObject({ status: 'refused', reason: expect.stringMatching(/16 session keys/) })
+    expect(sign).not.toHaveBeenCalled()
+  })
+
   it('signs OpenGrant then create_session in one tx and verifies both', async () => {
     const g = grant({ rules: checked.stored })
     const { c, sign } = ctx({
       '/api/grants/3': [200, g],
-      ['/api/sessions?account=' + OWNER]: [200, { sessions: [{ address: key('agent').address, expired: false }] }],
+      ['/api/sessions?account=' + OWNER]: [
+        [200, { sessions: [] }],
+        [200, { sessions: [{ address: key('agent').address, expired: false }] }],
+      ],
     }, '3')
     const a = openGrant(c, checked, true)
     expect(a.fee).toBe(110n)

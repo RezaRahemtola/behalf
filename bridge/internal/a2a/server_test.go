@@ -1165,3 +1165,98 @@ func TestUnknownOutcomeCancelStatusOnlyRetried(t *testing.T) {
 		t.Fatalf("read-back retries left: %d", fc.fails.Load())
 	}
 }
+
+const carolToken = "carol-token-0123456789"
+
+// A managed client answers "no session yet" until bound, then signs with
+// the bound session key; a rebind moves it to the new key.
+func TestManagedClientBind(t *testing.T) {
+	fc := newFakeChain()
+	ts := newTestServer(t, fc, nil, func(c *Config) {
+		c.Clients = append(c.Clients, ClientConfig{Name: "carol", TokenHash: sha256.Sum256([]byte(carolToken)), Managed: true})
+	})
+	c := ts.clientAs(t, "echo", sdk.TransportProtocolHTTPJSON, carolToken)
+	_, err := c.SendMessage(context.Background(), &sdk.SendMessageRequest{Message: userMsg("hello")})
+	if err == nil || !strings.Contains(err.Error(), "agent has no session yet: give it one in the Behalf app") {
+		t.Fatalf("unbound: %v", err)
+	}
+	owner := ts.alice.Caller()
+	if err := ts.srv.BindSigner("carol", ts.bob); err == nil {
+		t.Fatal("plain key bound")
+	}
+	if err := ts.srv.BindSigner("carol", ts.bob.AsSession(owner)); err == nil || !strings.Contains(err.Error(), "same key") {
+		t.Fatalf("bob's key bound to carol: %v", err)
+	}
+	if err := ts.srv.BindSigner("alice", ts.bob.AsSession(owner)); err == nil || !strings.Contains(err.Error(), "not a managed client") {
+		t.Fatalf("static client rebound: %v", err)
+	}
+	k1 := fresh(t)
+	if err := ts.srv.BindSigner("carol", k1.AsSession(owner)); err != nil {
+		t.Fatal(err)
+	}
+	task := send(t, c, "hello")
+	if g := task.Metadata["gno"].(map[string]any); g["client"] != k1.Key().String() {
+		t.Fatalf("task client %v", g["client"])
+	}
+	k2 := fresh(t)
+	if err := ts.srv.BindSigner("carol", k2.AsSession(owner)); err != nil {
+		t.Fatal(err)
+	}
+	if ts.srv.clients.key(k1.Key().String()) != nil {
+		t.Fatal("old key still maps to carol")
+	}
+	if _, err := c.GetTask(context.Background(), &sdk.GetTaskRequest{ID: task.ID}); err == nil {
+		t.Fatal("the previous key's task is still carol's")
+	}
+	if g := send(t, c, "again").Metadata["gno"].(map[string]any); g["client"] != k2.Key().String() {
+		t.Fatalf("task client %v", g["client"])
+	}
+}
+
+func fresh(t *testing.T) chain.Signer {
+	t.Helper()
+	e, _ := bip39.NewEntropy(256)
+	m, _ := bip39.NewMnemonic(e)
+	s, err := chain.MnemonicSigner(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// Binds racing in-flight calls: each call signs with one whole signer.
+func TestManagedClientBindConcurrent(t *testing.T) {
+	ts := newTestServer(t, newFakeChain(), nil, func(c *Config) {
+		c.Clients = append(c.Clients, ClientConfig{Name: "carol", TokenHash: sha256.Sum256([]byte(carolToken)), Managed: true})
+	})
+	owner := ts.alice.Caller()
+	if err := ts.srv.BindSigner("carol", fresh(t).AsSession(owner)); err != nil {
+		t.Fatal(err)
+	}
+	c := ts.clientAs(t, "echo", sdk.TransportProtocolHTTPJSON, carolToken)
+	keys := []chain.Signer{fresh(t).AsSession(owner), fresh(t).AsSession(owner), fresh(t).AsSession(owner)}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 30; i++ {
+			if err := ts.srv.BindSigner("carol", keys[i%len(keys)]); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 10; i++ {
+			res, err := c.SendMessage(context.Background(), &sdk.SendMessageRequest{Message: userMsg("hi")})
+			if err != nil {
+				t.Error(err)
+				continue
+			}
+			if g := res.(*sdk.Task).Metadata["gno"].(map[string]any); g["client"] == "" {
+				t.Errorf("task without a client: %v", g)
+			}
+		}
+	}()
+	wg.Wait()
+}

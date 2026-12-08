@@ -109,6 +109,9 @@ type Config struct {
 	// Managed reports whether behalfd holds the session key of an address;
 	// nil means none.
 	Managed func(address string) bool
+	// BridgeAgents, when set with App, serves /api/sessions/prepare and
+	// /api/sessions/commit and lists the agents in /api/config.
+	BridgeAgents BridgeAgents
 	// RateLimit defaults to 2/s with burst 10.
 	RateLimit RateLimit
 	// TrustForwardedFor takes the client IP from the last X-Forwarded-For
@@ -139,11 +142,13 @@ type Server struct {
 	// cfgLimiter is the bucket of /api/config, which every page load reads;
 	// 5x the main limit so API traffic cannot starve it.
 	cfgLimiter *limiter
-	store      *store
-	sender     *webpush.Sender
-	csp        string
-	notifCSP   string
-	api        *apiState
+	// prepLimiter is the extra bucket of /api/sessions/prepare.
+	prepLimiter *limiter
+	store       *store
+	sender      *webpush.Sender
+	csp         string
+	notifCSP    string
+	api         *apiState
 }
 
 // New checks cfg and loads the subscription store.
@@ -173,9 +178,10 @@ func New(c Chain, feed Subscriber, cfg Config) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, chain: c, feed: feed, origin: origin, gnoweb: gnoweb,
-		webPath:    strings.TrimPrefix(cfg.Escrow, "gno.land"),
-		limiter:    newLimiter(cfg.RateLimit, 10000),
-		cfgLimiter: newLimiter(RateLimit{PerSecond: cfg.RateLimit.PerSecond * 5, Burst: cfg.RateLimit.Burst * 5}, 10000),
+		webPath:     strings.TrimPrefix(cfg.Escrow, "gno.land"),
+		limiter:     newLimiter(cfg.RateLimit, 10000),
+		cfgLimiter:  newLimiter(RateLimit{PerSecond: cfg.RateLimit.PerSecond * 5, Burst: cfg.RateLimit.Burst * 5}, 10000),
+		prepLimiter: newLimiter(prepareRate, 10000),
 	}
 	if cfg.App != nil {
 		a := *cfg.App

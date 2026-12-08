@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -205,44 +206,83 @@ func RevokeOrder(ss []chain.Session, now time.Time) []chain.Session {
 
 // Request is one session to create.
 type Request struct {
-	Name       string
-	ChainID    string
-	Namespace  string // AllowPaths = vm/exec:gno.land/r/<Namespace>
-	TTL        time.Duration
+	Name      string
+	ChainID   string
+	Namespace string // AllowPaths = vm/exec:gno.land/r/<Namespace>
+	// Exactly one of TTL and ExpiresAt (unix seconds) sets the expiry.
+	TTL       time.Duration
+	ExpiresAt int64
+	// MaxTTL caps the expiry after the block time; 0 means the chain's
+	// std.MaxSessionDuration.
+	MaxTTL     time.Duration
 	SpendLimit int64 // ugnot
 	Out        string
 	TxOpts     chain.TxOpts
 }
 
-// Create registers a fresh key as a session of master and writes its key
-// file. The file is written before the tx so a committed session never loses
-// its key; it is removed when the tx definitely failed.
-func Create(ctx context.Context, c Chain, master chain.Signer, req Request) (*KeyFile, error) {
-	if master.IsSession() {
-		return nil, errors.New("the master signer must be a plain key, not a session")
+var (
+	// ErrInvalid marks a request refused before any key is made.
+	ErrInvalid = errors.New("invalid session request")
+	// ErrNotOnChain is a prepared key with no matching session of its
+	// master on chain (yet).
+	ErrNotOnChain = errors.New("session not on chain")
+	// ErrNoPending is a commit for a key that was never prepared, or was
+	// pruned or committed already.
+	ErrNoPending = errors.New("no prepared key for this address")
+)
+
+// PendingPath is where Prepare keeps the key of address until Commit
+// renames it to out.
+func PendingPath(out, address string) string {
+	return filepath.Join(PendingDir(out), address+".json")
+}
+
+// PendingDir holds out's prepared keys.
+func PendingDir(out string) string {
+	return strings.TrimSuffix(out, ".json") + ".pending"
+}
+
+// Prepare checks req against master's sessions on chain, draws a fresh key
+// and writes it to PendingPath(req.Out, address) (mode 0600). It never
+// touches req.Out itself. The returned file holds the mnemonic: callers
+// must not pass it on.
+func Prepare(ctx context.Context, c Chain, master crypto.Address, req Request) (*KeyFile, error) {
+	if master.IsZero() {
+		return nil, fmt.Errorf("%w: no master", ErrInvalid)
 	}
 	if req.Namespace == "" || strings.Contains(req.Namespace, "/") {
-		return nil, fmt.Errorf("namespace %q: want one path segment, e.g. a g1 address", req.Namespace)
-	}
-	if req.TTL <= 0 || req.TTL > time.Duration(std.MaxSessionDuration)*time.Second {
-		return nil, fmt.Errorf("ttl %v: want (0, %ds]", req.TTL, std.MaxSessionDuration)
+		return nil, fmt.Errorf("%w: namespace %q: want one path segment, e.g. a g1 address", ErrInvalid, req.Namespace)
 	}
 	if req.SpendLimit <= 0 {
-		return nil, errors.New("spend limit must be positive")
+		return nil, fmt.Errorf("%w: spend limit must be positive", ErrInvalid)
 	}
-	if _, err := os.Stat(req.Out); err == nil {
-		return nil, fmt.Errorf("%s exists", req.Out)
+	maxTTL := time.Duration(std.MaxSessionDuration) * time.Second
+	if req.MaxTTL > 0 && req.MaxTTL < maxTTL {
+		maxTTL = req.MaxTTL
+	}
+	if (req.TTL == 0) == (req.ExpiresAt == 0) {
+		return nil, fmt.Errorf("%w: set exactly one of ttl and expiresAt", ErrInvalid)
+	}
+	if req.TTL < 0 || req.TTL > maxTTL {
+		return nil, fmt.Errorf("%w: ttl %v: want (0, %v]", ErrInvalid, req.TTL, maxTTL)
 	}
 	now, err := c.BlockTime(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("block time: %w", err)
 	}
-	existing, err := c.Sessions(ctx, master.Caller())
+	expires := req.ExpiresAt
+	if req.TTL > 0 {
+		expires = now.Add(req.TTL).Unix()
+	}
+	if expires <= now.Unix() || expires > now.Add(maxTTL).Unix() {
+		return nil, fmt.Errorf("%w: expiresAt %d: want after the block time %d and at most %v later", ErrInvalid, expires, now.Unix(), maxTTL)
+	}
+	existing, err := c.Sessions(ctx, master)
 	if err != nil {
-		return nil, fmt.Errorf("sessions of %s: %w", master.Caller(), err)
+		return nil, fmt.Errorf("sessions of %s: %w", master, err)
 	}
 	if len(existing) >= MaxSessions {
-		return nil, &LimitError{Master: master.Caller(), Sessions: existing, Now: now}
+		return nil, &LimitError{Master: master, Sessions: existing, Now: now}
 	}
 	entropy, err := bip39.NewEntropy(256)
 	if err != nil {
@@ -260,14 +300,131 @@ func Create(ctx context.Context, c Chain, master chain.Signer, req Request) (*Ke
 	if err != nil {
 		return nil, err
 	}
-	limit := std.Coins{std.NewCoin("ugnot", req.SpendLimit)}
 	kf := &KeyFile{
-		Name: req.Name, ChainID: req.ChainID, Master: master.Caller().String(), Address: key.Key().String(),
-		PubKey: crypto.PubKeyToBech32(pub), ExpiresAt: now.Add(req.TTL).Unix(),
-		AllowPaths: []string{"vm/exec:gno.land/r/" + req.Namespace}, SpendLimit: limit.String(),
-		CreatedAt: now.Unix(), Mnemonic: mnemonic,
+		Name: req.Name, ChainID: req.ChainID, Master: master.String(), Address: key.Key().String(),
+		PubKey: crypto.PubKeyToBech32(pub), ExpiresAt: expires,
+		AllowPaths: []string{"vm/exec:gno.land/r/" + req.Namespace},
+		SpendLimit: std.Coins{std.NewCoin("ugnot", req.SpendLimit)}.String(),
+		CreatedAt:  now.Unix(), Mnemonic: mnemonic,
 	}
-	if err := writeKeyFile(req.Out, kf); err != nil {
+	if err := writeKeyFile(PendingPath(req.Out, kf.Address), kf); err != nil {
+		return nil, err
+	}
+	return kf, nil
+}
+
+// Matches reports whether s is the session kf was prepared for: same key,
+// expiry, allow paths and spend limit.
+func (k *KeyFile) Matches(s chain.Session) bool {
+	return s.Address.String() == k.Address && s.PubKey != nil && crypto.PubKeyToBech32(s.PubKey) == k.PubKey &&
+		s.ExpiresAt == k.ExpiresAt && slices.Equal(s.AllowPaths, k.AllowPaths) && s.SpendLimit.String() == k.SpendLimit
+}
+
+// Verify reads the pending key of address and finds its live session
+// among its master's sessions on chain; a missing, expired or different
+// session is ErrNotOnChain.
+func Verify(ctx context.Context, c Chain, out string, address crypto.Address) (*KeyFile, error) {
+	p := PendingPath(out, address.String())
+	kf, err := ReadKeyFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNoPending
+	}
+	if err != nil {
+		return nil, err
+	}
+	if kf.Address != address.String() {
+		return nil, fmt.Errorf("%s holds the key of %s", p, kf.Address)
+	}
+	master, err := crypto.AddressFromBech32(kf.Master)
+	if err != nil {
+		return nil, fmt.Errorf("%s master: %w", p, err)
+	}
+	now, err := c.BlockTime(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("block time: %w", err)
+	}
+	ss, err := c.Sessions(ctx, master)
+	if err != nil {
+		return nil, fmt.Errorf("sessions of %s: %w", master, err)
+	}
+	if !slices.ContainsFunc(ss, func(s chain.Session) bool { return kf.Matches(s) && !s.Expired(now) }) {
+		return nil, ErrNotOnChain
+	}
+	return kf, nil
+}
+
+// ErrNotDurable wraps a directory sync failure after Promote's rename: out
+// already holds the new key, so callers must treat the promote as done.
+var ErrNotDurable = errors.New("key file renamed but directory not synced")
+
+// syncDir is replaced in tests.
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// Promote renames the pending key of address to out, replacing out, and
+// syncs the directory so the rename survives a crash. An error wrapping
+// ErrNotDurable means the rename happened.
+func Promote(out, address string) error {
+	if err := os.Rename(PendingPath(out, address), out); err != nil {
+		return err
+	}
+	os.Remove(PendingDir(out))
+	if err := syncDir(filepath.Dir(out)); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotDurable, err)
+	}
+	return nil
+}
+
+// Commit is Verify then Promote; an ErrNotDurable promote still returns the
+// key, with the error.
+func Commit(ctx context.Context, c Chain, out string, address crypto.Address) (*KeyFile, error) {
+	kf, err := Verify(ctx, c, out, address)
+	if err != nil {
+		return nil, err
+	}
+	if err := Promote(out, kf.Address); err != nil {
+		if errors.Is(err, ErrNotDurable) {
+			return kf, err
+		}
+		return nil, err
+	}
+	return kf, nil
+}
+
+// Create registers a fresh key as a session of master and writes its key
+// file: Prepare, the create tx, then Commit. The key is on disk before the
+// tx so a committed session never loses it; it is removed when the tx
+// definitely failed.
+func Create(ctx context.Context, c Chain, master chain.Signer, req Request) (*KeyFile, error) {
+	if master.IsSession() {
+		return nil, errors.New("the master signer must be a plain key, not a session")
+	}
+	if _, err := os.Stat(req.Out); err == nil {
+		return nil, fmt.Errorf("%s exists", req.Out)
+	}
+	kf, err := Prepare(ctx, c, master.Caller(), req)
+	if err != nil {
+		return nil, err
+	}
+	pending := PendingPath(req.Out, kf.Address)
+	drop := func() {
+		os.Remove(pending)
+		os.Remove(PendingDir(req.Out))
+	}
+	pub, err := crypto.PubKeyFromBech32(kf.PubKey)
+	if err != nil {
+		drop()
+		return nil, err
+	}
+	limit, err := std.ParseCoins(kf.SpendLimit)
+	if err != nil {
+		drop()
 		return nil, err
 	}
 	msg := auth.MsgCreateSession{
@@ -276,17 +433,24 @@ func Create(ctx context.Context, c Chain, master chain.Signer, req Request) (*Ke
 	}
 	if _, _, err := c.Broadcast(ctx, master, req.TxOpts, msg); err != nil {
 		if errors.Is(err, chain.ErrBroadcastUnknown) {
-			return nil, fmt.Errorf("%w (key kept in %s; check with behalfd session list)", err, req.Out)
+			return nil, fmt.Errorf("%w (key kept in %s; check with behalfd session list)", err, pending)
 		}
-		os.Remove(req.Out)
+		drop()
 		if strings.Contains(err.Error(), "too many sessions") {
 			if ss, lerr := c.Sessions(ctx, master.Caller()); lerr == nil {
-				return nil, &LimitError{Master: master.Caller(), Sessions: ss, Now: now}
+				return nil, &LimitError{Master: master.Caller(), Sessions: ss, Now: time.Unix(kf.CreatedAt, 0)}
 			}
 		}
 		return nil, fmt.Errorf("create session: %w", err)
 	}
-	return kf, nil
+	committed, err := Commit(ctx, c, req.Out, pub.Address())
+	if errors.Is(err, ErrNotDurable) {
+		return committed, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w (key kept in %s)", err, pending)
+	}
+	return committed, nil
 }
 
 // Revoke removes master's session addr.

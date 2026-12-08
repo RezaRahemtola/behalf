@@ -7,6 +7,7 @@ export interface PendingSession {
   address: string
   expires: number
   limit: string // ugnot
+  bridgeAgent?: string // a bridge agent: committed after the session tx
 }
 
 const KEY = 'behalf.pendingSession.'

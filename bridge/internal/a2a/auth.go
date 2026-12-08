@@ -24,7 +24,13 @@ type ClientConfig struct {
 	Name      string
 	TokenHash [32]byte // sha256 of the bearer token; the token itself is never stored
 	Signer    chain.Signer
+	// Managed clients get their signer at runtime (Server.BindSigner); a
+	// zero Signer leaves one unbound until then.
+	Managed bool
 }
+
+// ErrUnbound answers a managed client's calls before it has a session.
+var ErrUnbound = fmt.Errorf("%w: agent has no session yet: give it one in the Behalf app", sdk.ErrUnauthorized)
 
 // RateLimit is a per-client token bucket over A2A requests.
 type RateLimit struct {
@@ -35,6 +41,7 @@ type RateLimit struct {
 // client is an authenticated caller.
 type client struct {
 	cfg ClientConfig
+	cs  *clients
 
 	mu     sync.Mutex
 	tokens float64
@@ -83,9 +90,12 @@ func storeUser(ctx context.Context) (string, error) {
 
 // clients resolves bearer tokens and on-chain task clients to callers.
 type clients struct {
-	list  []*client
+	list []*client
+	rate RateLimit
+
+	// mu guards byKey and every client's cfg.Signer.
+	mu    sync.RWMutex
 	byKey map[string]*client // signer key address -> client
-	rate  RateLimit
 }
 
 // checkClients rejects configs where two clients could be taken for each
@@ -105,6 +115,12 @@ func checkClients(cfgs []ClientConfig) error {
 			return fmt.Errorf("clients %s and %s have the same token", other, c.Name)
 		}
 		tokens[c.TokenHash] = c.Name
+		if c.Signer.Key().IsZero() {
+			if !c.Managed {
+				return fmt.Errorf("client %s: no signer", c.Name)
+			}
+			continue
+		}
 		k := c.Signer.Key().String()
 		if other, ok := keys[k]; ok {
 			return fmt.Errorf("clients %s and %s sign with the same key %s: tasks are owned by key", other, c.Name, k)
@@ -117,11 +133,61 @@ func checkClients(cfgs []ClientConfig) error {
 func newClients(cfgs []ClientConfig, rl RateLimit) *clients {
 	cs := &clients{byKey: map[string]*client{}, rate: rl}
 	for _, c := range cfgs {
-		cl := &client{cfg: c}
+		cl := &client{cfg: c, cs: cs}
 		cs.list = append(cs.list, cl)
-		cs.byKey[c.Signer.Key().String()] = cl
+		if !c.Signer.Key().IsZero() {
+			cs.byKey[c.Signer.Key().String()] = cl
+		}
 	}
 	return cs
+}
+
+// signer is c's current signer; ErrUnbound while a managed client has none.
+func (cs *clients) signer(c *client) (chain.Signer, error) {
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	if c.cfg.Signer.Key().IsZero() {
+		return chain.Signer{}, ErrUnbound
+	}
+	return c.cfg.Signer, nil
+}
+
+// key is the client signing with key, nil when none.
+func (cs *clients) key(key string) *client {
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	return cs.byKey[key]
+}
+
+// bind swaps managed client name's signer; a zero signer unbinds it. Tasks
+// its previous key owns are no longer its own.
+func (cs *clients) bind(name string, s chain.Signer) error {
+	if !s.Key().IsZero() && !s.IsSession() {
+		return fmt.Errorf("client %s: a managed client signs with a session key", name)
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	var c *client
+	for _, x := range cs.list {
+		if x.cfg.Name == name {
+			c = x
+		}
+	}
+	if c == nil || !c.cfg.Managed {
+		return fmt.Errorf("client %q is not a managed client", name)
+	}
+	k := s.Key().String()
+	if other, ok := cs.byKey[k]; ok && other != c && !s.Key().IsZero() {
+		return fmt.Errorf("clients %s and %s would sign with the same key %s: tasks are owned by key", other.cfg.Name, name, k)
+	}
+	if old := c.cfg.Signer.Key(); !old.IsZero() {
+		delete(cs.byKey, old.String())
+	}
+	c.cfg.Signer = s
+	if !s.Key().IsZero() {
+		cs.byKey[k] = c
+	}
+	return nil
 }
 
 func (cs *clients) byToken(tok string) *client {
@@ -140,7 +206,7 @@ func (cs *clients) byToken(tok string) *client {
 func (cs *clients) owner(ct *chainTask) *client {
 	g := ct.gnoMeta("")
 	k, _ := g["client"].(string)
-	return cs.byKey[k]
+	return cs.key(k)
 }
 
 // authenticate requires "Authorization: Bearer <token>" of a configured

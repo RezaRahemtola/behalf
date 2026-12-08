@@ -196,6 +196,13 @@ func (s *Server) agent(name string) *agent {
 	return nil
 }
 
+// BindSigner gives managed client name its session key, replacing any
+// previous one; a zero signer unbinds it. Calls already running keep the
+// signer they started with.
+func (s *Server) BindSigner(client string, signer chain.Signer) error {
+	return s.clients.bind(client, signer)
+}
+
 // URL is the A2A endpoint of the named agent.
 func (s *Server) URL(name string) string { return s.cfg.BaseURL + "/agents/" + name }
 
@@ -464,7 +471,7 @@ func (s *Server) taskEventsLoop(ctx context.Context, a *agent) error {
 
 func (s *Server) importTask(ctx context.Context, a *agent, ev events.Event) {
 	id := sdk.TaskID(ev.Attrs["task"])
-	owner := s.clients.byKey[ev.Attrs["client"]]
+	owner := s.clients.key(ev.Attrs["client"])
 	if id == "" || owner == nil || a.b.hub.isActive(id) {
 		return
 	}

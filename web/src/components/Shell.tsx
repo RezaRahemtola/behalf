@@ -6,6 +6,7 @@ import { WalletButton } from './WalletButton'
 
 const nav = [
   { to: '/grants', label: 'Grants' },
+  { to: '/sessions', label: 'Sessions' },
   { to: '/approvals', label: 'Approvals' },
   { to: '/activity', label: 'Activity' },
   { to: '/agents', label: 'Agents' },

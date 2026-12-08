@@ -10,10 +10,12 @@
   "approvalsLookback": 5000,
   "signers": {
     "test1": {"mnemonicFile": "../.cache/dev-keys/test1.mnemonic"},
-    "demo-agent": {"sessionFile": "sessions/demo-agent.json"}
+    "demo-agent": {"sessionFile": "sessions/demo-agent.json"},
+    "app-agent": {"sessionFile": "sessions/app-agent.json", "managed": true}
   },
   "clients": [
-    {"name": "demo-agent", "tokenEnv": "BEHALF_TOKEN", "signer": "demo-agent"}
+    {"name": "demo-agent", "tokenEnv": "BEHALF_TOKEN", "signer": "demo-agent"},
+    {"name": "app-agent", "label": "Behalf demo agent", "tokenEnv": "BEHALF_APP_AGENT_TOKEN", "signer": "app-agent"}
   ],
   "agents": [
     {"name": "echo", "realm": "gno.land/r/{ns}/agents/echo/v0", "kind": "realm"},
