@@ -103,7 +103,25 @@ func (h *handler) CancelTask(ctx context.Context, req *sdk.CancelTaskRequest) (*
 	if t.Status.State.Terminal() {
 		return nil, fmt.Errorf("%w: task is %s", sdk.ErrTaskNotCancelable, t.Status.State)
 	}
-	return h.RequestHandler.CancelTask(ctx, req)
+	h.b.canceled.Delete(req.ID)
+	got, err := h.RequestHandler.CancelTask(ctx, req)
+	st, canceled := h.b.canceled.LoadAndDelete(req.ID)
+	if !errors.Is(err, sdk.ErrTaskNotCancelable) || !canceled {
+		return got, err
+	}
+	// a2a-go resolves a cancel that overlaps the end of the task's own
+	// execution to that execution's result, even when the Cancel it ran
+	// canceled the task on chain.
+	cur, cerr := h.current(ctx, req.ID)
+	if cerr != nil {
+		return got, err
+	}
+	if cur.Status.State != sdk.TaskStateCanceled {
+		c := *cur
+		c.Status = st.(sdk.TaskStatus)
+		cur = &c
+	}
+	return cur, nil
 }
 
 func (h *handler) SendMessage(ctx context.Context, req *sdk.SendMessageRequest) (sdk.SendMessageResult, error) {

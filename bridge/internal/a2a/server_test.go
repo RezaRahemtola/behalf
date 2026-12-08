@@ -1092,6 +1092,50 @@ func TestCancelReadBackFails(t *testing.T) {
 	}
 }
 
+// cancelSeen closes seen once a CancelTask tx went through.
+type cancelSeen struct {
+	*readBackFails
+	once sync.Once
+	seen chan struct{}
+}
+
+func (c *cancelSeen) CallWith(ctx context.Context, s chain.Signer, o chain.TxOpts, pkg, fn string, args ...string) (string, string, error) {
+	res, hash, err := c.readBackFails.CallWith(ctx, s, o, pkg, fn, args...)
+	if fn == "CancelTask" {
+		c.once.Do(func() { close(c.seen) })
+	}
+	return res, hash, err
+}
+
+// A cancel sent while the task's own execution has answered but not yet
+// returned (a2a-go then resolves the cancel to that execution's result)
+// still reports the CANCELED the chain has.
+func TestCancelOverlapsExecutionEnd(t *testing.T) {
+	for name, fails := range map[string]int32{"read": 0, "never": -1} {
+		t.Run(name, func(t *testing.T) {
+			fc := &cancelSeen{readBackFails: &readBackFails{fakeChain: newFakeChain()}, seen: make(chan struct{})}
+			ts := newTestServer(t, fc, nil)
+			release := make(chan struct{})
+			hold := func(sdk.TaskID) { <-release }
+			ts.srv.agent("echo").b.executeEnd.Store(&hold)
+			c := ts.client(t, "echo", sdk.TransportProtocolHTTPJSON)
+			task := send(t, c, "input please")
+			ts.srv.agent("echo").b.executeEnd.Store(nil)
+			fc.fails.Store(fails)
+			fc.on.Store(true)
+			go func() { <-fc.seen; close(release) }()
+			got, err := c.CancelTask(context.Background(), &sdk.CancelTaskRequest{ID: task.ID})
+			if err != nil || got.Status.State != sdk.TaskStateCanceled {
+				t.Fatalf("cancel: %v %v", got, err)
+			}
+			fc.on.Store(false)
+			if s := getState(t, c, task.ID); s != sdk.TaskStateCanceled {
+				t.Fatalf("GetTask %s", s)
+			}
+		})
+	}
+}
+
 // cancelLostOK applies CancelTask but loses its status-only result; the
 // committed tx carries it.
 type cancelLostOK struct{ *readBackFails }

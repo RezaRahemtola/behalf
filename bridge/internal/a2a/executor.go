@@ -7,6 +7,8 @@ import (
 	"iter"
 	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
@@ -50,6 +52,11 @@ type backend struct {
 	// tck maps a2a-tck scenario message ids to echo input prefixes.
 	tck       bool
 	approvals bool
+	// canceled holds the CANCELED status a Cancel emitted, by task id, until
+	// handler.CancelTask takes it.
+	canceled sync.Map
+	// executeEnd, when set (tests), runs as an Execute returns.
+	executeEnd atomic.Pointer[func(sdk.TaskID)]
 
 	poll           time.Duration
 	resolveTimeout time.Duration
@@ -77,18 +84,19 @@ func (b *backend) fetch(ctx context.Context, id sdk.TaskID) (*chainTask, error) 
 // emitter yields events to a2a-go and to the hub's subscribers, and keeps
 // the last state it emitted.
 type emitter struct {
-	hub   *hub
-	yield func(sdk.Event, error) bool
-	state sdk.TaskState
+	hub    *hub
+	yield  func(sdk.Event, error) bool
+	state  sdk.TaskState
+	status sdk.TaskStatus
 }
 
 func (e *emitter) emit(evs ...sdk.Event) bool {
 	for _, ev := range evs {
 		switch v := ev.(type) {
 		case *sdk.Task:
-			e.state = v.Status.State
+			e.state, e.status = v.Status.State, v.Status
 		case *sdk.TaskStatusUpdateEvent:
-			e.state = v.Status.State
+			e.state, e.status = v.Status.State, v.Status
 		}
 		e.hub.publish(ev)
 		if !e.yield(ev, nil) {
@@ -118,6 +126,9 @@ func (x realmExecutor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) 
 		out := &emitter{hub: x.hub, yield: yield}
 		x.hub.begin(ec.TaskID)
 		defer x.hub.end(ec.TaskID)
+		if f := x.executeEnd.Load(); f != nil {
+			defer (*f)(ec.TaskID)
+		}
 		s, err := signer(ctx)
 		if err != nil {
 			x.refuse(ctx, ec, out, err)
@@ -156,6 +167,7 @@ func (x realmExecutor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) i
 		x.hub.begin(ec.TaskID)
 		defer x.hub.end(ec.TaskID)
 		out := &emitter{hub: x.hub, yield: yield}
+		defer x.noteCanceled(ec.TaskID, out)
 		s, err := signer(ctx)
 		if err != nil {
 			yield(nil, err)
@@ -163,6 +175,13 @@ func (x realmExecutor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) i
 		}
 		res, hash, err := x.chain.CallWith(ctx, s, x.opts, x.realm, "CancelTask", string(ec.TaskID))
 		x.finish(ctx, ec, out, "CancelTask", res, hash, err, nil)
+	}
+}
+
+// noteCanceled records a Cancel that emitted CANCELED for handler.CancelTask.
+func (b *backend) noteCanceled(id sdk.TaskID, out *emitter) {
+	if out.state == sdk.TaskStateCanceled {
+		b.canceled.Store(id, out.status)
 	}
 }
 
@@ -478,6 +497,7 @@ func (x approvalsExecutor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContex
 		x.hub.begin(ec.TaskID)
 		defer x.hub.end(ec.TaskID)
 		out := &emitter{hub: x.hub, yield: yield}
+		defer x.noteCanceled(ec.TaskID, out)
 		res, hash, err := x.chain.CallWith(ctx, s, x.opts, x.realm, "CancelTask", string(ec.TaskID))
 		if err == nil {
 			if res != "ok" {
