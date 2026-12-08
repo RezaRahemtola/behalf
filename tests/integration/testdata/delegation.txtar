@@ -18,6 +18,7 @@ adduser carol
 adduser dave
 adduser child
 addkey agent
+addkey skchild
 
 gnoland start
 
@@ -29,15 +30,15 @@ stdout OK!
 now DL 3600
 
 # The child must narrow the parent.
-! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args 'budget=2000000;max_per_call=1000000;payees='$dave_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args account -args 'budget=2000000;max_per_call=1000000;payees='$dave_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stderr 'payee not allowed by parent'
-! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args 'budget=2500000;max_per_call=1000000;payees='$bob_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args account -args 'budget=2500000;max_per_call=1000000;payees='$bob_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stderr 'budget exceeds parent sub_max'
-! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args 'budget=2000000;payees='$bob_user_addr -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
+! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args account -args 'budget=2000000;payees='$bob_user_addr -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test bob
 stderr 'behalf: unauthorized'
 
 # The agent's session delegates.
-gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args 'budget=2000000;max_per_call=1000000;payees='$bob_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $child_user_addr -args account -args 'budget=2000000;max_per_call=1000000;payees='$bob_user_addr -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
 stdout '\(2 uint64\)'
 stdout '"type":"GrantDelegated"'
 gasline DelegateGrant
@@ -77,6 +78,21 @@ gnokey maketx call -pkgpath $BEHALF -func Capture -args 1/c-1 -gas-fee 1000000ug
 stdout '\("ok" string\)'
 gnokey query bank/balances/$REALM
 stdout '"2200000ugnot"'
+
+# The owner delegates to a session key on its account, which acts only as that session.
+! gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $skchild_user_addr -args Session -args 'budget=100000;max_per_call=100000;payees='$bob_user_addr -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stderr 'keyType must be session or account'
+gnokey maketx call -pkgpath $BEHALF -func DelegateGrant -args 1 -args $skchild_user_addr -args session -args 'budget=100000;max_per_call=100000;payees='$bob_user_addr -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\(3 uint64\)'
+gasline DelegateGrant-session
+gnokey query vm/qeval --data $BEHALF'.GetGrant(3)'
+stdout '\\"keyType\\":\\"session\\"'
+gnokey maketx session create -pubkey $skchild_pubkey -allow-paths vm/exec:gno.land/r/$NS -expires-at 1h -spend-limit 40000000ugnot -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test alice
+stdout OK!
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 3 -args $bob_user_addr -args 100000 -args s-1 -args $DL -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test skchild
+stdout '\("ok:1/s-1" string\)'
+gnokey query vm/qeval --data $BEHALF'.GetGrant(3)'
+stdout '\\"spent\\":100000'
 
 # The agent may not revoke the root; the owner may, and the child is revoked with it.
 ! gnokey maketx call -pkgpath $BEHALF -func RevokeGrant -args 1 -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent

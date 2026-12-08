@@ -102,7 +102,10 @@ func preByTask(id string) *PreApproval {
 	return p
 }
 
-// approvalTask renders p as the A2A task it stands for.
+// approvalTask renders p as the A2A task it stands for. A pending request
+// past its deadline reads as expirePre would leave it, closed at the
+// deadline; the record is not written, so it stays pending (and counted)
+// until a tx expires it.
 func approvalTask(id string, p *PreApproval) *a2a.Task {
 	t := &a2a.Task{
 		ID: id, ContextID: strconv.FormatUint(p.GrantID, 10), Client: mustGrant(p.GrantID).Agent.String(), Provider: agents.BehalfPath,
@@ -113,7 +116,11 @@ func approvalTask(id string, p *PreApproval) *a2a.Task {
 			{State: a2a.StateInputRequired, At: p.At, Note: "awaiting approval"},
 		},
 	}
-	switch p.State {
+	state, closed := p.State, p.Closed
+	if state == prePending && time.Now().Unix() >= p.Deadline {
+		state, closed = preExpired, p.Deadline
+	}
+	switch state {
 	case preApproved, preUsed, preLapsed:
 		t.State, t.Message = a2a.StateCompleted, "approved"
 	case preRejected:
@@ -125,7 +132,7 @@ func approvalTask(id string, p *PreApproval) *a2a.Task {
 	default:
 		return t
 	}
-	t.History = append(t.History, a2a.Event{State: t.State, At: p.Closed, Note: t.Message})
+	t.History = append(t.History, a2a.Event{State: t.State, At: closed, Note: t.Message})
 	return t
 }
 

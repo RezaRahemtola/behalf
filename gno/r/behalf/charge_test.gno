@@ -94,7 +94,7 @@ func TestChargeChildList(cur realm, t *testing.T) {
 	root := openFor(cur, ag, "account", "budget=1000;sub_max=500;payees="+shop+",gno.land/r/test/cafe;charge="+shop, 1000)
 	testing.SetRealm(testing.NewUserRealm(ag))
 	uassert.AbortsContains(t, cur, "charge payee not allowed by parent", func() {
-		DelegateGrant(cross(cur), root, k, "budget=100;payees=gno.land/r/test/cafe;charge=gno.land/r/test/cafe")
+		DelegateGrant(cross(cur), root, k, "account", "budget=100;payees=gno.land/r/test/cafe;charge=gno.land/r/test/cafe")
 	})
 	c := delegate(cur, ag, root, k, "budget=100;payees="+shop+";charge="+shop)
 	hid(t, charge(cur, shop, k, c, 50))

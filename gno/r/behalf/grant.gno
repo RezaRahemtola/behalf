@@ -130,7 +130,8 @@ func OpenGrant(cur realm, agent address, keyType, constraints string, approver a
 }
 
 // DelegateGrant lets a grant's agent or owner derive a narrower child grant.
-func DelegateGrant(cur realm, parentID uint64, child address, constraints string) uint64 {
+// A session-key child acts as a session key of the root owner's account.
+func DelegateGrant(cur realm, parentID uint64, child address, keyType, constraints string) uint64 {
 	p := mustGrant(parentID)
 	if effectivelyRevoked(p) {
 		panic("behalf: parent revoked")
@@ -145,6 +146,9 @@ func DelegateGrant(cur realm, parentID uint64, child address, constraints string
 	}
 	if !child.IsValid() {
 		panic("behalf: invalid child")
+	}
+	if keyType != "session" && keyType != "account" {
+		panic("behalf: keyType must be session or account")
 	}
 	// A child is bounded by its own rules, every ancestor's rules and
 	// RevokeGrant on any ancestor, not by the parent's session.
@@ -173,7 +177,7 @@ func DelegateGrant(cur realm, parentID uint64, child address, constraints string
 	}
 	id := nextID()
 	g := &Grant{
-		ID: id, Owner: p.Owner, Agent: child, KeyType: "account", Approver: p.Approver,
+		ID: id, Owner: p.Owner, Agent: child, KeyType: keyType, Approver: p.Approver,
 		Parent: parentID, Root: p.Root, Rules: rules, CreatedAt: now,
 	}
 	putGrant(g)

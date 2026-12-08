@@ -117,3 +117,23 @@ stdout '\| approval requested \|'
 stdout '\| approved \|'
 stdout '\| rejected \|'
 stdout 'denied \(already settled\)'
+
+# Past its deadline a pending request reads expired before any tx records it.
+now SHORT 6
+gnokey maketx call -pkgpath $BEHALF -func Authorize -args 1 -args $bob_user_addr -args 1500000 -args pay-late -args $SHORT -args '' -master alice -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test agent
+capture TASK3 '"needs_approval:([^"]+)"'
+gnokey query vm/qeval --data "$BEHALF.GetTaskStatus(\"$TASK3\")"
+stdout 'TASK_STATE_INPUT_REQUIRED'
+sleep 10s
+# a block takes the previous block's commit time: two blocks reach the present
+gnokey maketx send -send 1ugnot -to $alice_user_addr -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test bob
+gnokey maketx send -send 1ugnot -to $alice_user_addr -gas-fee 1000000ugnot -gas-wanted 10000000 -chainid=tendermint_test bob
+gnokey query vm/qeval --data "$BEHALF.GetTaskStatus(\"$TASK3\")"
+stdout 'TASK_STATE_CANCELED.*\\"message\\":\\"expired\\"'
+gnokey query vm/qrender --data $BEHALF':'
+stdout 'Pending approvals: 1'
+gnokey maketx call -pkgpath $BEHALF -func Approve -args $TASK3 -gas-fee 1000000ugnot -gas-wanted 80000000 -chainid=tendermint_test alice
+stdout '\("expired" string\)'
+stdout '"type":"ApprovalExpired"'
+gnokey query vm/qrender --data $BEHALF':'
+stdout 'Pending approvals: 0'

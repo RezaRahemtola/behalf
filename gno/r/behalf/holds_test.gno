@@ -32,7 +32,7 @@ func openFor(cur realm, ag address, keyType, c string, deposit int64) uint64 {
 
 func delegate(cur realm, as address, parent uint64, child address, c string) uint64 {
 	testing.SetRealm(testing.NewUserRealm(as))
-	return DelegateGrant(cross(cur), parent, child, c)
+	return DelegateGrant(cross(cur), parent, child, "account", c)
 }
 
 func auth(cur realm, as address, gid uint64, to string, amt int64, pid string) string {

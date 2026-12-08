@@ -105,6 +105,35 @@ func TestApprovalExpiry(cur realm, t *testing.T) {
 	uassert.Equal(t, 1, pendingFor(root))
 }
 
+func TestApprovalExpiredRead(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("a-ag16")
+	root := openFor(cur, ag, "account", rules(approvalRules), 1000)
+	task := taskOf(t, auth(cur, ag, root, payee.String(), 300, "ap-er"))
+	p := getPre(payKey(root, "ap-er"))
+	count := pendingCount
+	setNow(p.Deadline - 1)
+	uassert.Equal(t, "TASK_STATE_INPUT_REQUIRED", taskState(task))
+	setNow(p.Deadline)
+	dl := time.Unix(p.Deadline, 0).UTC().Format(time.RFC3339)
+	st := GetTaskStatus(task)
+	contains(t, st, `"status":{"state":"TASK_STATE_CANCELED","timestamp":"`+dl+`","message":"expired"}`)
+	contains(t, st, `{"state":"TASK_STATE_CANCELED","timestamp":"`+dl+`","note":"expired"}]`)
+	uassert.Equal(t, st, Render("task/"+task))
+	contains(t, Render("task/"+task+"/view"), "expired")
+	// reads write nothing
+	uassert.Equal(t, prePending, p.State)
+	uassert.Equal(t, int64(0), p.Closed)
+	uassert.Equal(t, count, pendingCount)
+	uassert.Equal(t, 1, pendingFor(root))
+	// the tx that expires it changes only the close time
+	setNow(p.Deadline + 5)
+	uassert.Equal(t, "expired", approve(cur, owner, task))
+	uassert.Equal(t, preExpired, p.State)
+	uassert.Equal(t, 0, pendingFor(root))
+	ts := time.Unix(p.Deadline+5, 0).UTC().Format(time.RFC3339)
+	uassert.Equal(t, strings.ReplaceAll(st, dl, ts), GetTaskStatus(task))
+}
+
 func TestApprovalApprovedExpires(cur realm, t *testing.T) {
 	ag := testutils.TestAddress("a-ag10")
 	root := openFor(cur, ag, "account", rules(approvalRules), 1000)
@@ -239,7 +268,7 @@ func TestApprovalDelegationBypass(cur realm, t *testing.T) {
 	// the approver cannot be made a child agent
 	testing.SetRealm(testing.NewUserRealm(ag))
 	uassert.AbortsContains(t, cur, "invalid child agent", func() {
-		DelegateGrant(cross(cur), root, appr, "budget=500;max=500;payees="+payee.String())
+		DelegateGrant(cross(cur), root, appr, "account", "budget=500;max=500;payees="+payee.String())
 	})
 	c := delegate(cur, ag, root, k, "budget=500;max=500;payees="+payee.String())
 	task := taskOf(t, auth(cur, k, c, payee.String(), 300, "ap-db"))
@@ -398,7 +427,8 @@ func TestApprovalGC(cur realm, t *testing.T) {
 	for _, pid := range []string{"gc-c", "gc-a", "gc-r", "gc-u", "gc-p"} {
 		uassert.True(t, pre.Has(payKey(root, pid)), pid)
 	}
-	uassert.Equal(t, "TASK_STATE_INPUT_REQUIRED", taskState(tp))
+	uassert.Equal(t, "TASK_STATE_CANCELED", taskState(tp))
+	uassert.Equal(t, prePending, getPre(payKey(root, "gc-p")).State)
 
 	setNow(t0 + 3600 + settleGrace)
 	hid(t, auth(cur, ag, root, payee.String(), 10, "gc-x2"))
