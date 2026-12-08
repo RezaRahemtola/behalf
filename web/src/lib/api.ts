@@ -15,6 +15,108 @@ export interface RealmAgent {
   name: string
   realm: string
   paid: boolean
+  payUrl?: string
+  mppUrl?: string
+  registration?: boolean
+}
+
+// AgentStats is r/agents Stats: the agent's on-chain track record.
+export interface AgentStats {
+  id: string
+  name: string
+  registered: boolean
+  actions: number
+  volume: number // ugnot paid out (captures)
+  captured: number
+  voided: number
+  reclaimed: number
+  approved: number
+  rejected: number
+  delegated: number
+  denied: number
+  deniedByReason: Record<string, number>
+  distinctCounterparties: number
+  earned: number // captures paid to it as payee
+  earnedVolume: number
+}
+
+export interface AgentSkill {
+  id: string
+  name: string
+  description: string
+  tags: string[]
+  examples?: string[]
+}
+
+// DirectoryAgent is a realm agent as /api/agents lists it.
+export interface DirectoryAgent {
+  name: string
+  realm: string
+  paid: boolean
+  title: string
+  description: string
+  version: string
+  skills: AgentSkill[]
+  price: number | null // ugnot per task
+  card: string
+  payUrl?: string
+  mppUrl?: string
+  registration?: string
+  gnoweb: string
+  profile?: string
+  stats: AgentStats | null
+}
+
+// PayingAgent is a bridge-run agent and its current key's track record.
+export interface PayingAgent {
+  name: string
+  label: string
+  address?: string
+  master?: string
+  profile?: string
+  stats: AgentStats | null
+}
+
+// DemoInfo is the bridge-run demo agent; address is empty while unbound.
+export interface DemoInfo {
+  client: string
+  address?: string
+  payee?: string
+  inference: string
+  perHour: number
+}
+
+// DeliveryReceipt is the inference service's ed25519 signature over the
+// answer it delivered for a hold.
+export interface DeliveryReceipt {
+  v: number
+  chain: string
+  realm: string
+  task: string
+  hold: string
+  sha256: string // of the answer
+  key: string // base64 public key
+  sig: string
+}
+
+// Hired is a demo hire: reason is set when the hold was refused.
+export interface Hired {
+  task: string
+  price: string
+  reason?: string
+  hold?: string
+  output?: string
+  receipt?: DeliveryReceipt
+  authorizeTx?: string
+  captureTx?: string
+}
+
+// Paid is a demo Authorize: result is "ok:<hold>", "needs_approval:<task>"
+// or a refusal reason.
+export interface Paid {
+  paymentId: string
+  result: string
+  tx?: string
 }
 
 // BridgeAgent is an agent this bridge runs; bound while it holds an
@@ -53,6 +155,7 @@ export interface AppConfig {
   agents?: RealmAgent[]
   sessionSizing?: { storageAuthorize: number; storageApproval: number; authorizeFee: number; marginPct: number }
   bridgeAgents?: BridgeAgent[]
+  demo?: DemoInfo
 }
 
 export interface GrantRef {
@@ -253,6 +356,11 @@ export function createApi(f: Fetch = (...a) => fetch(...a)) {
     prepareSession: (agent: string, master: string, expiresAt: number, replaces?: string) =>
       post<PreparedSession>(f, '/api/sessions/prepare', replaces ? { agent, master, expiresAt, replaces } : { agent, master, expiresAt }),
     commitSession: (agent: string, address: string) => post<BridgeAgent>(f, '/api/sessions/commit', { agent, address }),
+    agents: () => must(get<{ agents: DirectoryAgent[]; bridgeAgents?: PayingAgent[] }>(f, '/api/agents'), 'agents'),
+    demo: () => must(get<DemoInfo>(f, '/api/demo'), 'demo agent'),
+    hire: (grant: string, prompt: string) => post<Hired>(f, '/api/demo/hire', { grant, prompt }),
+    pay: (grant: string, payee: string, amount: string, paymentId?: string) =>
+      post<Paid>(f, '/api/demo/pay', paymentId ? { grant, payee, amount, paymentId } : { grant, payee, amount }),
     sessions: (account: string) => must(get<{ account: string; sessions: SessionInfo[] }>(f, '/api/sessions?account=' + q(account)), 'sessions'),
   }
 }

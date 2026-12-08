@@ -53,7 +53,8 @@ export function outcomeOf(t: TaskStatus | null, nowSeconds: number): Outcome {
 
 const seconds = () => Math.floor(Date.now() / 1000)
 
-function Inbox() {
+// Inbox lists the account's pending requests; with grant, only that grant's.
+export function Inbox({ grant }: { grant?: string } = {}) {
   const { task } = useParams()
   const { address } = useWallet()
   const { approvals, approvalsError, reloadApprovals } = useActivity()
@@ -83,7 +84,9 @@ function Inbox() {
     )
   }
   const done = new Set(decided.map((d) => d.req.task))
-  const pending: Request[] = approvals.filter((a) => !done.has(a.task)).map((a) => ({ ...a, approver: address! }))
+  const pending: Request[] = approvals
+    .filter((a) => !done.has(a.task) && (grant === undefined || a.grant === grant))
+    .map((a) => ({ ...a, approver: address! }))
   const linked = task && !pending.some((a) => a.task === task) && !done.has(task) ? task : null
   return (
     <div className="flex flex-col gap-4">
@@ -96,7 +99,9 @@ function Inbox() {
       ))}
       {pending.length === 0 && decided.length === 0 && !linked && (
         <EmptyState title="No approvals waiting">
-          When an agent asks to pay more than a grant’s approval threshold, the request shows up here, and you get a notification if you turned them on.
+          {grant === undefined
+            ? 'When an agent asks to pay more than a grant’s approval threshold, the request shows up here, and you get a notification if you turned them on.'
+            : 'When the agent asks to pay above this grant’s approval threshold, the request shows up here.'}
         </EmptyState>
       )}
     </div>

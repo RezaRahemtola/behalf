@@ -2,7 +2,9 @@ import { Route, Routes } from 'react-router'
 import { ActivityProvider } from './activity'
 import { Shell } from './components/Shell'
 import { Activity } from './pages/Activity'
+import { Agents } from './pages/Agents'
 import { Approvals } from './pages/Approvals'
+import { Demo } from './pages/Demo'
 import { GrantDetail } from './pages/GrantDetail'
 import { GrantNew } from './pages/GrantNew'
 import { Grants } from './pages/Grants'
@@ -27,8 +29,9 @@ export default function App() {
             <Route path="approvals/:task" element={<Approvals />} />
             <Route path="activity" element={<Activity />} />
             <Route path="holds/:root/:pid" element={<Receipt />} />
-            <Route path="agents/*" element={<Placeholder title="Agents" />} />
-            <Route path="demo" element={<Placeholder title="Demo" />} />
+            <Route path="agents" element={<Agents />} />
+            <Route path="agents/:name" element={<Agents />} />
+            <Route path="demo" element={<Demo />} />
             <Route path="*" element={<Placeholder title="Not found" />} />
           </Route>
         </Routes>

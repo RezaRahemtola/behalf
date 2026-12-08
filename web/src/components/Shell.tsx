@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from 'react-router'
+import { NavLink, Outlet, useLocation } from 'react-router'
 import { useActivity } from '../activity'
 import { cn } from '../lib/cn'
 import { useNow } from '../lib/useNow'
@@ -55,6 +55,8 @@ function NavItems({ className, itemClass }: { className: string; itemClass?: str
 }
 
 export function Shell() {
+  // The demo page shows the live feed itself; toasts would cover it.
+  const wide = useLocation().pathname === '/demo'
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="sticky top-0 z-10 flex h-14 items-center justify-between border-b border-border bg-bg/85 px-5 backdrop-blur">
@@ -72,11 +74,11 @@ export function Shell() {
       />
       <div className="flex flex-1">
         <NavItems className="hidden w-52 shrink-0 flex-col gap-1 border-r border-border p-3 md:flex" />
-        <main className="mx-auto w-full min-w-0 max-w-5xl flex-1 p-6 md:p-10">
+        <main className={cn('mx-auto w-full min-w-0 flex-1 p-6', wide ? 'max-w-[110rem] md:px-8 md:py-6' : 'max-w-5xl md:p-10')}>
           <Outlet />
         </main>
       </div>
-      <Toasts />
+      {!wide && <Toasts />}
     </div>
   )
 }

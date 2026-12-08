@@ -3,7 +3,7 @@ import { useActivity } from '../activity'
 import { ConnectGate } from '../components/ConnectGate'
 import { EventIcon } from '../components/EventIcon'
 import { Badge, Card, EmptyState, PageHeader, Skeleton } from '../components/ui'
-import { ago, approvalsOf, describeWith, groupByGrant, type Approvals, type RequestOutcome } from '../lib/activity'
+import { ago, approvalsOf, describeWith, grantOf, groupByGrant, type Approvals, type RequestOutcome } from '../lib/activity'
 import type { StreamEvent } from '../lib/api'
 import { cn } from '../lib/cn'
 import type { Labels } from '../lib/grantForm'
@@ -26,7 +26,7 @@ export function Activity() {
   )
 }
 
-function LiveStatus() {
+export function LiveStatus() {
   const { status } = useActivity()
   const { address } = useWallet()
   if (!address) return null
@@ -45,8 +45,11 @@ function LiveStatus() {
   )
 }
 
-function Timeline() {
-  const { events, loaded, status } = useActivity()
+// Timeline is the account's feed grouped by grant; with grant, only that
+// grant's events.
+export function Timeline({ grant }: { grant?: string } = {}) {
+  const { events: all, loaded, status } = useActivity()
+  const events = grant === undefined ? all : all.filter((e) => grantOf(e) === grant)
   const { address, cfg } = useWallet()
   const now = useNow(10000)
   const labels: Labels = { me: address!, agents: cfg?.agents }
@@ -77,6 +80,9 @@ function Timeline() {
         ))}
       </div>
     )
+  }
+  if (events.length === 0 && grant !== undefined) {
+    return <EmptyState title="Nothing yet">This grant’s payments, holds and refusals show up here as they land on chain.</EmptyState>
   }
   if (events.length === 0) {
     return (
