@@ -26,8 +26,8 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
 
 - **Never call** `OpenGrant`, `Withdraw`, `RevokeGrant`, `DelegateGrant` (unless
   the user asks for a sub-agent grant: `DelegateGrant(<grantID>, <child>,
-  <keyType>, <constraints>)`, keyType `account` for an agent signing with its
-  own account, `session` for a session key on the grant owner's account),
+  <keyType>, <constraints>)` with keyType `account`, unless the user will
+  register the child as a session key on their own account, then `session`),
   `BindAP2`, `Approve`, `Reject`, `Capture`, `Void`, `MarkPaid`, `Complete`,
   `SetOperator`. Opening, funding, approving and revoking are the user's (or
   the approver's) acts, signed with their own key. `Approve` and `Withdraw`

@@ -316,7 +316,7 @@ func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID str
 	}
 	if pa != nil && pa.live() {
 		if now >= pa.Deadline {
-			expirePre(pa, now)
+			expirePre(pa)
 			return policy.ReasonExpired
 		}
 		if pa.GrantID != leaf.ID || pa.Payee != payee || pa.Amount != amount {

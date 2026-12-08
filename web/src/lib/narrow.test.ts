@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fromIssueJson, ap2Errors } from './ap2'
 import type { Grant } from './api'
-import { checkDelegate, newDelegateForm } from './delegateForm'
+import { checkDelegate, newDelegateForm, reusedSessionProblem } from './delegateForm'
 import { explain, policyMessage, realmMessage, reasonMessage } from './errors'
 import { WalletError } from './adena'
 import { narrow } from './narrow'
@@ -98,7 +98,22 @@ describe('checkDelegate', () => {
     const c = checkDelegate(f, parent, 1, k)
     expect(c.agent).toMatchObject({ address: addr('mallory'), keyType: 'session' })
     expect([c.sessionExpires, c.sessionLimit]).toEqual([99, 7n])
-    expect(checkDelegate(f, parent, 1, { ...k, address: addr('agent') }).errors.bridgeAgent).toMatch(/must differ/)
+    expect(checkDelegate(f, parent, 1, { ...k, address: addr('agent') }).errors.bridgeAgent).toMatch(/already acts for this grant/)
+    expect(checkDelegate(f, parent, 1, { ...k, address: addr('approver') }).errors.bridgeAgent).toMatch(/must differ/)
+  })
+
+  it('checks a reused session key covers the realm until the sub-grant ends', () => {
+    const ns = addr('test1')
+    const s = { address: addr('mallory'), pubKey: null, expiresAt: 100, expired: false, spendLimit: '1ugnot', spendUsed: '0ugnot', allowPaths: ['vm/exec:gno.land/r/' + ns], bridgeManaged: false }
+    const pkg = 'gno.land/r/' + ns + '/behalf/v0'
+    expect(reusedSessionProblem(s, pkg, 100)).toBeNull()
+    expect(reusedSessionProblem({ ...s, allowPaths: ['*'] }, pkg, 50)).toBeNull()
+    expect(reusedSessionProblem({ ...s, allowPaths: ['vm/exec:' + pkg] }, pkg, 50)).toBeNull()
+    expect(reusedSessionProblem({ ...s, allowPaths: ['vm/exec:gno.land/r/' + ns + '/agents'] }, pkg, 50)).toMatch(/can’t call Behalf/)
+    expect(reusedSessionProblem({ ...s, allowPaths: ['vm/exec:gno.land/r/' + ns.slice(0, -1)] }, pkg, 50)).toMatch(/can’t call Behalf/)
+    expect(reusedSessionProblem({ ...s, allowPaths: ['bank/send'] }, pkg, 50)).toMatch(/can’t call Behalf/)
+    expect(reusedSessionProblem(s, pkg, 101)).toMatch(/before the sub-grant does/)
+    expect(reusedSessionProblem(s, pkg, 0)).toMatch(/before the sub-grant does/)
   })
 })
 

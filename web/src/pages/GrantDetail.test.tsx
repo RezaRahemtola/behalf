@@ -155,22 +155,186 @@ describe('GrantDetail', () => {
   })
 })
 
+// subWorld serves grant 3 (ending END) and, after the tx, its sub-grant 9
+// to the session key `sub`; bridge is the config's bridge agent.
+const END = 4102444800
+const SUB_RULES = `budget=500000;expires=${END};max=5000000;payees=${PAYEE};period=day`
+const CHILD = key('child')
+const CHILD_ANY = { type_url: '/tm.PubKeySecp256k1', value: btoa(String.fromCharCode(0x0a, 0x21, ...Uint8Array.from(atob(CHILD.pubkey), (c) => c.charCodeAt(0)))) }
+
+function subWorld(o: { sessions?: Array<Record<string, unknown>>; bridge?: Record<string, unknown> }) {
+  const posts: Array<{ path: string; body: Record<string, unknown> }> = []
+  let sent = false
+  const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status })
+  const parent = grant({ rules: `budget=10000000;expires=${END};max=5000000;payees=${PAYEE};period=day;sub_max=1000000` })
+  const live = { address: CHILD.address, pubKey: CHILD_ANY, expiresAt: END, expired: false, spendLimit: '5000000ugnot', spendUsed: '0ugnot', allowPaths: ['vm/exec:gno.land/r/' + OWNER], bridgeManaged: false }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (u: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        posts.push({ path: u, body })
+        if (u === '/api/sessions/prepare') {
+          return json({ agent: 'app-agent', master: OWNER, address: CHILD.address, pubkey: CHILD.gpub, any: CHILD_ANY, allowPaths: ['vm/exec:gno.land/r/' + OWNER], spendLimit: '14064000ugnot', expiresAt: body.expiresAt })
+        }
+        if (u === '/api/sessions/commit') return json({ name: 'app-agent', label: 'Behalf demo agent', bound: true, address: CHILD.address, master: OWNER })
+      }
+      if (u === '/api/config') return json({ ...config, ...(o.bridge ? { bridgeAgents: [o.bridge] } : {}) })
+      if (u === '/api/grants/3') return json(parent)
+      if (u === '/api/holds?grant=3') return json({ root: '3', holds: [] })
+      if (u === '/api/grants?owner=' + OWNER) return json({ grants: [{ id: '3', root: '3', parent: '0', depth: 0 }] })
+      if (u === '/api/sessions?account=' + OWNER) return json({ sessions: [{ address: AGENT, pubKey: SESSION_KEY, expiresAt: END, expired: false, spendLimit: '5000000ugnot', spendUsed: '0ugnot', allowPaths: [], bridgeManaged: false }, ...(o.sessions ?? []), ...(sent && !o.sessions ? [live] : [])] })
+      if (u === '/api/txs?hash=aGFzaA%3D%3D') return json({ hash: 'aGFzaA==', height: 9, failed: false, value: '9' })
+      if (u === '/api/grants/9') return json(grant({ id: 9, parent: 3, root: 3, agent: CHILD.address, keyType: 'session', rules: SUB_RULES }))
+      return json({ error: 'x' }, 500)
+    }),
+  )
+  const doContract = vi.fn(async () => {
+    sent = true
+    return ok('TRANSACTION_SUCCESS', { hash: 'aGFzaA==', height: '9', deliverTx: { ResponseBase: { Error: null, Data: '' } } })
+  })
+  window.adena = {
+    AddEstablish: async () => ok('CONNECTION_SUCCESS'),
+    AddNetwork: async () => ok('ADD_NETWORK_SUCCESS'),
+    SwitchNetwork: async () => ok('SWITCH_NETWORK_SUCCESS'),
+    GetAccount: async () => ok('GET_ACCOUNT', { address: OWNER, chainId: 'dev' }),
+    DoContract: doContract,
+    On: () => {},
+  } as unknown as AdenaApi
+  return { posts, doContract, live }
+}
+
+async function openDelegate() {
+  at('/grants/3')
+  await screen.findByText('Live')
+  fireEvent.click(screen.getByRole('button', { name: /^Create a sub-grant/ }))
+  const dialog = screen.getByRole('dialog', { name: 'Create a sub-grant' })
+  fireEvent.change(within(dialog).getByLabelText('Budget'), { target: { value: '0.5' } })
+  return dialog
+}
+
+const txMsgs = (doContract: ReturnType<typeof vi.fn>) =>
+  (doContract.mock.calls[0] as unknown as [{ messages: Array<{ type: string; value: Record<string, unknown> }> }])[0].messages
+
 describe('Sub-grant dialog', () => {
+  afterEach(() => localStorage.clear())
+
   it('delegates to a session key and creates the key in the same tx', async () => {
-    const doContract = setup([grant()])
-    at('/grants/3')
-    await screen.findByText('Live')
-    fireEvent.click(screen.getByRole('button', { name: /^Create a sub-grant/ }))
-    const dialog = screen.getByRole('dialog', { name: 'Create a sub-grant' })
+    const { doContract } = subWorld({})
+    const dialog = await openDelegate()
     fireEvent.click(within(dialog).getByRole('radio', { name: /Agent with a session key/ }))
-    fireEvent.change(within(dialog).getByLabelText('Sub-agent public key'), { target: { value: key('child').gpub } })
-    fireEvent.change(within(dialog).getByLabelText('Budget'), { target: { value: '0.5' } })
+    fireEvent.change(within(dialog).getByLabelText('Sub-agent public key'), { target: { value: CHILD.gpub } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
-    await vi.waitFor(() => expect(doContract).toHaveBeenCalled())
-    const [tx] = doContract.mock.calls[0] as unknown as [{ messages: Array<{ type: string; value: Record<string, unknown> }> }]
-    expect(tx.messages.map((m) => m.type)).toEqual(['/vm.m_call', '/auth.m_create_session'])
-    expect(tx.messages[0]!.value).toMatchObject({ func: 'DelegateGrant', args: ['3', key('child').address, 'session', `budget=500000;max=5000000;payees=${PAYEE};period=day`] })
-    expect(tx.messages[1]!.value).toMatchObject({ creator: OWNER, spend_limit: expect.stringMatching(/^[1-9]\d*ugnot$/) })
+    expect(await within(dialog).findByText('Sub-grant #9 created.')).toBeInTheDocument()
+    const msgs = txMsgs(doContract)
+    expect(msgs.map((m) => m.type)).toEqual(['/vm.m_call', '/auth.m_create_session'])
+    expect(msgs[0]!.value).toMatchObject({ func: 'DelegateGrant', args: ['3', CHILD.address, 'session', `budget=500000;max=5000000;payees=${PAYEE};period=day`] })
+    expect(msgs[1]!.value).toMatchObject({ creator: OWNER, session_key: CHILD_ANY, spend_limit: expect.stringMatching(/^[1-9]\d*ugnot$/) })
+  })
+
+  it('reuses a live session key that covers Behalf until the sub-grant ends', async () => {
+    const w = subWorld({})
+    const { doContract } = subWorld({ sessions: [w.live] })
+    const dialog = await openDelegate()
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Agent with a session key/ }))
+    fireEvent.change(within(dialog).getByLabelText('Sub-agent public key'), { target: { value: CHILD.gpub } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
+    expect(await within(dialog).findByText('Sub-grant #9 created.')).toBeInTheDocument()
+    expect(txMsgs(doContract).map((m) => m.value.func ?? m.type)).toEqual(['DelegateGrant'])
+  })
+
+  it('refuses a live session key outside Behalf or ending before the sub-grant', async () => {
+    const w = subWorld({})
+    for (const [s, msg] of [
+      [{ ...w.live, allowPaths: ['vm/exec:gno.land/r/someone'] }, /can’t call Behalf/],
+      [{ ...w.live, expiresAt: END - 1 }, /ends .* before the sub-grant does/],
+    ] as const) {
+      const { doContract } = subWorld({ sessions: [s] })
+      const r = render(
+        <MemoryRouter initialEntries={['/grants/3']}>
+          <App />
+        </MemoryRouter>,
+      )
+      await screen.findByText('Live')
+      fireEvent.click(screen.getByRole('button', { name: /^Create a sub-grant/ }))
+      const dialog = screen.getByRole('dialog', { name: 'Create a sub-grant' })
+      fireEvent.change(within(dialog).getByLabelText('Budget'), { target: { value: '0.5' } })
+      fireEvent.click(within(dialog).getByRole('radio', { name: /Agent with a session key/ }))
+      fireEvent.change(within(dialog).getByLabelText('Sub-agent public key'), { target: { value: CHILD.gpub } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
+      expect(await within(dialog).findByText(msg)).toBeInTheDocument()
+      expect(doContract).not.toHaveBeenCalled()
+      r.unmount()
+    }
+  })
+
+  it('delegates to a bridge agent on a fresh key, then hands it the key', async () => {
+    const { doContract, posts } = subWorld({ bridge: { name: 'app-agent', label: 'Behalf demo agent', bound: false, maxTtlSeconds: 86400 } })
+    const dialog = await openDelegate()
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Bridge agent/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
+    expect(await within(dialog).findByText('The bridge agent is live with its key.')).toBeInTheDocument()
+    const msgs = txMsgs(doContract)
+    expect(msgs.map((m) => m.type)).toEqual(['/vm.m_call', '/auth.m_create_session'])
+    expect(msgs[0]!.value).toMatchObject({ args: ['3', CHILD.address, 'session', expect.any(String)] })
+    expect(msgs[1]!.value).toMatchObject({ session_key: CHILD_ANY, spend_limit: '14064000ugnot' })
+    expect(posts.map((p) => p.path)).toEqual(['/api/sessions/prepare', '/api/sessions/commit'])
+    expect(localStorage.getItem('behalf.pendingSession.9')).toBeNull()
+  })
+
+  it('reuses the key a bridge agent already holds for the owner, and says so when it is this grant’s agent', async () => {
+    const live = { address: CHILD.address, pubKey: CHILD_ANY, expiresAt: END, expired: false, spendLimit: '14064000ugnot', spendUsed: '0ugnot', allowPaths: ['vm/exec:gno.land/r/' + OWNER], bridgeManaged: true }
+    const { doContract, posts } = subWorld({ sessions: [live], bridge: { name: 'app-agent', label: 'Behalf demo agent', bound: true, address: CHILD.address, master: OWNER, maxTtlSeconds: 86400 } })
+    const dialog = await openDelegate()
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Bridge agent/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
+    expect(await within(dialog).findByText('Sub-grant #9 created.')).toBeInTheDocument()
+    expect(txMsgs(doContract).map((m) => m.value.func ?? m.type)).toEqual(['DelegateGrant'])
+    expect(posts).toEqual([])
+    expect(within(dialog).getByText(/Reuses the key Behalf demo agent already holds/)).toBeInTheDocument()
+  })
+})
+
+describe('Bridge sub-agent setup', () => {
+  afterEach(() => localStorage.clear())
+
+  it('resumes handing an on-chain key to the bridge agent from the sub-grant page', async () => {
+    localStorage.setItem('behalf.pendingSession.9', JSON.stringify({ key: CHILD_ANY, address: CHILD.address, expires: END, limit: '14064000', bridgeAgent: 'app-agent' }))
+    let commits = 0
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (u: string, init?: RequestInit) => {
+        if (init?.method === 'POST' && u === '/api/sessions/commit') {
+          return ++commits === 1
+            ? json({ error: 'agent busy' }, 400)
+            : json({ name: 'app-agent', label: 'Behalf demo agent', bound: true, address: CHILD.address, master: OWNER })
+        }
+        if (u === '/api/config') return json({ ...config, bridgeAgents: [{ name: 'app-agent', label: 'Behalf demo agent', bound: false, maxTtlSeconds: 86400 }] })
+        if (u === '/api/grants/9') return json(grant({ id: 9, parent: 3, root: 3, agent: CHILD.address, rules: SUB_RULES }))
+        if (u === '/api/grants/3') return json(grant())
+        if (u === '/api/holds?grant=3') return json({ root: '3', holds: [] })
+        if (u === '/api/sessions?account=' + OWNER) {
+          return json({ sessions: [{ address: CHILD.address, pubKey: CHILD_ANY, expiresAt: END, expired: false, spendLimit: '14064000ugnot', spendUsed: '0ugnot', allowPaths: [], bridgeManaged: true }] })
+        }
+        return json({ error: 'x' }, 500)
+      }),
+    )
+    window.adena = {
+      AddEstablish: async () => ok('CONNECTION_SUCCESS'),
+      AddNetwork: async () => ok('ADD_NETWORK_SUCCESS'),
+      SwitchNetwork: async () => ok('SWITCH_NETWORK_SUCCESS'),
+      GetAccount: async () => ok('GET_ACCOUNT', { address: OWNER, chainId: 'dev' }),
+      DoContract: vi.fn(),
+      On: () => {},
+    } as unknown as AdenaApi
+    at('/grants/9')
+    const hand = await screen.findByRole('button', { name: 'Hand the key to the bridge agent' })
+    fireEvent.click(hand)
+    expect(await screen.findByText('agent busy')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Hand the key to the bridge agent' }))
+    await vi.waitFor(() => expect(localStorage.getItem('behalf.pendingSession.9')).toBeNull())
+    expect(commits).toBe(2)
   })
 })
 

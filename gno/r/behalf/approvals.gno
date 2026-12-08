@@ -103,9 +103,8 @@ func preByTask(id string) *PreApproval {
 }
 
 // approvalTask renders p as the A2A task it stands for. A pending request
-// past its deadline reads as expirePre would leave it, closed at the
-// deadline; the record is not written, so it stays pending (and counted)
-// until a tx expires it.
+// past its deadline reads exactly as expirePre will leave it; the record
+// stays pending (and counted) until a tx expires it.
 func approvalTask(id string, p *PreApproval) *a2a.Task {
 	t := &a2a.Task{
 		ID: id, ContextID: strconv.FormatUint(p.GrantID, 10), Client: mustGrant(p.GrantID).Agent.String(), Provider: agents.BehalfPath,
@@ -157,7 +156,7 @@ func requestApproval(leaf, root *Grant, payee string, amount int64, paymentID st
 		}
 		leaf.PendingKeys = live
 		for _, p := range stale {
-			expirePre(p, now)
+			expirePre(p)
 		}
 	}
 	if len(leaf.PendingKeys) >= maxPending {
@@ -207,13 +206,14 @@ func closePre(p *PreApproval, state string, now int64) {
 }
 
 // expirePre ends a live pre-approval at its deadline: a pending one's task is
-// cancelled, an approved one's stays completed.
-func expirePre(p *PreApproval, now int64) {
+// cancelled, closed at the deadline as approvalTask already reads it; an
+// approved one's stays completed.
+func expirePre(p *PreApproval) {
 	state := preExpired
 	if p.State == preApproved {
 		state = preLapsed
 	}
-	closePre(p, state, now)
+	closePre(p, state, p.Deadline)
 	leaf := mustGrant(p.GrantID)
 	chain.Emit("ApprovalExpired", "task", taskID(leaf.Root, p), "grant", strconv.FormatUint(p.GrantID, 10), "paymentId", p.PaymentID)
 	appendLog(p.GrantID, "cancelled", policy.ReasonExpired, p.Payee, p.Amount, p.PaymentID)
@@ -234,7 +234,7 @@ func gcApprovals(root *Grant, now int64) {
 	}
 	for _, k := range dead {
 		if p := getPre(k); p != nil && p.State == prePending {
-			expirePre(p, now)
+			expirePre(p)
 		}
 		pre.Remove(k)
 	}
@@ -268,9 +268,8 @@ func decide(cur realm, taskID string) (*PreApproval, *Grant, string) {
 	if p.State != prePending {
 		return nil, nil, reasonBadState
 	}
-	now := time.Now().Unix()
-	if now >= p.Deadline {
-		expirePre(p, now)
+	if time.Now().Unix() >= p.Deadline {
+		expirePre(p)
 		return nil, nil, policy.ReasonExpired
 	}
 	return p, leaf, policy.ReasonOK
@@ -316,7 +315,12 @@ func CancelTask(cur realm, taskID string) string {
 	if p.State != prePending {
 		return reasonBadState
 	}
-	closePre(p, preCancelled, time.Now().Unix())
+	now := time.Now().Unix()
+	if now >= p.Deadline {
+		expirePre(p)
+		return policy.ReasonExpired
+	}
+	closePre(p, preCancelled, now)
 	chain.Emit("ApprovalCancelled", "task", taskID, "grant", strconv.FormatUint(p.GrantID, 10), "paymentId", p.PaymentID)
 	appendLog(p.GrantID, "cancelled", "", p.Payee, p.Amount, p.PaymentID)
 	return policy.ReasonOK

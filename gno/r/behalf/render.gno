@@ -247,7 +247,13 @@ func renderGrant(g *Grant) string {
 		c := g.Counters.Roll(g.Rules, now)
 		b.WriteString("- Per " + g.Rules.Period + ": " + bar(c.PeriodSpent, g.Rules.PeriodBudget) + "\n")
 	}
-	b.WriteString("- [Pending approvals](" + realmLink("grant/"+u64(g.ID)+"/approvals") + "): " + strconv.Itoa(len(g.PendingKeys)) + "\n")
+	open := 0
+	for _, k := range g.PendingKeys {
+		if p := getPre(k); p != nil && now < p.Deadline {
+			open++
+		}
+	}
+	b.WriteString("- [Pending approvals](" + realmLink("grant/"+u64(g.ID)+"/approvals") + "): " + strconv.Itoa(open) + "\n")
 
 	b.WriteString("\n## Children\n\n")
 	if len(g.Children) == 0 {

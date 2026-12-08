@@ -14,12 +14,12 @@ import { grantOf } from '../lib/activity'
 import { ap2Errors, fromIssueJson } from '../lib/ap2'
 import type { Grant, HoldEntry, SessionInfo } from '../lib/api'
 import { cn } from '../lib/cn'
-import { checkDelegate, newDelegateForm, type DelegateField, type DelegateForm } from '../lib/delegateForm'
+import { checkDelegate, newDelegateForm, reusedSessionProblem, type DelegateField, type DelegateForm } from '../lib/delegateForm'
 import { formatDate, formatDateTime, parseStored, payeeLabel, type Labels } from '../lib/grantForm'
 import { countNodes, grantStatus, loadTree, otherGrantsOfAgent, statusLabel, statusTone, type GrantNode } from '../lib/grants'
 import { sessionLimitGnot } from '../lib/sizing'
 import { addSession, bindAP2, delegate, reclaim, revoke, withdraw } from '../lib/owner'
-import { clearPending, loadPending } from '../lib/pending'
+import { clearPending, loadPending, savePending } from '../lib/pending'
 import { bridgeError, bridgeKey, commitBridge, stale, type BridgeKey } from '../lib/bridge'
 import { parsePubKey } from '../lib/pubkey'
 import type { Period } from '../lib/rules'
@@ -131,7 +131,9 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
   const rules = parseStored(g.rules)
   // A bridge agent's key is drawn per grant: once gone, no key can serve
   // this grant's agent address again.
-  const bridgeKeyGone = !loadPending(String(g.id))?.bridgeAgent && !!cfg?.bridgeAgents?.some((a) => a.address === g.agent)
+  const pending = loadPending(String(g.id))
+  const bridgeBound = !!cfg?.bridgeAgents?.some((a) => a.address === g.agent)
+  const bridgeKeyGone = !pending?.bridgeAgent && bridgeBound
   const status = grantStatus(g)
   const isOwner = address === g.owner
   const session = sessions.find((s) => s.address === g.agent && !s.expired)
@@ -171,6 +173,9 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
         ) : (
           <FinishSetup grant={g} expired={expiredSession} onDone={reload} />
         ))}
+      {isOwner && session && pending?.bridgeAgent && pending.address === g.agent && !bridgeBound && status === 'active' && (
+        <FinishBind grant={g} agent={pending.bridgeAgent} onDone={reload} />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-2">
@@ -359,6 +364,35 @@ function Holds({ holds, labels, onChange }: { holds: HoldEntry[]; labels: Labels
         </div>
       )}
       {key && <TxStatus state={tx.state} success="Reclaimed: the held amount is free again." />}
+    </Card>
+  )
+}
+
+// FinishBind hands a bridge agent the key already on chain for this grant.
+function FinishBind({ grant, agent, onDone }: { grant: Grant; agent: string; onDone: () => void }) {
+  const { api } = useWallet()
+  const [binding, setBinding] = useState('')
+  const bind = async () => {
+    setBinding('binding')
+    try {
+      await commitBridge(api, agent, grant.agent)
+    } catch (e) {
+      setBinding(bridgeError(e, grant.owner))
+      return
+    }
+    clearPending(String(grant.id))
+    onDone()
+  }
+  return (
+    <Card className="flex flex-col gap-3 border-accent/50">
+      <h2 className="font-semibold">Finish setup</h2>
+      <p className="text-sm text-muted">The agent’s key is on chain, but the bridge agent hasn’t taken it yet, so it can’t act.</p>
+      {binding !== '' && binding !== 'binding' && <p className="text-sm text-danger">{binding}</p>}
+      <div>
+        <Button onClick={() => void bind()} disabled={binding === 'binding'}>
+          {binding === 'binding' ? 'Handing the key over…' : 'Hand the key to the bridge agent'}
+        </Button>
+      </div>
     </Card>
   )
 }
@@ -714,10 +748,11 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
   const done = tx.state.phase === 'ok'
   const ok = Object.keys(c.errors).length === 0 && c.constraints !== ''
 
-  const bind = async (k: BridgeKey) => {
+  const bind = async (k: BridgeKey, id: string) => {
     setBinding('binding')
     try {
       await commitBridge(api, k.agent, k.address)
+      clearPending(id)
       setBinding('bound')
     } catch (err) {
       setBinding(bridgeError(err, owner))
@@ -744,7 +779,15 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
         if (!k.reuse) fresh = k
       } else if (f.agentKind === 'session' && c.agent) {
         const { sessions } = await api.sessions(owner)
-        if (sessions.some((x) => x.address === c.agent!.address && !x.expired)) chk = { ...c, agent: { ...c.agent, any: undefined } }
+        const live = sessions.find((x) => x.address === c.agent!.address && !x.expired)
+        if (live) {
+          const problem = reusedSessionProblem(live, cfg!.escrow, c.expires)
+          if (problem) {
+            setPrepErr(problem)
+            return
+          }
+          chk = { ...c, agent: { ...c.agent, any: undefined } }
+        }
       }
     } catch (err) {
       setPrepErr(bridgeError(err, owner))
@@ -757,7 +800,11 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
     const session = agent.any && (f.agentKind !== 'bridge' || fresh) ? { expires: chk.sessionExpires, limit: chk.sessionLimit } : undefined
     const s = await tx.run((x) => delegate(x, grant, agent, chk.constraints, chk.stored, session))
     onOk(s)
-    if (s.phase === 'ok' && fresh) void bind(fresh)
+    if (s.phase === 'ok' && fresh && s.id) {
+      // Kept until the bridge takes the key: the sub-grant's page resumes it.
+      savePending(s.id, { key: fresh.any!, address: fresh.address, expires: fresh.expiresAt, limit: fresh.spendLimit.toString(), bridgeAgent: fresh.agent })
+      void bind(fresh, s.id)
+    }
   }
 
   return (
@@ -903,6 +950,11 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
           {prepErr}
         </Banner>
       )}
+      {tx.state.phase === 'refused' && tx.state.sent && (
+        <p className="text-xs text-warn">
+          The transaction was sent: check this grant’s sub-grants before creating it again, or you may end up with two.
+        </p>
+      )}
       {!done && (
         <SignButton state={tx.state} disabled={preparing} onClick={() => void sign()}>
           Create in Adena
@@ -913,7 +965,13 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
       {key && !key.reuse && binding !== '' && binding !== 'binding' && binding !== 'bound' && (
         <Banner tone="warn" title="The bridge agent hasn’t taken its key yet.">
           <p>{binding}</p>
-          <Button variant="secondary" className="mt-2" onClick={() => void bind(key)}>
+          <Button
+            variant="secondary"
+            className="mt-2"
+            onClick={() => {
+              if (tx.state.phase === 'ok' && tx.state.id) void bind(key, tx.state.id)
+            }}
+          >
             Try again
           </Button>
         </Banner>

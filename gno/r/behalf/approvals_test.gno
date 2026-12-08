@@ -111,8 +111,10 @@ func TestApprovalExpiredRead(cur realm, t *testing.T) {
 	task := taskOf(t, auth(cur, ag, root, payee.String(), 300, "ap-er"))
 	p := getPre(payKey(root, "ap-er"))
 	count := pendingCount
+	page := realmLink("grant/"+u64(root)+"/approvals") + "): "
 	setNow(p.Deadline - 1)
 	uassert.Equal(t, "TASK_STATE_INPUT_REQUIRED", taskState(task))
+	contains(t, Render("grant/"+u64(root)), page+"1\n")
 	setNow(p.Deadline)
 	dl := time.Unix(p.Deadline, 0).UTC().Format(time.RFC3339)
 	st := GetTaskStatus(task)
@@ -120,18 +122,33 @@ func TestApprovalExpiredRead(cur realm, t *testing.T) {
 	contains(t, st, `{"state":"TASK_STATE_CANCELED","timestamp":"`+dl+`","note":"expired"}]`)
 	uassert.Equal(t, st, Render("task/"+task))
 	contains(t, Render("task/"+task+"/view"), "expired")
+	contains(t, Render("grant/"+u64(root)), page+"0\n")
 	// reads write nothing
 	uassert.Equal(t, prePending, p.State)
 	uassert.Equal(t, int64(0), p.Closed)
 	uassert.Equal(t, count, pendingCount)
 	uassert.Equal(t, 1, pendingFor(root))
-	// the tx that expires it changes only the close time
+	// the tx that expires it leaves the task as it read
 	setNow(p.Deadline + 5)
 	uassert.Equal(t, "expired", approve(cur, owner, task))
 	uassert.Equal(t, preExpired, p.State)
 	uassert.Equal(t, 0, pendingFor(root))
-	ts := time.Unix(p.Deadline+5, 0).UTC().Format(time.RFC3339)
-	uassert.Equal(t, strings.ReplaceAll(st, dl, ts), GetTaskStatus(task))
+	uassert.Equal(t, st, GetTaskStatus(task))
+}
+
+func TestApprovalCancelAfterDeadline(cur realm, t *testing.T) {
+	ag := testutils.TestAddress("a-ag17")
+	root := openFor(cur, ag, "account", rules(approvalRules), 1000)
+	task := taskOf(t, auth(cur, ag, root, payee.String(), 300, "ap-cd"))
+	p := getPre(payKey(root, "ap-cd"))
+	setNow(p.Deadline)
+	st := GetTaskStatus(task)
+	testing.SetRealm(testing.NewUserRealm(ag))
+	uassert.Equal(t, "expired", CancelTask(cross(cur), task))
+	uassert.Equal(t, preExpired, p.State)
+	uassert.Equal(t, 0, pendingFor(root))
+	uassert.Equal(t, st, GetTaskStatus(task))
+	uassert.Equal(t, "bad_state", CancelTask(cross(cur), task))
 }
 
 func TestApprovalApprovedExpires(cur realm, t *testing.T) {

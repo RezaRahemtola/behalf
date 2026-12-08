@@ -1,8 +1,8 @@
 import { isAddress } from './address'
-import type { Grant } from './api'
+import type { Grant, SessionInfo } from './api'
 import { bridgeExpiry, type BridgeKey } from './bridge'
 import { policyMessage } from './errors'
-import { dayEnd, type Agent, type AgentKind } from './grantForm'
+import { dayEnd, formatDate, type Agent, type AgentKind } from './grantForm'
 import { MAX_SESSION_SECONDS } from './msgs'
 import { inheritExpires, narrow } from './narrow'
 import { parsePubKey } from './pubkey'
@@ -38,6 +38,7 @@ export interface CheckedDelegate {
   // within MAX_SESSION_SECONDS) and fee allowance when the dialog creates it.
   sessionExpires: number
   sessionLimit: bigint
+  expires: number // the sub-grant's end; 0 = none
   constraints: string
   stored: string
 }
@@ -78,7 +79,7 @@ export function checkDelegate(
   bridgeTtl?: number,
 ): CheckedDelegate {
   const errors: CheckedDelegate['errors'] = {}
-  const out: CheckedDelegate = { errors, agent: null, sessionExpires: 0, sessionLimit: 0n, constraints: '', stored: '' }
+  const out: CheckedDelegate = { errors, agent: null, sessionExpires: 0, sessionLimit: 0n, expires: 0, constraints: '', stored: '' }
   let field: DelegateField = 'child'
   if (f.agentKind === 'bridge') {
     field = 'bridgeAgent'
@@ -107,7 +108,9 @@ export function checkDelegate(
     else out.agent = { address: child, keyType: 'account' }
   }
   const a = out.agent?.address
-  if (a && (a === parent.agent || a === parent.owner || a === parent.approver)) {
+  if (a && f.agentKind === 'bridge' && a === parent.agent) {
+    errors[field] = 'This bridge agent already acts for this grant with that key: pick another agent.'
+  } else if (a && (a === parent.agent || a === parent.owner || a === parent.approver)) {
     errors[field] = 'The sub-agent must differ from the agent, the owner and the approver.'
   }
 
@@ -154,10 +157,28 @@ export function checkDelegate(
   }
   out.constraints = rulesString(parsed.rules)
   out.stored = rulesString(stored)
+  out.expires = Number(stored.expires)
   if (f.agentKind !== 'account') {
     const cap = f.agentKind === 'bridge' ? bridgeExpiry(bridgeTtl, nowSeconds) : nowSeconds + MAX_SESSION_SECONDS
     const end = stored.expires > 0n && stored.expires < BigInt(cap) ? Number(stored.expires) : cap
     out.sessionExpires = f.agentKind === 'bridge' && bridge ? bridge.expiresAt : end
   }
   return out
+}
+
+// reusedSessionProblem says why a live session key can't serve a sub-grant
+// ending at end (0 = never) in the realm at pkgPath, or null if it can.
+// Allow paths match like the chain's: "*", a route/type entry without a
+// path, or a path equal to or a "/"-bounded prefix of pkgPath.
+export function reusedSessionProblem(s: SessionInfo, pkgPath: string, end: number): string | null {
+  const covers = s.allowPaths.length === 0 || s.allowPaths.some((p) => {
+    if (p === '*' || p === 'vm/exec') return true
+    const path = p.startsWith('vm/exec:') ? p.slice('vm/exec:'.length) : null
+    return path !== null && (pkgPath === path || pkgPath.startsWith(path + '/'))
+  })
+  if (!covers) return 'This key’s session can’t call Behalf: revoke it on the Sessions page, or pick another key.'
+  if (end === 0 || s.expiresAt < end) {
+    return `This key’s session ends ${formatDate(s.expiresAt)}, before the sub-grant does: give the sub-grant an earlier end date, or pick another key.`
+  }
+  return null
 }
