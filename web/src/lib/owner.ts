@@ -1,4 +1,4 @@
-import type { SignedTx, Wallet } from './adena'
+import { WalletError, type SignedTx, type Wallet } from './adena'
 import type { Api, AppConfig, GasKey, Grant, SessionInfo } from './api'
 import type { CheckedGrant } from './grantForm'
 import { createSession, mCall, revokeSession, type Msg } from './msgs'
@@ -36,11 +36,30 @@ function action(c: Ctx, msgs: Msg[], gas: GasKey[], plan: Omit<Parameters<typeof
     gas,
     fee,
     run: async () => {
-      const out = await submitAndVerify({ ...plan, send: () => c.wallet.sign(msgs, { signer: c.me, gasKey: gas.length === 1 ? gas[0]! : gas }) })
+      const out = await submitAndVerify({ ...plan, send: async () => settle(c, await c.wallet.sign(msgs, { signer: c.me, gasKey: gas.length === 1 ? gas[0]! : gas })) })
       const v = id?.()
       return v === undefined ? out : { ...out, id: v }
     },
   }
+}
+
+const SETTLE_TRIES = 30
+const SETTLE_MS = 1000
+
+// settle waits for a tx the wallet returned before its block (no height:
+// Adena broadcasts sync unless asked to commit) to be committed, so the
+// chain reads after it see its effects.
+export async function settle(c: Ctx, tx: SignedTx, ms = SETTLE_MS): Promise<SignedTx> {
+  if (tx.height > 0 || !tx.hash) return tx
+  for (let i = 0; i < SETTLE_TRIES; i++) {
+    const r = await c.api.tx(tx.hash).catch(() => null)
+    if (r) {
+      if (r.failed) throw new WalletError('failed', 'The transaction failed on chain.', { hash: tx.hash })
+      return { ...tx, height: r.height, value: tx.value ?? r.value }
+    }
+    await new Promise((res) => setTimeout(res, ms))
+  }
+  return tx
 }
 
 // returned resolves a call's uint64 return value: from the wallet, else

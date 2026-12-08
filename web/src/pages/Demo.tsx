@@ -67,13 +67,16 @@ function DemoBody() {
   const { api, address } = useWallet()
   const info = useLoad('demo', () => api.demo())
   const roots = useLoad(address!, () => loadRoots(api, address!))
+  // The agent can only act while its session key on this account is live.
+  const keys = useLoad(address!, async () => (await api.sessions(address!)).sessions)
   useLiveReload((e) => e.type === 'GrantOpened' || e.type === 'Revoked', () => {
     info.reload()
     roots.reload()
+    keys.reload()
   })
   const [picked, setPicked] = useState<string>('')
 
-  if (info.loading || roots.loading) {
+  if (info.loading || roots.loading || keys.loading) {
     return (
       <div className="grid gap-6 lg:grid-cols-2" aria-busy="true" aria-label="Loading the demo">
         <Skeleton className="h-[32rem]" />
@@ -81,15 +84,16 @@ function DemoBody() {
       </div>
     )
   }
-  if (!info.data || !roots.data) {
+  if (!info.data || !roots.data || !keys.data) {
     return (
-      <Banner tone="danger" title="Couldn’t load the demo." detail={String(info.error ?? roots.error)}>
+      <Banner tone="danger" title="Couldn’t load the demo." detail={String(info.error ?? roots.error ?? keys.error)}>
         <Button
           variant="secondary"
           className="mt-2"
           onClick={() => {
             info.reload()
             roots.reload()
+            keys.reload()
           }}
         >
           Try again
@@ -98,7 +102,8 @@ function DemoBody() {
     )
   }
   const agent = info.data
-  const grants = agent.address ? roots.data.filter((r) => r.grant.agent === agent.address && grantStatus(r.grant) === 'active') : []
+  const live = keys.data.some((k) => k.address === agent.address && !k.expired)
+  const grants = agent.address && live ? roots.data.filter((r) => r.grant.agent === agent.address && grantStatus(r.grant) === 'active') : []
   if (grants.length === 0) return <Setup agent={agent} />
   const root = grants.find((r) => String(r.grant.id) === picked) ?? grants[0]!
   return (
@@ -139,7 +144,7 @@ function Setup({ agent }: { agent: DemoInfo }) {
           )}
           .
         </li>
-        <li>Budget about 5 GNOT, at most 3 GNOT per payment, and approval above 2 GNOT, with you as approver.</li>
+        <li>Budget about 5 GNOT (a daily cap, if any, no higher), at most 3 GNOT per payment, and approval above 2 GNOT, with you as approver.</li>
       </ol>
       {agent.address && (
         <p className="text-xs text-muted">
@@ -163,7 +168,7 @@ function OwnerPane({ root, grants, onPick, reload }: { root: RootGrant; grants: 
   const labels: Labels = { me: address!, agents: cfg?.agents }
   return (
     <div className="flex min-h-0 flex-col gap-6 lg:overflow-y-auto 2xl:grid 2xl:grid-cols-2 2xl:overflow-hidden">
-      <section aria-label="Owner" className="flex min-h-0 flex-col gap-4 2xl:overflow-y-auto 2xl:pr-1">
+      <section aria-label="Owner" className="flex min-h-0 shrink-0 flex-col gap-4 2xl:overflow-y-auto 2xl:pr-1">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">You, the owner</h2>
           {grants.length > 1 && (
@@ -188,7 +193,7 @@ function OwnerPane({ root, grants, onPick, reload }: { root: RootGrant; grants: 
         <h3 className="text-sm font-semibold">Approvals</h3>
         <Inbox grant={id} />
       </section>
-      <section aria-label="Live activity" className="flex min-h-0 flex-col gap-4 2xl:overflow-y-auto 2xl:pr-1">
+      <section aria-label="Live activity" className="flex min-h-0 shrink-0 flex-col gap-4 2xl:overflow-y-auto 2xl:pr-1">
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">On chain, live</h2>
         <Timeline grant={id} />
       </section>

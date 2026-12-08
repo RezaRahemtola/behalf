@@ -72,4 +72,36 @@ describe('WalletButton', () => {
     fireEvent.click(btn)
     expect(await screen.findByTitle(OWNER)).toHaveTextContent('g1jg8mtu…sqf5')
   })
+
+  it('rechecks the account when the page gets focus back', async () => {
+    stubConfig()
+    let connected = true
+    window.adena = {
+      ...fakeAdena(),
+      GetAccount: async () => (connected ? res('GET_ACCOUNT', { address: OWNER, chainId: 'dev' }) : { ...res('NOT_CONNECTED'), status: 'failure' }),
+    } as unknown as AdenaApi
+    render(ui())
+    expect(await screen.findByTitle(OWNER, undefined, { timeout: 3000 })).toBeInTheDocument()
+    connected = false
+    fireEvent.focus(window)
+    expect(await screen.findByRole('button', { name: 'Connect Adena' })).toBeInTheDocument()
+  })
+
+  it('asks to unlock a locked Adena, then shows the account', async () => {
+    stubConfig()
+    let locked = true
+    window.adena = {
+      ...fakeAdena(),
+      AddEstablish: async () => {
+        locked = false
+        return { ...res('ALREADY_CONNECTED'), status: 'failure' }
+      },
+      GetAccount: async () => (locked ? { ...res('WALLET_LOCKED'), status: 'failure', code: 2000 } : res('GET_ACCOUNT', { address: OWNER, chainId: 'dev' })),
+    } as unknown as AdenaApi
+    render(ui())
+    const btn = await screen.findByRole('button', { name: 'Unlock Adena' }, { timeout: 3000 })
+    await vi.waitFor(() => expect(btn).toBeEnabled())
+    fireEvent.click(btn)
+    expect(await screen.findByTitle(OWNER)).toHaveTextContent('g1jg8mtu…sqf5')
+  })
 })

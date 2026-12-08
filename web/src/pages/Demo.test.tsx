@@ -63,6 +63,7 @@ interface World {
   grants?: Grant[]
   taskState?: string
   hireReason?: string
+  keyLive?: boolean
 }
 
 function setup(w: World = {}) {
@@ -76,6 +77,7 @@ function setup(w: World = {}) {
     ['/api/approvals?approver=' + OWNER]: () => ({ approver: OWNER, approvals: [] }),
     ['/api/grants?owner=' + OWNER]: () => ({ grants: grants.map((g) => ({ id: String(g.id), root: String(g.id), parent: '0', depth: 0 })) }),
     '/api/grants/7': () => grant,
+    ['/api/sessions?account=' + OWNER]: () => ({ sessions: w.keyLive === false ? [] : [{ address: AGENT, expired: false }] }),
     '/api/tasks/7.dataset-1.1': () => ({
       id: '7.dataset-1.1', contextId: '7', status: { state: w.taskState ?? 'TASK_STATE_INPUT_REQUIRED', timestamp: '', message: '' },
       metadata: { gno: { client: AGENT, paymentId: 'dataset-1', deadline: Math.floor(Date.now() / 1000) + 3600, payee: SELLER, amount: 2_500_000 } },
@@ -138,6 +140,13 @@ describe('Demo', () => {
     at('/demo')
     expect(await screen.findByText('Give the agent a grant')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open a grant for the agent' })).toHaveAttribute('href', '/grants/new')
+  })
+
+  it('asks for a new grant once the owner revoked the agent’s key', async () => {
+    setup({ keyLive: false })
+    at('/demo')
+    expect(await screen.findByText('Give the agent a grant')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Hire inference' })).toBeNull()
   })
 
   it('hires inference and shows the answer, the payment and the owner’s side', async () => {

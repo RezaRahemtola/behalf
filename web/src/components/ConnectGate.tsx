@@ -26,14 +26,14 @@ export function ConnectGate({ what, children }: { what: string; children: ReactN
   }
   return (
     <EmptyState
-      title="Connect your wallet"
+      title={w.locked ? 'Adena is locked' : 'Connect your wallet'}
       action={
         <Button onClick={w.connect} disabled={!w.wallet || !w.installed || w.connecting}>
-          {w.connecting ? 'Connecting…' : 'Connect Adena'}
+          {w.connecting ? 'Connecting…' : w.locked ? 'Unlock Adena' : 'Connect Adena'}
         </Button>
       }
     >
-      Connect Adena to see and sign {what}.{w.connectError && <span className="mt-2 block text-danger">{w.connectError}</span>}
+      {w.locked ? 'Unlock' : 'Connect'} Adena to see and sign {what}.{w.connectError && <span className="mt-2 block text-danger">{w.connectError}</span>}
     </EmptyState>
   )
 }

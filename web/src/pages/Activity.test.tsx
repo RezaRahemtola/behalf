@@ -55,7 +55,8 @@ function setup(holds: Record<string, unknown> = {}) {
     'fetch',
     vi.fn(async (u: string) => {
       if (!(u in routes)) return new Response('{"error":"x"}', { status: 500 })
-      const v = routes[u]
+      const r = routes[u]
+      const v = typeof r === 'function' ? (r as () => unknown)() : r
       return v === null ? new Response('{"gone":true}', { status: 404 }) : new Response(JSON.stringify(v), { status: 200 })
     }),
   )
@@ -114,6 +115,20 @@ describe('Activity', () => {
     expect(within(rows[0]!.closest('a')!).getByText('waiting')).toBeInTheDocument()
     expect(within(rows[1]!.closest('a')!).getByText('approved')).toBeInTheDocument()
     expect(screen.getByText('Payment approved').nextSibling?.textContent).toMatch(/^2.5 GNOT to g1.* · Payment big$/)
+  })
+
+  it('lists a live request the bridge’s approvals list catches up with only later', async () => {
+    let reads = 0
+    const req = { task: '3.big.1', grant: '3', owner: OWNER, agent: PAYEE, payee: PAYEE, amount: 2_500_000, paymentId: 'big', deadline: Math.floor(Date.now() / 1000) + 600, height: 12 }
+    setup({ ['/api/approvals?approver=' + OWNER]: () => ({ approver: OWNER, approvals: ++reads > 2 ? [req] : [] }) })
+    at('/approvals')
+    await vi.waitFor(() => expect(FakeSource.last).not.toBeNull())
+    const s = FakeSource.last!
+    s.ready()
+    expect(await screen.findByText('No approvals waiting')).toBeInTheDocument()
+    s.send(ev('12:0:0', 'ApprovalRequested', { task: '3.big.1', grant: '3', owner: OWNER, approver: OWNER, amount: '2500000', payee: PAYEE, paymentId: 'big' }))
+    expect(await screen.findByRole('button', { name: 'Approve' }, { timeout: 5000 })).toBeInTheDocument()
+    expect(reads).toBe(3)
   })
 
   it('shows an empty feed', async () => {

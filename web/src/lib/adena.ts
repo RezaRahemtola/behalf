@@ -32,6 +32,9 @@ export interface DoContractTx {
   gasWanted: number
   memo?: string
   networkInfo: NetworkInfo
+  // Not in Adena's docs: without it Adena 1.23 broadcasts sync and answers
+  // after CheckTx, with no height and no return value.
+  commit?: boolean
 }
 
 export interface AdenaApi {
@@ -88,8 +91,9 @@ function errorOf(r: AdenaResponse<unknown>, log = '', hash = ''): WalletError {
   return new WalletError('other', msg, { type: t })
 }
 
-// SignedTx is a tx that Adena reports as committed. value is the first
-// return value of the first message when Adena exposes the result data.
+// SignedTx is a tx Adena sent; height is 0 when Adena answered before its
+// block. value is the first return value of the first message when Adena
+// exposes the result data.
 export interface SignedTx {
   hash: string
   height: number
@@ -176,6 +180,13 @@ export function createWallet(env: WalletEnv) {
   const accountListeners = new Set<(address: string | null) => void>()
   const networkListeners = new Set<(chainId: string) => void>()
   let hooked: AdenaApi | undefined
+  // Adena sends no changedAccount to a site the new account never connected
+  // to: every read reports a change it did not announce.
+  let last: string | null | undefined
+  const seen = (address: string | null) => {
+    if (last !== undefined && address !== last) accountListeners.forEach((l) => l(address))
+    last = address
+  }
 
   function need(): AdenaApi {
     const a = get()
@@ -188,6 +199,7 @@ export function createWallet(env: WalletEnv) {
     hooked = a
     a.On('changedAccount', (v) => {
       const addr = typeof v === 'string' && v !== '' ? v : str(obj(v).address) || null
+      last = addr
       accountListeners.forEach((l) => l(addr))
     })
     a.On('changedNetwork', (v) => {
@@ -199,8 +211,14 @@ export function createWallet(env: WalletEnv) {
   async function account(): Promise<AdenaAccount | null> {
     const a = need()
     const r = await a.GetAccount()
-    if (r.status === 'success' && r.data?.address) return r.data
-    if (NOT_CONNECTED.has(r.type)) return null
+    if (r.status === 'success' && r.data?.address) {
+      seen(r.data.address)
+      return r.data
+    }
+    if (NOT_CONNECTED.has(r.type)) {
+      seen(null)
+      return null
+    }
     throw errorOf(r)
   }
 
@@ -263,7 +281,7 @@ export function createWallet(env: WalletEnv) {
         throw new WalletError('wrong_account', `Switch Adena account to ${opts.signer}`)
       }
       const r = await a.DoContract(
-        { messages: msgs, gasFee, gasWanted, memo: opts.memo ?? '', networkInfo: { chainId: env.chainId, rpcUrl: env.rpcUrl } },
+        { messages: msgs, gasFee, gasWanted, memo: opts.memo ?? '', networkInfo: { chainId: env.chainId, rpcUrl: env.rpcUrl }, commit: true },
         { isVisibleResult: false },
       )
       if (r.status !== 'success') throw errorOf(r, failureLog(r.data), str(obj(r.data).hash))

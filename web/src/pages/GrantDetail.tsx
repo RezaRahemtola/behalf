@@ -126,9 +126,12 @@ export function GrantDetail() {
 function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessions?: SessionInfo[]; labels: Labels; reload: () => void }) {
   const sessions = loaded ?? []
   const sessionsReady = loaded !== undefined
-  const { address } = useWallet()
+  const { address, cfg } = useWallet()
   const g = data.grant
   const rules = parseStored(g.rules)
+  // A bridge agent's key is drawn per grant: once gone, no key can serve
+  // this grant's agent address again.
+  const bridgeKeyGone = !loadPending(String(g.id))?.bridgeAgent && !!cfg?.bridgeAgents?.some((a) => a.address === g.agent)
   const status = grantStatus(g)
   const isOwner = address === g.owner
   const session = sessions.find((s) => s.address === g.agent && !s.expired)
@@ -159,7 +162,15 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
         </Banner>
       )}
 
-      {isOwner && sessionsReady && g.keyType === 'session' && !session && status === 'active' && <FinishSetup grant={g} expired={expiredSession} onDone={reload} />}
+      {isOwner && sessionsReady && g.keyType === 'session' && !session && status === 'active' &&
+        (bridgeKeyGone ? (
+          <Banner tone="warn" title="The bridge agent’s key for this grant is gone.">
+            It was revoked or expired, and a bridge agent gets a new key, so a new address, for each grant: this grant can’t act again. Revoke it and
+            withdraw the free funds, or open a new grant for the agent.
+          </Banner>
+        ) : (
+          <FinishSetup grant={g} expired={expiredSession} onDone={reload} />
+        ))}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-2">

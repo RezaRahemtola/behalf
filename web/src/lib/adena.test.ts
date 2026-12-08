@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createWallet, firstResult, WalletError, type AdenaApi, type AdenaResponse } from './adena'
+import { createWallet, firstResult, WalletError, type AdenaAccount, type AdenaApi, type AdenaResponse } from './adena'
 import { mCall } from './msgs'
 
 const OWNER = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5'
@@ -75,16 +75,32 @@ describe('wallet', () => {
     await expect(w.connect()).rejects.toMatchObject({ kind: 'missing' })
   })
 
-  it('signs with networkInfo, gas and no result screen', async () => {
+  it('signs with networkInfo, gas, commit and no result screen', async () => {
     const f = fakeAdena()
     const w = createWallet(env(f.a))
     const msg = mCall(OWNER, PKG, 'Approve', ['1.p.1'])
     const tx = await w.sign([msg], { signer: OWNER, gasKey: 'Approve' })
     expect(f.a.DoContract).toHaveBeenCalledWith(
-      { messages: [msg], gasFee: 2000, gasWanted: 2000000, memo: '', networkInfo: { chainId: 'dev', rpcUrl: 'http://127.0.0.1:26657' } },
+      { messages: [msg], gasFee: 2000, gasWanted: 2000000, memo: '', networkInfo: { chainId: 'dev', rpcUrl: 'http://127.0.0.1:26657' }, commit: true },
       { isVisibleResult: false },
     )
     expect(tx).toMatchObject({ hash: 'aGFzaA==', height: 42, gasUsed: 1234567, value: 'ok' })
+  })
+
+  it('reads the committed result Adena 1.23 returns for commit: true', async () => {
+    // Shape recorded from Adena 1.23.1 (make web-e2e, OpenGrant + create_session).
+    const f = fakeAdena({
+      DoContract: vi.fn(async () =>
+        ok('TRANSACTION_SUCCESS', {
+          check_tx: { ResponseBase: { Error: null, Data: null, Log: '' }, GasWanted: '22970669', GasUsed: '628053' },
+          deliver_tx: { ResponseBase: { Error: null, Data: 'KDMgdWludDY0KQoK', Log: 'msg:0,success:true,log:,events:[]' }, GasWanted: '22970669', GasUsed: '20882457' },
+          hash: 'ef004faefbd6346dd3f8f3cf2b5c74417f8ae8dab375f1861a4e273c57bc672a',
+          height: '92',
+        }),
+      ),
+    })
+    const tx = await createWallet(env(f.a)).sign([mCall(OWNER, PKG, 'Approve', ['1.p.1'])], { signer: OWNER, gasKey: 'Approve' })
+    expect(tx).toMatchObject({ hash: 'ef004faefbd6346dd3f8f3cf2b5c74417f8ae8dab375f1861a4e273c57bc672a', height: 92, gasUsed: 20882457, value: '3' })
   })
 
   it('adds up gas for multi-message txs', async () => {
@@ -143,6 +159,20 @@ describe('wallet', () => {
     f.emit('changedAccount', OWNER)
     expect(seen).toEqual([OTHER])
     expect(f.a.On).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports an account switch Adena did not announce', async () => {
+    // Adena stays silent when it switches to an account this site never connected.
+    let connected = true
+    const f = fakeAdena({ GetAccount: vi.fn(async () => (connected ? ok('GET_ACCOUNT', { address: OWNER, chainId: 'dev' }) : (fail('NOT_CONNECTED') as AdenaResponse<AdenaAccount>))) })
+    const w = createWallet(env(f.a))
+    const seen: Array<string | null> = []
+    w.onAccountChange((a) => seen.push(a))
+    await w.account()
+    connected = false
+    await expect(w.sign([mCall(OWNER, PKG, 'Approve', ['3.p.1'])], { signer: OWNER, gasKey: 'Approve' })).rejects.toMatchObject({ kind: 'not_connected' })
+    expect(seen).toEqual([null])
+    expect(f.a.DoContract).not.toHaveBeenCalled()
   })
 })
 

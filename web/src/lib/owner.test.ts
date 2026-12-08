@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { SignedTx } from './adena'
 import { createApi, type AppConfig, type Grant } from './api'
 import { checkGrant, newGrantForm } from './grantForm'
-import { bindAP2, openGrant, reclaim, revoke, withdraw, type Ctx } from './owner'
+import { bindAP2, delegate, openGrant, reclaim, revoke, settle, withdraw, type Ctx } from './owner'
 import keys from './testdata/pubkeys.json'
 
 const key = (n: string) => keys.find((k) => k.name === n)!
@@ -145,5 +145,30 @@ describe('owner actions', () => {
     const { c, sign } = ctx({ '/api/grants/3': [200, grant({ ap2Mandate: 'a'.repeat(64) })] })
     expect(await bindAP2(c, grant(), 'b'.repeat(64), 'c'.repeat(64)).run()).toMatchObject({ status: 'refused', tx: null })
     expect(sign).not.toHaveBeenCalled()
+  })
+})
+
+describe('settle', () => {
+  const pending: SignedTx = { hash: 'aGFzaA==', height: 0, gasUsed: 0, value: undefined, raw: {} }
+
+  it('waits for a tx returned before its block, then verifies with its committed value', async () => {
+    const parent = grant()
+    const child = key('child').address
+    const { c, sign } = ctx({
+      '/api/grants/3': [200, parent],
+      '/api/txs?hash=aGFzaA%3D%3D': [
+        [404, { gone: true }],
+        [200, { hash: 'aGFzaA==', height: 9, failed: false, value: '7' }],
+      ],
+      '/api/grants/7': [200, grant({ id: 7, parent: 3, agent: child, rules: 'budget=500000;payees=' + PAYEE })],
+    })
+    sign.mockResolvedValueOnce(pending)
+    const out = await delegate(c, parent, child, 'budget=500000;payees=' + PAYEE, 'budget=500000;payees=' + PAYEE).run()
+    expect(out).toMatchObject({ status: 'ok', id: '7', tx: { height: 9, value: '7' } })
+  })
+
+  it('reports a tx that failed in its block', async () => {
+    const { c } = ctx({ '/api/txs?hash=aGFzaA%3D%3D': [200, { hash: 'aGFzaA==', height: 9, failed: true }] })
+    await expect(settle(c, pending, 1)).rejects.toMatchObject({ kind: 'failed' })
   })
 })

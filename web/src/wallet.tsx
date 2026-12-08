@@ -12,6 +12,7 @@ export interface WalletState {
   wallet: Wallet | null
   installed: boolean | null // null while waiting for a late injection
   address: string | null
+  locked: boolean // Adena answered WALLET_LOCKED; connect() asks it to unlock
   connecting: boolean
   connectError: string
   connect: () => Promise<void>
@@ -37,6 +38,7 @@ export function WalletProvider({
   const [installed, setInstalled] = useState<boolean | null>(null)
   const [connecting, setConnecting] = useState(false)
   const [connectError, setConnectError] = useState('')
+  const [locked, setLocked] = useState(false)
 
   useEffect(() => {
     api.config().then(setCfg, () => setCfgError(true))
@@ -66,14 +68,29 @@ export function WalletProvider({
   useEffect(() => {
     if (!wallet || !installed) return
     let live = true
-    wallet.account().then(
-      (a) => live && setAddress(a?.address ?? null),
-      () => {},
-    )
+    const read = () =>
+      wallet.account().then(
+        (a) => {
+          if (!live) return
+          setAddress(a?.address ?? null)
+          setLocked(false)
+        },
+        (e: unknown) => live && e instanceof WalletError && e.kind === 'locked' && setLocked(true),
+      )
+    void read()
     const off = wallet.onAccountChange(setAddress)
+    // Coming back from the Adena popup or another tab: the account may have
+    // changed, or Adena locked or unlocked, without an event.
+    const recheck = () => {
+      if (document.visibilityState === 'visible') void read()
+    }
+    window.addEventListener('focus', recheck)
+    document.addEventListener('visibilitychange', recheck)
     return () => {
       live = false
       off()
+      window.removeEventListener('focus', recheck)
+      document.removeEventListener('visibilitychange', recheck)
     }
   }, [wallet, installed])
 
@@ -83,6 +100,7 @@ export function WalletProvider({
     setConnectError('')
     try {
       setAddress((await wallet.connect()).address)
+      setLocked(false)
     } catch (e) {
       setConnectError(e instanceof WalletError ? e.message : 'Could not connect')
     } finally {
@@ -96,8 +114,8 @@ export function WalletProvider({
   )
 
   const value = useMemo<WalletState>(
-    () => ({ api, cfg, cfgError, wallet, installed, address, connecting, connectError, connect, ctx }),
-    [api, cfg, cfgError, wallet, installed, address, connecting, connectError, connect, ctx],
+    () => ({ api, cfg, cfgError, wallet, installed, address, locked, connecting, connectError, connect, ctx }),
+    [api, cfg, cfgError, wallet, installed, address, locked, connecting, connectError, connect, ctx],
   )
   return <WalletContext.Provider value={value}>{children}</WalletContext.Provider>
 }

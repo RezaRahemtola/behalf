@@ -33,6 +33,10 @@ export interface ActivityState {
 const ActivityContext = createContext<ActivityState | null>(null)
 
 const APPROVAL_TYPES = new Set(['ApprovalRequested', 'ApprovalGranted', 'ApprovalRejected', 'ApprovalExpired', 'ApprovalCancelled'])
+// The bridge's approvals list lags the stream (a cache of a few seconds plus
+// indexer lag): a live approval event re-reads it until the list agrees.
+const SYNC_TRIES = 6
+const SYNC_MS = 1500
 
 interface Feed {
   addr: string
@@ -57,6 +61,7 @@ export function ActivityProvider({ children, Source }: { children: ReactNode; So
   const listeners = useRef(new Set<(e: StreamEvent) => void>())
   const seen = useRef(new Set<string>())
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const syncs = useRef(new Set<ReturnType<typeof setTimeout>>())
 
   const dismiss = useCallback((key: string) => {
     clearTimeout(timers.current.get(key))
@@ -64,19 +69,36 @@ export function ActivityProvider({ children, Source }: { children: ReactNode; So
     setToasts((ts) => ts.filter((t) => t.key !== key))
   }, [])
 
-  const reloadApprovals = useCallback(() => {
-    if (!address) return
-    const who = address
-    api.approvals(who).then(
-      (r) => setInbox({ addr: who, list: r.approvals, error: undefined }),
-      (error: unknown) =>
-        setInbox((i) => ({
-          addr: who,
-          list: i?.addr === who ? i.list : null,
-          error,
-        })),
-    )
-  }, [api, address])
+  // loadApprovals reads the account's list; then (with until) reads again
+  // while until says the list is not there yet, SYNC_TRIES reads at most.
+  const loadApprovals = useCallback(
+    (until?: (list: Approval[]) => boolean) => {
+      if (!address) return
+      const who = address
+      const read = (tries: number) =>
+        api.approvals(who).then(
+          (r) => {
+            setInbox({ addr: who, list: r.approvals, error: undefined })
+            if (until && !until(r.approvals) && tries < SYNC_TRIES) {
+              const t = setTimeout(() => {
+                syncs.current.delete(t)
+                read(tries + 1)
+              }, SYNC_MS)
+              syncs.current.add(t)
+            }
+          },
+          (error: unknown) =>
+            setInbox((i) => ({
+              addr: who,
+              list: i?.addr === who ? i.list : null,
+              error,
+            })),
+        )
+      read(1)
+    },
+    [api, address],
+  )
+  const reloadApprovals = useCallback(() => loadApprovals(), [loadApprovals])
 
   const onEvent = useEffectEvent((addr: string, e: StreamEvent, backlog: boolean) => {
     if (seen.current.has(e.id)) return
@@ -94,7 +116,11 @@ export function ActivityProvider({ children, Source }: { children: ReactNode; So
     })
     if (backlog) return
     for (const fn of listeners.current) fn(e)
-    if (APPROVAL_TYPES.has(e.type)) reloadApprovals()
+    if (APPROVAL_TYPES.has(e.type)) {
+      const task = e.attrs.task
+      const pending = e.type === 'ApprovalRequested' && e.attrs.approver === addr
+      loadApprovals(task ? (list) => list.some((a) => a.task === task) === pending : undefined)
+    }
     const key = e.id
     setToasts((ts) => [...ts, { key, event: e }].slice(-MAX_TOASTS))
     timers.current.set(
@@ -108,7 +134,8 @@ export function ActivityProvider({ children, Source }: { children: ReactNode; So
     if (!address) return
     reloadApprovals()
     const addr = address
-    return openEventStream(
+    const pendingSyncs = syncs.current
+    const close = openEventStream(
       addr,
       {
         event: (e, backlog) => onEvent(addr, e, backlog),
@@ -128,6 +155,11 @@ export function ActivityProvider({ children, Source }: { children: ReactNode; So
       },
       Source ? { Source } : {},
     )
+    return () => {
+      close()
+      pendingSyncs.forEach(clearTimeout)
+      pendingSyncs.clear()
+    }
   }, [address, Source, reloadApprovals])
 
   useEffect(() => {

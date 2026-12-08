@@ -216,4 +216,17 @@ describe('Grants', () => {
     expect(DoContract).toHaveBeenCalledTimes(1)
     localStorage.clear()
   })
+
+  it('says a bridge agent’s grant can’t act again once its key is gone', async () => {
+    setup([grant()])
+    const routes = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (u, init) => {
+      if (u === '/api/config') return new Response(JSON.stringify({ ...config, bridgeAgents: [{ name: 'app-agent', label: 'Behalf demo agent', bound: true, address: AGENT, master: OWNER }] }), { status: 200 })
+      if (u === '/api/sessions?account=' + OWNER) return new Response(JSON.stringify({ sessions: [] }), { status: 200 })
+      return routes(u, init)
+    })
+    at('/grants/3')
+    expect(await screen.findByText('The bridge agent’s key for this grant is gone.')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Finish setup' })).toBeNull()
+  })
 })

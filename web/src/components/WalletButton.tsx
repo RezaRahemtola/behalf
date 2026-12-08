@@ -36,11 +36,11 @@ export function WalletButton() {
         <span className="text-xs text-danger">{error}</span>
       ) : (
         <span className="hidden sm:inline">
-          <Pill dot>Not connected</Pill>
+          <Pill dot>{w.locked ? 'Adena is locked' : 'Not connected'}</Pill>
         </span>
       )}
       <Button disabled={!w.wallet || !w.installed || w.connecting} onClick={w.connect}>
-        {w.connecting ? 'Connecting…' : 'Connect Adena'}
+        {w.connecting ? 'Connecting…' : w.locked ? 'Unlock Adena' : 'Connect Adena'}
       </Button>
     </div>
   )
