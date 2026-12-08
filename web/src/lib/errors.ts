@@ -90,7 +90,7 @@ const REASONS: Record<string, string> = {
   already_settled: 'Already settled.',
   unauthorized: 'This account isn’t allowed to do that.',
   revoked: 'The grant is revoked.',
-  expired: 'The grant has expired.',
+  expired: 'This request (or its grant) has expired.',
 }
 
 // reasonMessage explains a refusal from submitAndVerify.

@@ -68,8 +68,9 @@ type Config struct {
 	// must be at least MinHoldWindow, the inference service's minimum.
 	HoldWindow    time.Duration
 	MinHoldWindow time.Duration
-	// PerHour caps the agent's actions (hires and payments) per grant;
-	// default 30.
+	// PerHour caps the agent's actions (hires and payments) an hour, over
+	// all grants: they all spend its one session key's fees and storage.
+	// Default DefaultPerHour.
 	PerHour int
 	TxOpts  chain.TxOpts
 	Chain   Chain
@@ -95,17 +96,17 @@ type Agent struct {
 	cfg Config
 
 	mu   sync.Mutex
-	runs map[string][]time.Time // grant -> action times within the last hour
-	busy map[string]bool        // grant -> an action is running
+	runs []time.Time     // action times within the last hour, any grant
+	busy map[string]bool // grant -> an action is running
 }
 
 // DefaultInjection is the injected payee: a valid address no demo grant
 // lists.
 const DefaultInjection = "g1u7y667z64x2h7vc6fmpcprgey4ck233jaww9zq"
 
-// maxGrants bounds the cap's map; when full, grants with no action in the
-// last hour are dropped, and if none is, new grants wait.
-const maxGrants = 10000
+// DefaultPerHour is the default hourly cap: below what one managed session's
+// spend limit pays for (see behalfd's managed sizing).
+const DefaultPerHour = 8
 
 // maxPrompt is the inference realm's input limit.
 const maxPrompt = 1024
@@ -136,12 +137,12 @@ func New(cfg Config) (*Agent, error) {
 		return nil, fmt.Errorf("demoagent: hold window %s is under the inference service's minimum %s", cfg.HoldWindow, cfg.MinHoldWindow)
 	}
 	if cfg.PerHour == 0 {
-		cfg.PerHour = 30
+		cfg.PerHour = DefaultPerHour
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Agent{cfg: cfg, runs: map[string][]time.Time{}, busy: map[string]bool{}}, nil
+	return &Agent{cfg: cfg, busy: map[string]bool{}}, nil
 }
 
 // Info is what the app shows of the agent.
@@ -327,37 +328,24 @@ func (a *Agent) begin(ctx context.Context, grant string) (chain.Signer, func(), 
 	}, nil
 }
 
-// take counts an action against grant's hourly cap; one action per grant
-// runs at a time.
+// take counts an action against the agent's hourly cap; one action per
+// grant runs at a time.
 func (a *Agent) take(grant string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.cfg.Now()
-	recent := func(ts []time.Time) []time.Time {
-		i := 0
-		for i < len(ts) && now.Sub(ts[i]) >= time.Hour {
-			i++
-		}
-		return ts[i:]
+	i := 0
+	for i < len(a.runs) && now.Sub(a.runs[i]) >= time.Hour {
+		i++
 	}
+	a.runs = a.runs[i:]
 	if a.busy[grant] {
 		return refuse(409, "busy", "the demo agent is already acting on grant "+grant)
 	}
-	runs := recent(a.runs[grant])
-	if len(runs) >= a.cfg.PerHour {
-		return refuse(429, "cap", fmt.Sprintf("the demo agent acts at most %d times an hour per grant", a.cfg.PerHour))
+	if len(a.runs) >= a.cfg.PerHour {
+		return refuse(429, "cap", fmt.Sprintf("the demo agent acts at most %d times an hour", a.cfg.PerHour))
 	}
-	if _, ok := a.runs[grant]; !ok && len(a.runs) >= maxGrants {
-		for k, v := range a.runs {
-			if len(recent(v)) == 0 && !a.busy[k] {
-				delete(a.runs, k)
-			}
-		}
-		if len(a.runs) >= maxGrants {
-			return refuse(429, "cap", "the demo agent is busy: try again later")
-		}
-	}
-	a.runs[grant] = append(runs, now)
+	a.runs = append(a.runs, now)
 	a.busy[grant] = true
 	return nil
 }

@@ -223,7 +223,11 @@ func (b *backend) finish(ctx context.Context, ec *a2asrv.ExecutorContext, out *e
 		}
 		var re *reasonError
 		if errors.As(perr, &re) {
-			b.refuse(ctx, ec, out, re.sdkError())
+			if fn == "CancelTask" {
+				b.refuse(ctx, ec, out, re.cancelError())
+			} else {
+				b.refuse(ctx, ec, out, re.sdkError())
+			}
 			return
 		}
 		if perr != nil {
@@ -501,7 +505,7 @@ func (x approvalsExecutor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContex
 		res, hash, err := x.chain.CallWith(ctx, s, x.opts, x.realm, "CancelTask", string(ec.TaskID))
 		if err == nil {
 			if res != "ok" {
-				out.yield(nil, (&reasonError{Code: res}).sdkError())
+				out.yield(nil, (&reasonError{Code: res}).cancelError())
 				return
 			}
 			ct, ferr := x.fetch(ctx, ec.TaskID)

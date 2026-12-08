@@ -107,7 +107,7 @@ type demoConfig struct {
 	Enabled bool   `json:"enabled"`
 	Client  string `json:"client"`  // managed client it acts as
 	Payee   string `json:"payee"`   // the app's dataset seller (g1 address or realm path)
-	PerHour int    `json:"perHour"` // actions per grant and hour; default 30
+	PerHour int    `json:"perHour"` // actions an hour over all grants; default demoagent.DefaultPerHour
 	// Owners are the grant owners the agent acts for; empty acts for none.
 	Owners []string `json:"owners"`
 	// InjectionPayee is the payee the prompt-injection beat tries; default
@@ -693,14 +693,25 @@ func (c *config) signer(name string) (chain.Signer, error) {
 	return s, nil
 }
 
-// managedSpend sizes every managed session: 10 holds, 2 approval requests
-// and 20 other calls at the bridge's gas fee, +20 %.
+// managedSizing is what every managed session's spend limit pays for, at
+// the bridge's gas fee, +20 %.
+var managedSizing = session.Sizing{Authorizes: 10, Approvals: 2, Calls: 20, CallBytes: 2000, MarginPct: 20}
+
+// demoActionsAfforded is how many demo actions a managed session pays for:
+// each places at most one hold and makes at most two other calls (submit,
+// cancel). demo.perHour may not exceed it.
+func demoActionsAfforded() int {
+	return min(managedSizing.Authorizes, managedSizing.Calls/2)
+}
+
 func (c *config) managedSpend() (int64, error) {
 	fee, err := c.gasFee()
 	if err != nil {
 		return 0, err
 	}
-	return session.Sizing{Authorizes: 10, Approvals: 2, Calls: 20, CallBytes: 2000, GasFee: fee, MarginPct: 20}.SpendLimit()
+	sz := managedSizing
+	sz.GasFee = fee
+	return sz.SpendLimit()
 }
 
 // sessionManager is nil without managed clients; bind is called once the
@@ -854,6 +865,8 @@ func (c *config) validateDemo() error {
 		return fmt.Errorf("demo needs web.app enabled")
 	case d.PerHour < 0:
 		return fmt.Errorf("demo.perHour must not be negative")
+	case d.PerHour > demoActionsAfforded():
+		return fmt.Errorf("demo.perHour %d: a managed session's spend limit pays for %d actions", d.PerHour, demoActionsAfforded())
 	case d.Payee != "" && !validAddress(d.Payee) && !strings.HasPrefix(d.Payee, "gno.land/r/"):
 		return fmt.Errorf("demo.payee %q: want a g1 address or a gno.land/r/ realm path", d.Payee)
 	case d.InjectionPayee != "" && !validAddress(d.InjectionPayee):

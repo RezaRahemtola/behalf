@@ -26,7 +26,7 @@
   "sessions": {"master": "test1", "dir": "sessions"},
   "reclaim": {"signer": "test1", "lookback": 5000, "max": 20},
   "web": {"gnoweb": "http://127.0.0.1:8888", "app": {"enabled": true, "rpcPublic": "http://127.0.0.1:26657"}},
-  "demo": {"enabled": false, "client": "app-agent", "owners": ["g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"]},
+  "demo": {"enabled": false, "client": "app-agent", "owners": ["g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"], "payee": "g1REPLACE_WITH_DEV_SEED_PAYEE"},
   "inference": {
     "operator": "test1",
     "facilitator": "http://127.0.0.1:8402",

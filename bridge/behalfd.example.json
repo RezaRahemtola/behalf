@@ -16,10 +16,12 @@
   "signers": {
     "owner": {"keybase": {"home": "keys", "name": "behalf-owner", "passwordFile": "secrets/owner.pass"}},
     "sweeper": {"keybase": {"home": "keys", "name": "behalf-sweeper", "passwordFile": "secrets/sweeper.pass"}},
-    "demo-agent": {"sessionFile": "sessions/demo-agent.json"}
+    "demo-agent": {"sessionFile": "sessions/demo-agent.json"},
+    "app-agent": {"sessionFile": "sessions/app-agent.json", "managed": true}
   },
   "clients": [
-    {"name": "demo-agent", "tokenEnv": "BEHALF_TOKEN_DEMO_AGENT", "signer": "demo-agent"}
+    {"name": "demo-agent", "tokenEnv": "BEHALF_TOKEN_DEMO_AGENT", "signer": "demo-agent"},
+    {"name": "app-agent", "label": "Behalf demo agent", "tokenEnv": "BEHALF_TOKEN_APP_AGENT", "signer": "app-agent"}
   ],
   "agents": [
     {"name": "echo", "realm": "gno.land/r/{ns}/agents/echo/v0", "kind": "realm"},
@@ -46,6 +48,7 @@
     "image": "https://behalf.example.org/static/agent.png",
     "agents": {}
   },
+  "demo": {"enabled": false, "client": "app-agent", "owners": [], "payee": "g1REPLACE_WITH_DATASET_SELLER", "perHour": 4},
   "inference": {
     "operator": "owner",
     "facilitator": "http://127.0.0.1:8402",

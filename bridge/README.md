@@ -106,7 +106,7 @@ and keep `sessions/` on persistent storage with mode 0700.
 ### Demo agent
 
 `"demo": {"enabled": true, "client": "<managed client>", "owners": ["g1…"],
-"payee": "<g1… or realm>", "injectionPayee": "g1…", "perHour": 30}` (off by
+"payee": "<g1… or realm>", "injectionPayee": "g1…", "perHour": 8}` (off by
 default; needs `inference` and `web.app`) lets the app's Demo page drive that
 bridge agent:
 
@@ -126,12 +126,23 @@ bridge agent:
 - `GET /api/demo`: the agent's client name, current address, payee and
   injection payee (also in `/api/config.demo`).
 
+Both example configs carry the bridge agent `app-agent` (a managed signer
+and client) and a `demo` section that is off. To turn it on, set `enabled`,
+list the grant owners it may act for in `owners`, and replace `payee`'s
+placeholder with the dataset seller's address: on the local stack, dev-seed's
+`payee` (`gnokey list -home .cache/dev-keys`; `scripts/demo.sh up` fills it
+in). On a public bridge keep `perHour` small: anyone who reaches the app can
+spend those actions.
+
 The agent acts only on grants whose owner is in `owners` (empty: none) and
 whose agent is its current session key, and spends only by its own
 `Authorize`, so the grant's on-chain rules (payees, limits, approval
 threshold) bound every spend. Anyone who reaches the app can trigger it on
-such a grant, which is the demo's point; each grant gets `perHour` actions an
-hour, one at a time, and each IP has its own bucket. Holds placed by `pay`
+such a grant, which is the demo's point; the agent takes `perHour` actions
+an hour over all grants (default 8), one at a time per grant, and each IP
+has its own bucket. Every action spends its session key's fees and storage,
+so behalfd refuses a `perHour` above what a managed session's spend limit
+pays for (10 actions); that limit stays the hard stop over the key's life. Holds placed by `pay`
 to a payee nobody captures go back to the grant at their deadline
 (`behalfd reclaim`). The hold window is the inference service's
 (`inference.holdWindow`, default 1h).

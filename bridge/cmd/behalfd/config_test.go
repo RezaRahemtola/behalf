@@ -440,6 +440,7 @@ func TestDemoConfig(t *testing.T) {
 		"noApp":       cfg(`{"enabled":true,"client":"bot"}`, inf, `,"web":{"gnoweb":"http://w"}`),
 		"badPayee":    cfg(`{"enabled":true,"client":"bot","payee":"bob"}`, inf, app),
 		"negative":    cfg(`{"enabled":true,"client":"bot","perHour":-1}`, inf, app),
+		"overBudget":  cfg(`{"enabled":true,"client":"bot","perHour":11}`, inf, app),
 		"badOwner":    cfg(`{"enabled":true,"client":"bot","owners":["bob"]}`, inf, app),
 		"badInject":   cfg(`{"enabled":true,"client":"bot","injectionPayee":"gno.land/r/x"}`, inf, app),
 	} {
@@ -448,7 +449,7 @@ func TestDemoConfig(t *testing.T) {
 		}
 	}
 	for _, ok := range []string{
-		cfg(`{"enabled":true,"client":"bot","payee":"`+ns+`","perHour":5,"owners":["`+ns+`"]}`, inf, app),
+		cfg(`{"enabled":true,"client":"bot","payee":"`+ns+`","perHour":10,"owners":["`+ns+`"]}`, inf, app),
 		cfg(`{"enabled":false,"client":"plain"}`, "", ""),
 	} {
 		if _, err := loadConfig(writeConfig(t, ok)); err != nil {

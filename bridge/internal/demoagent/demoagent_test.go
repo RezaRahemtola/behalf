@@ -262,27 +262,30 @@ func TestPay(t *testing.T) {
 	}
 }
 
-// Each grant gets PerHour actions an hour, one at a time.
+// The agent gets PerHour actions an hour over all grants, one at a time per
+// grant.
 func TestCap(t *testing.T) {
 	clock := now
 	a, f := newAgent(t, func(c *Config) { c.PerHour = 2; c.Now = func() time.Time { return clock } })
 	ctx := context.Background()
-	for i := 0; i < 2; i++ {
-		if _, err := a.Pay(ctx, "3", mallory, 1, ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := a.Hire(ctx, "3", "hi"); code(err) != "cap" {
-		t.Fatalf("third action: %v", err)
+	if _, err := a.Pay(ctx, "3", mallory, 1, ""); err != nil {
+		t.Fatal(err)
 	}
 	f.grants["6"] = grantFor(f.signer.Key().String(), false)
 	if _, err := a.Pay(ctx, "6", mallory, 1, ""); err != nil {
 		t.Fatalf("another grant: %v", err)
 	}
+	if _, err := a.Hire(ctx, "3", "hi"); code(err) != "cap" {
+		t.Fatalf("third action: %v", err)
+	}
+	if _, err := a.Pay(ctx, "6", mallory, 1, ""); code(err) != "cap" {
+		t.Fatalf("third action on another grant: %v", err)
+	}
 	clock = clock.Add(time.Hour)
 	if _, err := a.Pay(ctx, "3", mallory, 1, ""); err != nil {
 		t.Fatalf("an hour later: %v", err)
 	}
+	clock = clock.Add(time.Hour)
 	if err := a.take("7"); err != nil {
 		t.Fatal(err)
 	}
@@ -344,4 +347,11 @@ func withCfg(t *testing.T, tune ...func(*Config)) Config {
 		fn(&c)
 	}
 	return c
+}
+
+func TestDefaultPerHour(t *testing.T) {
+	a, _ := newAgent(t, func(c *Config) { c.PerHour = 0 })
+	if a.cfg.PerHour != DefaultPerHour {
+		t.Fatalf("default %d", a.cfg.PerHour)
+	}
 }

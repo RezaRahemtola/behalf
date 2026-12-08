@@ -95,6 +95,15 @@ func (e *reasonError) sdkError() error {
 	return fmt.Errorf("%w: realm returned %s", base, e.Code)
 }
 
+// cancelError is sdkError for a CancelTask refusal: "expired" (the request
+// lapsed before the cancel) leaves a task that can no longer be canceled.
+func (e *reasonError) cancelError() error {
+	if e.Code == "expired" {
+		return fmt.Errorf("%w: realm returned %s", sdk.ErrTaskNotCancelable, e.Code)
+	}
+	return e.sdkError()
+}
+
 func parseTime(s string) *time.Time {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {

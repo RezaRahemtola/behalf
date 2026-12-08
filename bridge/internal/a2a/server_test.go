@@ -69,6 +69,8 @@ type fakeChain struct {
 	txs    map[string]*chain.TxStatus
 	submit func(pkg, id, ctxID, input string) (string, string, error)
 	n      int
+	// cancelReason, when set, is r/approvals' CancelTask refusal.
+	cancelReason string
 }
 
 func newFakeChain() *fakeChain {
@@ -134,6 +136,9 @@ func (f *fakeChain) CallWith(ctx context.Context, s chain.Signer, o chain.TxOpts
 		old, ok := r.tasks[args[0]]
 		if !ok {
 			return "not_found", hash, nil
+		}
+		if pkg == "r/approvals" && f.cancelReason != "" {
+			return f.cancelReason, hash, nil
 		}
 		ct, _ := parseChainTask(old)
 		js := withClient(realmJSON(args[0], ct.ContextID, "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_CANCELED"), key)
@@ -722,6 +727,26 @@ func TestApprovalsCancelOnlyByGrantSession(t *testing.T) {
 	got, err := ts2.client(t, "approvals", sdk.TransportProtocolHTTPJSON).CancelTask(ctx, &sdk.CancelTaskRequest{ID: sdk.TaskID(id)})
 	if err != nil || got.Status.State != sdk.TaskStateCanceled {
 		t.Fatalf("session cancel %+v, %v", got, err)
+	}
+}
+
+// An approval request that lapsed before the agent's cancel can no longer be
+// canceled: not an invalid request.
+func TestApprovalsCancelExpired(t *testing.T) {
+	fc := newFakeChain()
+	id := "7.pay-big.3"
+	_, bob := testSigners(t)
+	key, _ := chain.MnemonicSigner(test1Mnemonic)
+	sess := key.AsSession(bob.Key())
+	fc.set("r/approvals", id, withClient(realmJSON(id, "7", "", "TASK_STATE_SUBMITTED", "TASK_STATE_INPUT_REQUIRED"), sess.Key().String()))
+	fc.cancelReason = "expired"
+	c := newTestServer(t, fc, &sess).client(t, "approvals", sdk.TransportProtocolJSONRPC)
+	_, err := c.CancelTask(context.Background(), &sdk.CancelTaskRequest{ID: sdk.TaskID(id)})
+	if !errors.Is(err, sdk.ErrTaskNotCancelable) || errors.Is(err, sdk.ErrInvalidParams) {
+		t.Fatalf("expired cancel: %v", err)
+	}
+	if e := (&reasonError{Code: "expired"}).sdkError(); !errors.Is(e, sdk.ErrInvalidParams) {
+		t.Fatalf("other calls keep invalid params: %v", e)
 	}
 }
 
