@@ -103,6 +103,35 @@ Deploy checklist: behind a reverse proxy set `web.trustForwardedFor` so the
 per-IP limits see client IPs (and only then: the header is trusted as is),
 and keep `sessions/` on persistent storage with mode 0700.
 
+### Demo agent
+
+`"demo": {"enabled": true, "client": "<managed client>", "payee": "<g1… or
+realm>", "perHour": 30}` (off by default; needs `inference` and `web.app`)
+lets the app's Demo page drive that bridge agent:
+
+- `POST /api/demo/hire {grant, prompt}`: the agent submits the prompt to the
+  paid inference agent, `Authorize(grant, inference realm, price, task,
+  now + holdWindow, sha256(prompt))`, and the inference service serves the
+  task against that hold: answer, signed receipt, capture. A refused
+  Authorize answers its reason and cancels the task.
+- `POST /api/demo/pay {grant, payee, amount, paymentId?}`: a bare `Authorize`
+  answering `ok:<hold>`, `needs_approval:<task>` or the refusal; retrying an
+  approved payment takes the same `paymentId`.
+- `GET /api/demo`: the agent's client name, current address and payee (also
+  in `/api/config.demo`).
+
+The agent spends only from grants naming its current session key, by its own
+`Authorize`, so the grant's on-chain rules (payees, limits, approval
+threshold) bound every spend. Anyone who reaches the app can trigger it on
+such a grant, which is the demo's point; each grant gets `perHour` actions an
+hour, one at a time, and each IP has its own bucket. Holds placed by `pay`
+to a payee nobody captures go back to the grant at their deadline
+(`behalfd reclaim`).
+
+`GET /api/agents` is the app's directory: each realm agent's card (name,
+description, skills), price (the realm's `price`), pay URLs, ERC-8004
+registration path, gnoweb links and r/agents `Stats`, cached 3 s.
+
 ## Session keys
 
 One session key per external agent: a fresh secp256k1 key, registered on the

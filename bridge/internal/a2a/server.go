@@ -586,3 +586,47 @@ func (s *Server) importApproval(ctx context.Context, a *agent, id, evType string
 		a.b.log.Warn("approval task", "task", id, "event", evType, "err", err)
 	}
 }
+
+// SendAs sends text to the named agent as client, as if over A2A with its
+// bearer token: the task is the client's, its txs signed by its signer.
+func (s *Server) SendAs(ctx context.Context, client, agentName, text string) (*sdk.Task, error) {
+	a, c, err := s.as(client, agentName)
+	if err != nil {
+		return nil, err
+	}
+	res, err := a.h.SendMessage(withPrincipal(ctx, c), &sdk.SendMessageRequest{Message: sdk.NewMessage(sdk.MessageRoleUser, sdk.NewTextPart(text))})
+	if err != nil {
+		return nil, err
+	}
+	t, ok := res.(*sdk.Task)
+	if !ok {
+		return nil, fmt.Errorf("%s answered without a task", agentName)
+	}
+	return t, nil
+}
+
+// CancelAs cancels client's task id on the named agent.
+func (s *Server) CancelAs(ctx context.Context, client, agentName, id string) error {
+	a, c, err := s.as(client, agentName)
+	if err != nil {
+		return err
+	}
+	_, err = a.h.CancelTask(withPrincipal(ctx, c), &sdk.CancelTaskRequest{ID: sdk.TaskID(id)})
+	return err
+}
+
+func (s *Server) as(client, agentName string) (*agent, *client, error) {
+	a := s.agent(agentName)
+	if a == nil {
+		return nil, nil, fmt.Errorf("agent %q not configured", agentName)
+	}
+	for _, c := range s.clients.list {
+		if c.cfg.Name == client {
+			if _, err := s.clients.signer(c); err != nil {
+				return nil, nil, err
+			}
+			return a, c, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("client %q not configured", client)
+}

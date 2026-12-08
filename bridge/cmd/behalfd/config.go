@@ -84,6 +84,8 @@ type config struct {
 	Inference *inferenceConfig `json:"inference"`
 	// ERC8004 serves the agents' ERC-8004 registration files.
 	ERC8004 *erc8004Config `json:"erc8004"`
+	// Demo lets the web app drive a managed client as the demo agent.
+	Demo *demoConfig `json:"demo"`
 
 	dir string
 }
@@ -96,6 +98,16 @@ type erc8004Config struct {
 	AgentsRealm string            `json:"agentsRealm"` // r/agents path; default <namespace>/agents/v0
 	Image       string            `json:"image"`       // optional registration image URL
 	Agents      map[string]uint64 `json:"agents"`      // agent name -> registry agent id
+}
+
+// demoConfig is the demo agent: a managed client the web app has hire the
+// paid inference agent and make payments from grants naming its session key
+// (POST /api/demo/hire and /api/demo/pay). Off unless enabled.
+type demoConfig struct {
+	Enabled bool   `json:"enabled"`
+	Client  string `json:"client"`  // managed client it acts as
+	Payee   string `json:"payee"`   // the app's dataset seller (g1 address or realm path)
+	PerHour int    `json:"perHour"` // actions per grant and hour; default 30
 }
 
 // inferenceConfig is the paid inference service of one paid realm agent.
@@ -171,7 +183,9 @@ func (c *config) webConfig() (*web.Config, error) {
 	}
 	for _, ac := range c.Agents {
 		if ac.Kind == a2a.KindRealm {
-			out.Agents = append(out.Agents, web.RealmAgent{Name: ac.Name, Realm: ac.Realm, Paid: ac.Paid})
+			_, registered := c.erc8004Agents()[ac.Name]
+			out.Agents = append(out.Agents, web.RealmAgent{Name: ac.Name, Realm: ac.Realm, Paid: ac.Paid,
+				PayURL: c.payURL(ac.Name), MPPURL: c.mppURL(ac.Name), Registration: registered})
 		}
 	}
 	if a := w.App; a != nil && a.Enabled {
@@ -419,6 +433,9 @@ func (c *config) validate() error {
 		return err
 	}
 	if err := c.validateERC8004(); err != nil {
+		return err
+	}
+	if err := c.validateDemo(); err != nil {
 		return err
 	}
 	if c.BaseURL == "" {
@@ -793,6 +810,40 @@ func (c *config) validateERC8004() error {
 			return fmt.Errorf("erc8004.agents: %s and %s share id %d", other, name, id)
 		}
 		ids[id] = name
+	}
+	return nil
+}
+
+// erc8004Agents are the agents with a served ERC-8004 registration file.
+func (c *config) erc8004Agents() map[string]uint64 {
+	if c.ERC8004 == nil {
+		return nil
+	}
+	return c.ERC8004.Agents
+}
+
+func (c *config) validateDemo() error {
+	d := c.Demo
+	if d == nil || !d.Enabled {
+		return nil
+	}
+	var cc *clientConfig
+	for i := range c.Clients {
+		if c.Clients[i].Name == d.Client {
+			cc = &c.Clients[i]
+		}
+	}
+	switch {
+	case cc == nil || !c.Signers[cc.Signer].Managed:
+		return fmt.Errorf("demo.client %q: want a managed client", d.Client)
+	case c.Inference == nil:
+		return fmt.Errorf("demo needs the inference section: the demo agent hires it")
+	case c.Web == nil || c.Web.App == nil || !c.Web.App.Enabled:
+		return fmt.Errorf("demo needs web.app enabled")
+	case d.PerHour < 0:
+		return fmt.Errorf("demo.perHour must not be negative")
+	case d.Payee != "" && !validAddress(d.Payee) && !strings.HasPrefix(d.Payee, "gno.land/r/"):
+		return fmt.Errorf("demo.payee %q: want a g1 address or a gno.land/r/ realm path", d.Payee)
 	}
 	return nil
 }

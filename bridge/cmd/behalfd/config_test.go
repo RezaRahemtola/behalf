@@ -167,7 +167,8 @@ func TestWebAppConfig(t *testing.T) {
 		wc.ChainID != "dev" || wc.Namespace != ns || wc.AgentsRealm != "gno.land/r/"+ns+"/agents/v0" {
 		t.Fatalf("%+v %v", wc, err)
 	}
-	if len(wc.Agents) != 3 || wc.Agents[2] != (web.RealmAgent{Name: "inference", Realm: "gno.land/r/" + ns + "/agents/inference/v0", Paid: true}) {
+	if len(wc.Agents) != 3 || wc.Agents[2] != (web.RealmAgent{Name: "inference", Realm: "gno.land/r/" + ns + "/agents/inference/v0", Paid: true,
+		PayURL: "http://127.0.0.1:8090/pay/inference", MPPURL: "http://127.0.0.1:8090/mpp/inference"}) {
 		t.Errorf("realm agents %+v", wc.Agents)
 	}
 	c.Web.App.RPCPublic = ""
@@ -417,5 +418,39 @@ func TestSessionUnbind(t *testing.T) {
 	}
 	if code := sessionUnbind([]string{"-config", p, "-name", "nope", "-yes"}, &out, &errb); code != 2 {
 		t.Fatal("unknown client accepted")
+	}
+}
+
+// The demo needs a managed client, the inference service and the app.
+func TestDemoConfig(t *testing.T) {
+	const ns = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+	cfg := func(demo, inference, app string) string {
+		return `{"listen":"127.0.0.1:1","rpc":"r","chainId":"dev","escrow":"gno.land/r/` + ns + `/behalf/v0",
+			"agents":[{"name":"inference","realm":"gno.land/r/x/inf","paid":true}],
+			"signers":{"bot":{"sessionFile":"sessions/bot.json","managed":true},"k":{"mnemonicFile":"m"}},
+			"clients":[{"name":"bot","signer":"bot","tokenEnv":"T"},{"name":"plain","signer":"k","tokenEnv":"U"}]` +
+			inference + app + `,"demo":` + demo + `}`
+	}
+	const inf = `,"inference":{"operator":"k","facilitator":"http://f","receiptKeyFile":"r.key","llm":{"baseURL":"http://l","model":"m"}}`
+	const app = `,"web":{"gnoweb":"http://w","app":{"enabled":true}}`
+	for name, bad := range map[string]string{
+		"plainClient": cfg(`{"enabled":true,"client":"plain"}`, inf, app),
+		"unknown":     cfg(`{"enabled":true,"client":"nope"}`, inf, app),
+		"noInference": cfg(`{"enabled":true,"client":"bot"}`, "", app),
+		"noApp":       cfg(`{"enabled":true,"client":"bot"}`, inf, `,"web":{"gnoweb":"http://w"}`),
+		"badPayee":    cfg(`{"enabled":true,"client":"bot","payee":"bob"}`, inf, app),
+		"negative":    cfg(`{"enabled":true,"client":"bot","perHour":-1}`, inf, app),
+	} {
+		if _, err := loadConfig(writeConfig(t, bad)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	for _, ok := range []string{
+		cfg(`{"enabled":true,"client":"bot","payee":"`+ns+`","perHour":5}`, inf, app),
+		cfg(`{"enabled":false,"client":"plain"}`, "", ""),
+	} {
+		if _, err := loadConfig(writeConfig(t, ok)); err != nil {
+			t.Errorf("rejected: %v", err)
+		}
 	}
 }

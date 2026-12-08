@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"behalf/bridge/internal/demoagent"
 	"behalf/bridge/internal/session"
 )
 
@@ -68,6 +69,8 @@ func (s *Server) registerApp(mux *http.ServeMux) {
 	mux.Handle("GET /api/config", s.limitedBy(s.cfgLimiter, http.HandlerFunc(s.apiConfig)))
 	s.registerAPI(mux)
 	s.registerSessions(mux)
+	mux.Handle("GET /api/agents", s.limited(http.HandlerFunc(s.apiAgents)))
+	s.registerDemo(mux)
 }
 
 // serveApp serves a built file, or index.html for any other path outside
@@ -137,6 +140,8 @@ type apiConfig struct {
 	Sizing      SessionSizing       `json:"sessionSizing"`
 	// BridgeAgents are the bridge-run agents an owner can give a session.
 	BridgeAgents []session.AgentInfo `json:"bridgeAgents"`
+	// Demo is the demo agent; absent when the demo is off.
+	Demo *demoagent.Info `json:"demo,omitempty"`
 }
 
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +156,10 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.cfg.BridgeAgents != nil {
 		out.BridgeAgents = s.cfg.BridgeAgents.Agents()
+	}
+	if s.cfg.Demo != nil {
+		i := s.cfg.Demo.Info()
+		out.Demo = &i
 	}
 	bz, err := json.Marshal(out)
 	if err != nil {

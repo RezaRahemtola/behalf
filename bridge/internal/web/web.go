@@ -112,6 +112,12 @@ type Config struct {
 	// BridgeAgents, when set with App, serves /api/sessions/prepare and
 	// /api/sessions/commit and lists the agents in /api/config.
 	BridgeAgents BridgeAgents
+	// Cards gives the A2A card served for a realm agent name (for
+	// /api/agents); nil leaves cards out.
+	Cards func(name string) any
+	// Demo, when set with App, serves /api/demo, /api/demo/hire and
+	// /api/demo/pay.
+	Demo Demo
 	// RateLimit defaults to 2/s with burst 10.
 	RateLimit RateLimit
 	// TrustForwardedFor takes the client IP from the last X-Forwarded-For
@@ -126,6 +132,11 @@ type RealmAgent struct {
 	Name  string `json:"name"`
 	Realm string `json:"realm"`
 	Paid  bool   `json:"paid"`
+	// PayURL and MPPURL are where its tasks are paid (x402, MPP).
+	PayURL string `json:"payUrl,omitempty"`
+	MPPURL string `json:"mppUrl,omitempty"`
+	// Registration is set when behalfd serves its ERC-8004 registration file.
+	Registration bool `json:"registration,omitempty"`
 }
 
 // Server serves the pages and sends backup pushes.
@@ -144,6 +155,7 @@ type Server struct {
 	cfgLimiter *limiter
 	// prepLimiter is the extra bucket of /api/sessions/prepare.
 	prepLimiter *limiter
+	demoLimiter *limiter
 	store       *store
 	sender      *webpush.Sender
 	csp         string
@@ -183,6 +195,7 @@ func New(c Chain, feed Subscriber, cfg Config) (*Server, error) {
 		limiter:     newLimiter(cfg.RateLimit, 10000),
 		cfgLimiter:  newLimiter(RateLimit{PerSecond: cfg.RateLimit.PerSecond * 5, Burst: cfg.RateLimit.Burst * 5}, 10000),
 		prepLimiter: newLimiter(prepareRate, 10000),
+		demoLimiter: newLimiter(demoRate, 10000),
 	}
 	if cfg.App != nil {
 		a := *cfg.App

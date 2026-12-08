@@ -52,6 +52,9 @@ type fakeChain struct {
 	calls    int
 	// times are block times by height; a missing height fails the lookup.
 	times map[int64]time.Time
+	// evals answers QEval "<pkg>.<expr>"; stats answers r/agents Stats by id.
+	evals map[string]string
+	stats map[string]string
 }
 
 func (f *fakeChain) BlockTimeAt(_ context.Context, h int64) (time.Time, error) {
@@ -72,6 +75,9 @@ func (f *fakeChain) QEval(_ context.Context, pkg, expr string) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
+	if v, ok := f.evals[pkg+"."+expr]; ok {
+		return v, nil
+	}
 	id, ok := strings.CutPrefix(expr, "GetGrant(")
 	if id, ok = strings.CutSuffix(id, ")"); !ok || pkg != escrow || !canonicalUint(id) {
 		return "", fmt.Errorf("unexpected qeval %s.%s", pkg, expr)
@@ -89,6 +95,12 @@ func (f *fakeChain) QEvalCall(_ context.Context, pkg, fn string, args ...string)
 	f.calls++
 	if f.err != nil {
 		return "", f.err
+	}
+	if fn == "Stats" && pkg == agentsRealm && len(args) == 1 {
+		if v, ok := f.stats[args[0]]; ok {
+			return v, nil
+		}
+		return "{}", nil
 	}
 	src, ok := map[string]map[string]string{"GetTaskStatus": f.tasks, "GetHold": f.holds}[fn]
 	if pkg != escrow || !ok || len(args) != 1 {

@@ -438,20 +438,50 @@ func (s *Service) serveHeld(w http.ResponseWriter, r *http.Request, id, holdID, 
 		}
 		input = body.Input
 	}
+	res, err := s.held(context.WithoutCancel(r.Context()), id, holdID, input, price, inputHash)
+	writeResult(w, res, err)
+}
+
+// held serves task id, whose input is input, against hold holdID.
+func (s *Service) held(ctx context.Context, id, holdID, input, price, inputHash string) (*Result, error) {
 	if InputRef(input) != inputHash {
-		writeErr(w, http.StatusForbidden, "this is not task "+id+"'s input (its sha256 is not the task's inputHash)")
-		return
+		return nil, &serveError{http.StatusForbidden, "this is not task " + id + "'s input (its sha256 is not the task's inputHash)"}
 	}
-	if status, err := s.checkHold(r.Context(), id, holdID, price, inputHash); err != nil {
-		writeErr(w, status, err.Error())
-		return
+	if status, err := s.checkHold(ctx, id, holdID, price, inputHash); err != nil {
+		return nil, &serveError{status, err.Error()}
 	}
-	if !s.claim(w, id) {
-		return
+	s.mu.Lock()
+	busy := s.inflight[id]
+	s.inflight[id] = true
+	s.mu.Unlock()
+	if busy {
+		return nil, &serveError{http.StatusConflict, "task " + id + " is being paid for"}
 	}
 	defer s.release(id)
-	res, err := s.Serve(context.WithoutCancel(r.Context()), id, input, authcapture.Hold{ID: holdID, PaymentID: id})
-	writeResult(w, res, err)
+	return s.Serve(ctx, id, input, authcapture.Hold{ID: holdID, PaymentID: id})
+}
+
+// Quote is what task id, submitted through this bridge, costs: its price
+// (ugnot) and the input hash the paying hold's ref must be.
+func (s *Service) Quote(ctx context.Context, id string) (price, inputHash string, err error) {
+	if !validToken(id) || id == "" {
+		return "", "", fmt.Errorf("bad task id %q", id)
+	}
+	return s.unpaid(ctx, id)
+}
+
+// PayHeld serves task id, submitted through this bridge, against hold holdID
+// placed on chain by the task's client: the in-process POST /{task}?hold=.
+func (s *Service) PayHeld(ctx context.Context, id, holdID string) (*Result, error) {
+	price, inputHash, err := s.Quote(ctx, id)
+	if err != nil {
+		return nil, &serveError{http.StatusConflict, err.Error()}
+	}
+	input, ok := s.cfg.Inputs.TaskInput(s.cfg.Agent, id)
+	if !ok {
+		return nil, &serveError{http.StatusConflict, "this bridge holds no input for task " + id}
+	}
+	return s.held(ctx, id, holdID, input, price, inputHash)
 }
 
 // checkHold reads the hold and refuses one that does not pay price for task

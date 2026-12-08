@@ -7,7 +7,8 @@
 #             paid inference service at /pay/inference, answering with a local
 #             fake LLM unless BEHALF_LLM_BASE_URL is set; the web app at
 #             /app/) for demo-agent, signing with dev-seed's agent session
-#             key, and app-agent, a bridge agent an owner binds in the app
+#             key, and app-agent, a bridge agent an owner binds in the app;
+#             app-agent is the app's demo agent (/app/demo)
 #   adk       verify-card, then the ADK agent: names lookup, inference hire,
 #             paid over x402 by an x402-payer session key (behalfd session
 #             create) from its own grant: hold, answer, receipt, capture
@@ -134,6 +135,7 @@ up() {
     {"name": "approvals", "realm": "$BEHALF", "kind": "approvals"}
   ],
   "web": {"gnoweb": "http://$WEB", "app": {"enabled": true, "rpcPublic": "http://$RPC"}},
+  "demo": {"enabled": true, "client": "app-agent", "payee": "$(addr payee)"},
   "inference": {
     "operator": "operator",
     "facilitator": "http://$FACILITATOR",

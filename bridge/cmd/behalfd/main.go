@@ -22,6 +22,7 @@ import (
 
 	"behalf/bridge/internal/a2a"
 	"behalf/bridge/internal/chain"
+	"behalf/bridge/internal/demoagent"
 	"behalf/bridge/internal/events"
 	"behalf/bridge/internal/infer"
 	"behalf/bridge/internal/web"
@@ -123,12 +124,27 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 	if srv, err = a2a.New(ctx, c, feed, sc); err != nil {
 		return err
 	}
+	root := http.NewServeMux()
+	var svc *infer.Service
+	if cfg.Inference != nil {
+		ic, err := cfg.inferConfig()
+		if err != nil {
+			return err
+		}
+		ic.Chain, ic.Inputs, ic.Logger = c, srv, log.With("service", "inference")
+		if svc, err = infer.New(ic); err != nil {
+			return err
+		}
+		prefix := "/pay/" + ic.Agent
+		root.Handle(prefix+"/", http.StripPrefix(prefix, svc.Handler()))
+		mppPrefix := "/mpp/" + ic.Agent
+		root.Handle(mppPrefix+"/", http.StripPrefix(mppPrefix, svc.MPPHandler()))
+	}
 	wc, err := cfg.webConfig()
 	if err != nil {
 		return err
 	}
 	warnLocalRPC(log, wc, cfg.BaseURL)
-	root := http.NewServeMux()
 	var pages *web.Server
 	if wc != nil {
 		wc.Logger = log
@@ -142,6 +158,26 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 		if mgr != nil {
 			wc.BridgeAgents = mgr
 		}
+		wc.Cards = func(name string) any {
+			if card := srv.Card(name); card != nil {
+				return card
+			}
+			return nil
+		}
+		if d := cfg.Demo; d != nil && d.Enabled {
+			agent, err := demoagent.New(demoagent.Config{
+				Client: d.Client, Payee: d.Payee, PerHour: d.PerHour, Escrow: cfg.Escrow,
+				InferenceAgent: cfg.Inference.Agent, InferenceRealm: cfg.agentRealm(cfg.Inference.Agent),
+				HoldWindow: time.Duration(cfg.Inference.HoldWindow),
+				TxOpts:     chain.TxOpts{GasFee: cfg.Gas.Fee, GasWanted: cfg.Gas.Wanted},
+				Chain:      c, A2A: srv, Infer: svc, Signers: mgr,
+			})
+			if err != nil {
+				return err
+			}
+			wc.Demo = agent
+			log.Warn("demo agent enabled: anyone reaching the app can have it spend from grants naming its key, within their rules", "client", d.Client)
+		}
 		if pages, err = web.New(c, feed, *wc); err != nil {
 			return err
 		}
@@ -153,21 +189,6 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 	}
 	if reg != nil {
 		reg.Register(root)
-	}
-	if cfg.Inference != nil {
-		ic, err := cfg.inferConfig()
-		if err != nil {
-			return err
-		}
-		ic.Chain, ic.Inputs, ic.Logger = c, srv, log.With("service", "inference")
-		svc, err := infer.New(ic)
-		if err != nil {
-			return err
-		}
-		prefix := "/pay/" + ic.Agent
-		root.Handle(prefix+"/", http.StripPrefix(prefix, svc.Handler()))
-		mppPrefix := "/mpp/" + ic.Agent
-		root.Handle(mppPrefix+"/", http.StripPrefix(mppPrefix, svc.MPPHandler()))
 	}
 	root.Handle("/", srv.Handler())
 	ln, err := net.Listen("tcp", cfg.Listen)
