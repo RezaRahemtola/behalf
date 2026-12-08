@@ -50,6 +50,18 @@ type fakeChain struct {
 	height   int64
 	err      error
 	calls    int
+	// times are block times by height; a missing height fails the lookup.
+	times map[int64]time.Time
+}
+
+func (f *fakeChain) BlockTimeAt(_ context.Context, h int64) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.times[h]
+	if !ok {
+		return time.Time{}, fmt.Errorf("no block %d", h)
+	}
+	return t, nil
 }
 
 // QEval serves GetGrant(<uint64>), which takes an unquoted number.

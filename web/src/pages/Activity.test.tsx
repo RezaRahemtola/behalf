@@ -99,6 +99,23 @@ describe('Activity', () => {
     expect(screen.getAllByText('just now').length).toBeGreaterThan(0)
   })
 
+  it('shows each approval request with its outcome, and decisions with the request’s amount', async () => {
+    setup()
+    at('/activity')
+    await vi.waitFor(() => expect(FakeSource.last).not.toBeNull())
+    const s = FakeSource.last!
+    const req = (id: string, task: string) => ev(id, 'ApprovalRequested', { task, grant: '3', owner: OWNER, approver: OWNER, amount: '2500000', payee: PAYEE, paymentId: task.split('.')[1]! })
+    s.send(req('10:0:0', '3.big.1'))
+    s.send(req('11:0:0', '3.later.2'))
+    s.send(ev('12:0:0', 'ApprovalGranted', { task: '3.big.1', grant: '3', paymentId: 'big' }))
+    s.ready()
+    const rows = await screen.findAllByText(/^Approval needed: 2.5 GNOT/)
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]!.closest('a')!).getByText('waiting')).toBeInTheDocument()
+    expect(within(rows[1]!.closest('a')!).getByText('approved')).toBeInTheDocument()
+    expect(screen.getByText('Payment approved').nextSibling?.textContent).toMatch(/^2.5 GNOT to g1.* · Payment big$/)
+  })
+
   it('shows an empty feed', async () => {
     setup()
     at('/activity')
@@ -121,9 +138,10 @@ describe('Receipt', () => {
     expect(screen.getByRole('link', { name: 'View on gnoweb' })).toHaveAttribute('href', 'http://127.0.0.1:8888/r/' + OWNER + '/behalf/v0:hold/3/pay-1/receipt')
   })
 
-  it('says a cleaned-up payment was settled', async () => {
+  it('says a payment without a record was cleaned up or never existed', async () => {
     setup({ '/api/holds/3/old': null, '/api/holds/3/old/receipt': null })
     at('/holds/3/old')
-    expect(await screen.findByText('Settled and cleaned up')).toBeInTheDocument()
+    expect(await screen.findByText('No record on chain')).toBeInTheDocument()
+    expect(screen.getByText('No record on chain: settled and cleaned up, or never existed.')).toBeInTheDocument()
   })
 })

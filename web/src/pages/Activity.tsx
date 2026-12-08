@@ -2,8 +2,8 @@ import { Link } from 'react-router'
 import { useActivity } from '../activity'
 import { ConnectGate } from '../components/ConnectGate'
 import { EventIcon } from '../components/EventIcon'
-import { Card, EmptyState, PageHeader, Skeleton } from '../components/ui'
-import { ago, describe, groupByGrant } from '../lib/activity'
+import { Badge, Card, EmptyState, PageHeader, Skeleton } from '../components/ui'
+import { ago, approvalsOf, describeWith, groupByGrant, type Approvals, type RequestOutcome } from '../lib/activity'
 import type { StreamEvent } from '../lib/api'
 import { cn } from '../lib/cn'
 import type { Labels } from '../lib/grantForm'
@@ -13,9 +13,11 @@ import { useWallet } from '../wallet'
 export function Activity() {
   return (
     <>
-      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div className="relative">
         <PageHeader title="Activity" subtitle="What your agents did with your grants, as it lands on chain." />
-        <LiveStatus />
+        <div className="absolute top-0.5 right-0">
+          <LiveStatus />
+        </div>
       </div>
       <ConnectGate what="your activity">
         <Timeline />
@@ -32,7 +34,7 @@ function LiveStatus() {
   return (
     <span
       className={cn(
-        'mb-8 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium',
+        'inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium whitespace-nowrap',
         live ? 'border-ok/40 text-ok' : 'border-warn/40 text-warn',
       )}
       role="status"
@@ -48,6 +50,7 @@ function Timeline() {
   const { address, cfg } = useWallet()
   const now = useNow(10000)
   const labels: Labels = { me: address!, agents: cfg?.agents }
+  const approvals = approvalsOf(events)
   if (!loaded && events.length === 0) {
     if (status === 'reconnecting') {
       return (
@@ -107,7 +110,7 @@ function Timeline() {
           </header>
           <ol className="divide-y divide-border">
             {g.events.map((e) => (
-              <EventRow key={e.id} e={e} labels={labels} now={now} />
+              <EventRow key={e.id} e={e} labels={labels} approvals={approvals} now={now} />
             ))}
           </ol>
         </Card>
@@ -116,8 +119,17 @@ function Timeline() {
   )
 }
 
-function EventRow({ e, labels, now }: { e: StreamEvent; labels: Labels; now: number }) {
-  const d = describe(e, labels)
+const outcomeTone: Record<RequestOutcome, 'warn' | 'ok' | 'danger' | 'neutral'> = {
+  waiting: 'warn',
+  approved: 'ok',
+  rejected: 'danger',
+  expired: 'neutral',
+  withdrawn: 'neutral',
+}
+
+function EventRow({ e, labels, approvals, now }: { e: StreamEvent; labels: Labels; approvals: Approvals; now: number }) {
+  const d = describeWith(e, labels, approvals)
+  const outcome = e.type === 'ApprovalRequested' && e.attrs.task ? approvals.outcome(e.attrs.task) : null
   const body = (
     <>
       <EventIcon kind={d.kind} tone={d.tone} />
@@ -125,7 +137,8 @@ function EventRow({ e, labels, now }: { e: StreamEvent; labels: Labels; now: num
         <p className={cn('text-sm font-medium', d.tone === 'danger' && 'text-danger')}>{d.title}</p>
         {d.detail && <p className="truncate text-xs text-muted">{d.detail}</p>}
       </div>
-      <span className="shrink-0 text-right text-xs text-muted tabular-nums" title={'Block ' + e.height}>
+      {outcome && <Badge tone={outcomeTone[outcome]}>{outcome}</Badge>}
+      <span className="w-20 shrink-0 text-right text-xs text-muted tabular-nums" title={'Block ' + e.height}>
         {e.time ? ago(e.time, now) : 'block ' + e.height}
       </span>
     </>

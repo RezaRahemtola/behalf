@@ -89,13 +89,14 @@ function ReceiptBody({ hold: key }: { hold: string }) {
         <div className="flex items-center gap-3">
           <EventIcon kind="paid" tone="neutral" />
           <div>
-            <p className="font-semibold">Settled and cleaned up</p>
+            <p className="font-semibold">No record on chain</p>
             <p className="font-mono text-xs text-muted">{key}</p>
           </div>
         </div>
         <p className="text-sm text-muted">
-          This payment was settled, and the chain dropped its record after the retention period to free storage. Its events stay in the history
-          {trail.length > 0 ? ':' : '.'}
+          {trail.length > 0
+            ? 'Settled and cleaned up: the chain dropped its record after the retention period to free storage. Its events stay in the history:'
+            : 'No record on chain: settled and cleaned up, or never existed.'}
         </p>
         {trail.length > 0 && <Trail events={trail} labels={labels} now={now} />}
         {links}

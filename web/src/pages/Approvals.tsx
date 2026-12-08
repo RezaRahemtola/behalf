@@ -198,7 +198,10 @@ export function RequestCard({
   const labels: Labels = { me: address ?? '', agents: cfg?.agents }
   const left = countdown(req.deadline, now)
   const shown: Outcome = outcome === 'pending' && !left ? 'expired' : outcome
-  const wrongAccount = !!req.approver && address !== req.approver
+  const unknownApprover = !req.approver
+  const wrongAccount = !unknownApprover && address !== req.approver
+  const blocked = unknownApprover || wrongAccount
+  const who = (a: string) => (a === address ? 'you' : shortAddress(a))
 
   const run = async (approve: boolean) => {
     setChoice(approve ? 'approve' : 'reject')
@@ -266,6 +269,12 @@ export function RequestCard({
         </div>
 
         <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 border-t border-border pt-4 text-sm">
+          {req.owner && (
+            <>
+              <dt className="text-muted">Owner</dt>
+              <dd>{who(req.owner)}</dd>
+            </>
+          )}
           <dt className="text-muted">Agent</dt>
           <dd className="min-w-0">
             <Address value={req.agent} />
@@ -275,27 +284,32 @@ export function RequestCard({
           {req.approver && (
             <>
               <dt className="text-muted">Approver</dt>
-              <dd>{req.approver === address ? 'you' : shortAddress(req.approver)}</dd>
+              <dd>{who(req.approver)}</dd>
             </>
           )}
         </dl>
 
         {shown === 'pending' ? (
           <>
+            {unknownApprover && (
+              <Banner tone="warn" title="Couldn’t read who approves this request.">
+                Reload the page to try again before approving or rejecting it.
+              </Banner>
+            )}
             {wrongAccount && (
               <Banner tone="warn" title={`This request is for ${shortAddress(req.approver)}.`}>
                 Switch Adena to that account to approve or reject it.
               </Banner>
             )}
             <div className="flex flex-wrap gap-3">
-              <SignButton state={choice === 'approve' ? tx.state : { phase: 'idle' }} disabled={busy(tx.state) || wrongAccount} onClick={() => run(true)}>
+              <SignButton state={choice === 'approve' ? tx.state : { phase: 'idle' }} disabled={busy(tx.state) || blocked} onClick={() => run(true)}>
                 Approve
               </SignButton>
               <SignButton
                 variant="secondary"
                 className="text-danger"
                 state={choice === 'reject' ? tx.state : { phase: 'idle' }}
-                disabled={busy(tx.state) || wrongAccount}
+                disabled={busy(tx.state) || blocked}
                 onClick={() => run(false)}
               >
                 Reject

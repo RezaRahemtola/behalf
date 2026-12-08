@@ -43,7 +43,17 @@ func newStreams(t *testing.T, app App, hist ...events.Event) *streamFixture {
 // newStreamsAt starts the hub with the chain and indexer at height.
 func newStreamsAt(t *testing.T, app App, height int64, hist ...events.Event) *streamFixture {
 	t.Helper()
-	c := &fakeChain{height: height, grants: map[string]string{
+	return newStreamsWith(t, app, height, nil, hist...)
+}
+
+func newStreamsAtTimes(t *testing.T, times map[int64]time.Time, hist ...events.Event) *streamFixture {
+	t.Helper()
+	return newStreamsWith(t, App{}, 100, times, hist...)
+}
+
+func newStreamsWith(t *testing.T, app App, height int64, times map[int64]time.Time, hist ...events.Event) *streamFixture {
+	t.Helper()
+	c := &fakeChain{height: height, times: times, grants: map[string]string{
 		"3": grantJSON(3, 0, 3, owner, "5", 10, 0, 0),
 		"5": grantJSON(5, 3, 3, owner, "", 0, 0, 0),
 		"9": grantJSON(9, 0, 9, other, "", 1, 0, 0),
@@ -389,5 +399,66 @@ func TestEventsEmptyStart(t *testing.T) {
 	f.add(3, at("GrantOpened", 2, 0, 0, "id", "3", "owner", owner))
 	if got := ids(c.take(t, 1)); got != "2:0:0/GrantOpened" {
 		t.Fatalf("got %s", got)
+	}
+}
+
+// A stream whose position falls off the log mid-stream gets a reset, then
+// what the log still holds; a large backlog arrives whole across chunks.
+func TestEventsResetMidStreamAndChunks(t *testing.T) {
+	f := newStreams(t, App{Lookback: 95}, twoOwners...)
+	c, _ := f.open(t, owner, "", "")
+	c.backlog(t)
+	f.s.hub.mu.Lock()
+	f.s.hub.maxLog = 3
+	f.s.hub.mu.Unlock()
+	var burst []events.Event
+	for i := 0; i < 5; i++ {
+		burst = append(burst, at("HoldVoided", 120, 0, i, "hold", "3/b", "grant", "3", "owner", owner))
+	}
+	f.add(120, burst...)
+	if m := c.next(t); m.event != "reset" {
+		t.Fatalf("no reset: %+v", m)
+	}
+	if got := ids(c.take(t, 3)); got != "120:0:2/HoldVoided 120:0:3/HoldVoided 120:0:4/HoldVoided" {
+		t.Fatalf("after reset: %s", got)
+	}
+
+	var many []events.Event
+	for i := 0; i < 3*streamChunk+7; i++ {
+		many = append(many, at("HoldVoided", 90, 0, i, "hold", "3/b", "grant", "3", "owner", owner))
+	}
+	g := newStreams(t, App{Lookback: 95}, many...)
+	r, _ := g.open(t, owner, "6:0:0", "10.0.0.9")
+	n := 0
+	for {
+		m := r.next(t)
+		if m.event == "ready" {
+			break
+		}
+		if m.event == "" {
+			n++
+		}
+	}
+	if n != len(many) {
+		t.Fatalf("backlog %d of %d", n, len(many))
+	}
+}
+
+// Events carry their block's time when the chain has it, scanned and live
+// alike; without it, live events carry the time the bridge saw them.
+func TestEventsBlockTimes(t *testing.T) {
+	f := newStreamsAtTimes(t, map[int64]time.Time{10: time.Unix(1_700_000_010, 0), 120: time.Unix(1_700_000_120, 0)}, twoOwners...)
+	c, _ := f.open(t, owner, "", "")
+	b := c.backlog(t)
+	if b[0].data.Height != 10 || b[0].data.Time != 1_700_000_010 || b[1].data.Time != 0 {
+		t.Fatalf("scanned times %+v %+v", b[0].data, b[1].data)
+	}
+	f.add(121,
+		at("HoldCaptured", 120, 0, 0, "hold", "3/a", "grant", "5", "owner", owner),
+		at("HoldVoided", 121, 0, 0, "hold", "3/b", "grant", "3", "owner", owner),
+	)
+	live := c.take(t, 2)
+	if live[0].data.Time != 1_700_000_120 || live[1].data.Time == 0 || live[1].data.Time == 1_700_000_120 {
+		t.Fatalf("live times %+v %+v", live[0].data, live[1].data)
 	}
 }

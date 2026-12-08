@@ -115,3 +115,15 @@ func (c *Client) BlockTime(ctx context.Context) (time.Time, error) {
 	}
 	return st.SyncInfo.LatestBlockTime, nil
 }
+
+// BlockTimeAt is the time of the block at height.
+func (c *Client) BlockTimeAt(ctx context.Context, height int64) (time.Time, error) {
+	b, err := c.rpc.Block(ctx, &height)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if b.Block == nil {
+		return time.Time{}, fmt.Errorf("block %d: empty", height)
+	}
+	return b.Block.Header.Time, nil
+}

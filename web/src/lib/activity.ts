@@ -86,6 +86,44 @@ export function describe(e: StreamEvent, l: Labels): Described {
   return d('grant', 'neutral', e.type, '')
 }
 
+export type RequestOutcome = 'waiting' | 'approved' | 'rejected' | 'expired' | 'withdrawn'
+
+const DECISION: Record<string, RequestOutcome> = {
+  ApprovalGranted: 'approved',
+  ApprovalRejected: 'rejected',
+  ApprovalExpired: 'expired',
+  ApprovalCancelled: 'withdrawn',
+}
+
+export interface Approvals {
+  outcome: (task: string) => RequestOutcome
+  request: (task: string) => StreamEvent | undefined
+}
+
+// approvalsOf pairs approval requests with their decisions among events.
+export function approvalsOf(events: StreamEvent[]): Approvals {
+  const out = new Map<string, RequestOutcome>()
+  const req = new Map<string, StreamEvent>()
+  for (const e of events) {
+    const t = e.attrs.task
+    if (!t) continue
+    if (e.type === 'ApprovalRequested') req.set(t, e)
+    else if (DECISION[e.type]) out.set(t, DECISION[e.type]!)
+  }
+  return { outcome: (t) => out.get(t) ?? 'waiting', request: (t) => req.get(t) }
+}
+
+// describeWith is describe, with decision events carrying their request's
+// amount and payee.
+export function describeWith(e: StreamEvent, l: Labels, a: Approvals): Described {
+  const d = describe(e, l)
+  const r = e.attrs.task && DECISION[e.type] ? a.request(e.attrs.task) : undefined
+  if (!r) return d
+  const payee = r.attrs.payee ? payeeLabel(r.attrs.payee, l) : ''
+  const pay = [gnot(r.attrs.amount), payee && 'to ' + payee].filter(Boolean).join(' ')
+  return { ...d, detail: [pay, d.detail].filter(Boolean).join(' · ') }
+}
+
 export interface GrantGroup {
   grant: string
   events: StreamEvent[] // newest first

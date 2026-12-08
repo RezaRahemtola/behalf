@@ -40,6 +40,10 @@ const (
 	// starts with.
 	initialEvents = 100
 	streamWrite   = 10 * time.Second
+	// maxTimedBlocks bounds the block time lookups of one refresh.
+	maxTimedBlocks = 256
+	// streamChunk is how many events one write (and its deadline) carries.
+	streamChunk = 50
 )
 
 // pos is an event's chain position, the order of the log.
@@ -93,8 +97,8 @@ type streamEvent struct {
 	Height int64             `json:"height"`
 	Tx     string            `json:"tx"`
 	Attrs  map[string]string `json:"attrs"`
-	// Time is when the bridge first saw the event (unix seconds); unset for
-	// events found by the first scan, whose time it does not know.
+	// Time is the event's block time (unix seconds), else when the bridge
+	// first saw it; unset when neither is known.
 	Time int64 `json:"time,omitempty"`
 }
 
@@ -106,6 +110,7 @@ type hub struct {
 	// triggers one at once.
 	tick      time.Duration
 	heartbeat time.Duration
+	maxLog    int
 
 	mu      sync.Mutex
 	log     []logEntry
@@ -122,7 +127,7 @@ type hub struct {
 
 func newHub(s *Server) *hub {
 	return &hub{
-		s: s, tick: time.Second, heartbeat: 15 * time.Second,
+		s: s, tick: time.Second, heartbeat: 15 * time.Second, maxLog: maxLogEvents,
 		changed: make(chan struct{}), ready: make(chan struct{}), done: make(chan struct{}),
 		perIP: map[string]int{}, grants: map[string]grantParties{},
 	}
@@ -205,13 +210,18 @@ func (h *hub) refresh(ctx context.Context) error {
 	if !first {
 		seen = s.cfg.Now().Unix()
 	}
+	times := h.blockTimes(ctx, evs)
 	for _, e := range evs {
 		p, err := h.parties(ctx, e)
 		if err != nil {
 			return err
 		}
 		ps := pos{e.Height, e.TxIndex, e.Index}
-		data, _ := json.Marshal(streamEvent{ID: ps.String(), Type: e.Type, Height: e.Height, Tx: e.TxHash, Attrs: e.Attrs, Time: seen})
+		t := seen
+		if bt, ok := times[e.Height]; ok {
+			t = bt
+		}
+		data, _ := json.Marshal(streamEvent{ID: ps.String(), Type: e.Type, Height: e.Height, Tx: e.TxHash, Attrs: e.Attrs, Time: t})
 		entries = append(entries, logEntry{pos: ps, parties: p, data: data})
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].pos.less(entries[j].pos) })
@@ -221,6 +231,51 @@ func (h *hub) refresh(ctx context.Context) error {
 		h.commit(entries, to, &floor)
 	}
 	return nil
+}
+
+// blockTimer reads a block's time; a chain without it leaves scanned events
+// untimed and live ones at the time the bridge saw them.
+type blockTimer interface {
+	BlockTimeAt(ctx context.Context, height int64) (time.Time, error)
+}
+
+// blockTimes looks up the times of the newest maxTimedBlocks distinct
+// heights of evs; a failed lookup leaves that height out.
+func (h *hub) blockTimes(ctx context.Context, evs []events.Event) map[int64]int64 {
+	bt, ok := h.s.chain.(blockTimer)
+	if !ok || len(evs) == 0 {
+		return nil
+	}
+	var heights []int64
+	seen := map[int64]bool{}
+	for _, e := range evs {
+		if !seen[e.Height] {
+			seen[e.Height] = true
+			heights = append(heights, e.Height)
+		}
+	}
+	sort.Slice(heights, func(i, j int) bool { return heights[i] > heights[j] })
+	heights = heights[:min(len(heights), maxTimedBlocks)]
+	out := make(map[int64]int64, len(heights))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	for _, hh := range heights {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			c, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if t, err := bt.BlockTimeAt(c, hh); err == nil && !t.IsZero() {
+				mu.Lock()
+				out[hh] = t.Unix()
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return out
 }
 
 // commit appends entries (all after the log's last), marks to as scanned
@@ -238,7 +293,7 @@ func (h *hub) commit(entries []logEntry, to int64, floor *pos) {
 		}
 		h.log = append(h.log, e)
 	}
-	if over := len(h.log) - maxLogEvents; over > 0 {
+	if over := len(h.log) - h.maxLog; over > 0 {
 		h.floor = h.log[over-1].pos
 		h.log = append([]logEntry(nil), h.log[over:]...)
 	}
@@ -444,11 +499,21 @@ func (s *Server) apiEvents(w http.ResponseWriter, r *http.Request) {
 	for {
 		entries, last, reset, changed := h.after(addr, at, limit)
 		var b strings.Builder
-		if reset && cursor != nil && first {
+		// A stream without a cursor starts from the zero position, which is
+		// always before the floor; any later fall-off is a real gap.
+		if reset && (cursor != nil || !first) {
 			b.WriteString("event: reset\ndata: {}\n\n")
 		}
-		for _, e := range entries {
+		for i, e := range entries {
 			fmt.Fprintf(&b, "id: %s\ndata: %s\n\n", e.pos, e.data)
+			// Each chunk gets its own write deadline, so a large backlog to a
+			// slow reader is not cut off by one deadline.
+			if (i+1)%streamChunk == 0 {
+				if !send(b.String()) {
+					return
+				}
+				b.Reset()
+			}
 		}
 		if first {
 			b.WriteString("event: ready\ndata: {}\n\n")

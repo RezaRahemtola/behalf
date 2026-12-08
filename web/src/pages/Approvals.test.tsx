@@ -49,7 +49,7 @@ function setup(w: World) {
       approvals: w.listed ? [{ task: TASK, grant: '3', owner: OWNER, agent: AGENT, payee: PAYEE, amount: 2_500_000, paymentId: 'pay-big', deadline: w.task!.metadata.gno.deadline, height: 40 }] : [],
     }),
     ['/api/tasks/' + TASK]: () => w.task,
-    '/api/grants/3': () => ({ id: 3, owner: OWNER, approver: w.approver, root: 3, parent: 0 }),
+    '/api/grants/3': () => (w.approver ? { id: 3, owner: OWNER, approver: w.approver, root: 3, parent: 0 } : null),
     '/api/txs?hash=aGFzaA%3D%3D': () => ({ hash: 'aGFzaA==', height: 9, failed: false, value: w.txValue }),
   }
   vi.stubGlobal(
@@ -122,6 +122,23 @@ describe('Approvals', () => {
     expect(within(c).getByText(/This request is for g1/)).toBeInTheDocument()
     expect(within(c).getByRole('button', { name: 'Approve' })).toBeDisabled()
     expect(doContract).not.toHaveBeenCalled()
+  })
+
+  it('refuses to sign when the approver could not be read, and names the owner', async () => {
+    const doContract = setup({ task: taskJSON('TASK_STATE_INPUT_REQUIRED'), listed: false, approver: '', after: taskJSON('TASK_STATE_COMPLETED') })
+    at('/approvals/' + TASK)
+    const c = await card()
+    expect(within(c).getByText('Couldn’t read who approves this request.')).toBeInTheDocument()
+    expect(within(c).getByRole('button', { name: 'Approve' })).toBeDisabled()
+    expect(within(c).getByRole('button', { name: 'Reject' })).toBeDisabled()
+    expect(doContract).not.toHaveBeenCalled()
+  })
+
+  it('shows the grant owner on a request card', async () => {
+    setup({ task: taskJSON('TASK_STATE_INPUT_REQUIRED'), listed: true, approver: OWNER, after: taskJSON('TASK_STATE_COMPLETED') })
+    at('/approvals')
+    const c = await card()
+    expect(within(c).getByText('Owner').nextSibling?.textContent).toBe('you')
   })
 
   it('shows a decided deep-linked request with its outcome and no buttons', async () => {
