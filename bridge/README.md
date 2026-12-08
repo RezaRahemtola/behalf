@@ -375,6 +375,7 @@ make e2e          # fresh stack, bridge e2e tests, teardown
 make bridge       # .cache/bin/behalfd
 make facilitator  # .cache/bin/gnofacilitator, the fork version bridge/go.mod pins
 make demo-e2e     # stack + behalfd + the stock ADK, a2a-python and x402 clients
+make web-e2e      # stack + behalfd + the web app clicked through with the real Adena (headed; make adena fetches it)
 ```
 
 `behalfd serve` on the running stack with your own session key:

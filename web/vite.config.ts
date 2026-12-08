@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -36,5 +36,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     globals: false,
+    // web/e2e is Playwright with the real Adena (make web-e2e).
+    exclude: [...configDefaults.exclude, 'e2e/**'],
   },
 })

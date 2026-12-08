@@ -14,6 +14,12 @@ TXINDEXER_TAG := v1.5.1
 TXINDEXER := $(ROOT)/.cache/bin/tx-indexer
 # a2a-tck commit (spec v1.0.1) that bridge/TCK-REPORT.md reports on.
 TCK_REV := 5e6f37c2d38eb3d7684686243c34d365c83df49b
+# Adena wallet for web-e2e. The Chrome Web Store serves only its latest CRX:
+# a store update fails the checksum until these two are bumped.
+ADENA_ID := oefglhbffgfkcpboeackfgdagmlnihnh
+ADENA_VERSION := 1.23.1
+ADENA_SHA256 := de805c55695b61e946a84d277e8cc4ce2255626989245d4253320bb5f1439478
+ADENA_DIR := $(ROOT)/.cache/adena
 # npm gnotif browser client vendored into behalfd (bridge/internal/web).
 GNOTIF_JS := 0.4.0
 GNOTIF_JS_INTEGRITY := sha512-cRna3tDY+BaMp4mhh5wZrVntQ83+JO/sQgvNgQs7HIlXVke0Yfw1NtsJULpj7zM9Wi5llG5s2sGazzWbdHL8eg==
@@ -34,7 +40,7 @@ E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(IND
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
 .PHONY: deps test itest tools dev indexer bridge bridge-test facilitator e2e-up e2e-down e2e tck gnotifd gnotif-js-check \
-	demo-adk demo-approval demo-e2e clients-test erc8004-fork-test web web-test
+	demo-adk demo-approval demo-e2e clients-test erc8004-fork-test web web-test adena web-e2e
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
 	@test -d .cache/gnotif || (git clone -q https://github.com/gfanton/gnotif .cache/gnotif && git -C .cache/gnotif checkout -q $(GNOTIF_REV))
@@ -114,6 +120,30 @@ web-test: web/node_modules
 
 web/node_modules: web/package.json web/package-lock.json
 	cd web && npm ci && touch node_modules
+
+# Unpacks the CRX (a CRX3 header before a zip) into $(ADENA_DIR)/ext;
+# Chromium refuses an unpacked extension that keeps _metadata/.
+adena:
+	@test "$$(cat $(ADENA_DIR)/ext/.version 2>/dev/null)" = $(ADENA_VERSION) || { \
+		mkdir -p $(ADENA_DIR) && rm -rf $(ADENA_DIR)/ext && \
+		curl -fsSLo $(ADENA_DIR)/adena.crx \
+			"https://clients2.google.com/service/update2/crx?response=redirect&prodversion=143.0&acceptformat=crx3&x=id%3D$(ADENA_ID)%26uc" && \
+		{ test "$$(shasum -a 256 $(ADENA_DIR)/adena.crx | cut -d' ' -f1)" = $(ADENA_SHA256) || \
+			{ echo "adena.crx: sha256 mismatch (store moved past $(ADENA_VERSION)?)" >&2; exit 1; }; } && \
+		n=$$(od -An -tu4 -j8 -N4 $(ADENA_DIR)/adena.crx | tr -d ' ') && \
+		tail -c +$$((13 + n)) $(ADENA_DIR)/adena.crx >$(ADENA_DIR)/adena.zip && \
+		unzip -q $(ADENA_DIR)/adena.zip -d $(ADENA_DIR)/ext && rm -rf $(ADENA_DIR)/ext/_metadata && \
+		grep -q '"version": "$(ADENA_VERSION)"' $(ADENA_DIR)/ext/manifest.json && \
+		echo $(ADENA_VERSION) >$(ADENA_DIR)/ext/.version && echo "Adena $(ADENA_VERSION) in $(ADENA_DIR)/ext"; }
+
+# Click-through of the web app (web/e2e) with the real Adena extension on a
+# fresh stack; headed, so a Chromium window opens. Same trap rule as e2e.
+# Not in CI. Screenshots: .cache/webapp-shots.
+web-e2e: tools indexer facilitator web adena
+	@$(MAKE) -s bridge
+	@$(STACK) up || exit $$?; \
+	trap '$(ROOT)/scripts/web-e2e.sh down; $(STACK) down' EXIT; trap 'exit 130' INT TERM; \
+	$(ROOT)/scripts/web-e2e.sh up && $(ROOT)/scripts/web-e2e.sh test
 
 bridge-test:
 	cd bridge && GOTOOLCHAIN=auto go test -count=1 ./...
