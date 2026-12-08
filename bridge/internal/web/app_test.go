@@ -42,7 +42,7 @@ var builtApp = fstest.MapFS{
 
 func TestAppServesIndexWithCSP(t *testing.T) {
 	h := newAppServer(t, builtApp, RateLimit{}).Handler()
-	for _, p := range []string{"/app/", "/app/index.html", "/app/grants/3", "/app/approvals", "/app/a/b/c"} {
+	for _, p := range []string{"/app/", "/app/index.html", "/app/grants/3", "/app/approvals", "/app/a/b/c", "/app/approvals/1.2.3", "/app/grants/7.pay-1.2"} {
 		code, body, hdr := get(t, h, p)
 		if code != 200 || !strings.Contains(body, "<title>Behalf</title>") {
 			t.Errorf("%s: %d %q", p, code, body)
@@ -89,6 +89,21 @@ func TestAppAssets(t *testing.T) {
 		if code, body, _ := get(t, h, p); code != 404 {
 			t.Errorf("%s: %d %q", p, code, body)
 		}
+	}
+}
+
+func TestAppConditionalGet(t *testing.T) {
+	h := newAppServer(t, builtApp, RateLimit{}).Handler()
+	_, _, hdr := get(t, h, "/app/")
+	if hdr.Get("ETag") == "" || hdr.Get("Content-Length") == "" {
+		t.Fatalf("headers %v", hdr)
+	}
+	req := httptest.NewRequest("GET", "/app/grants/3", nil)
+	req.Header.Set("If-None-Match", hdr.Get("ETag"))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotModified {
+		t.Errorf("conditional GET: %d", rec.Code)
 	}
 }
 
@@ -166,12 +181,20 @@ func TestAPIConfig(t *testing.T) {
 func TestAPIConfigRateLimited(t *testing.T) {
 	h := newAppServer(t, builtApp, RateLimit{PerSecond: 0.001, Burst: 2}).Handler()
 	var codes []int
-	for range 3 {
+	for range 11 {
 		c, _, _ := get(t, h, "/api/config")
 		codes = append(codes, c)
 	}
-	if codes[0] != 200 || codes[1] != 200 || codes[2] != 429 {
+	if codes[9] != 200 || codes[10] != 429 {
 		t.Errorf("codes %v", codes)
+	}
+	// Exhausting the API bucket leaves /api/config reachable.
+	h = newAppServer(t, builtApp, RateLimit{PerSecond: 0.001, Burst: 2}).Handler()
+	for range 5 {
+		get(t, h, "/api/grants")
+	}
+	if c, _, _ := get(t, h, "/api/config"); c != 200 {
+		t.Errorf("config starved by the API bucket: %d", c)
 	}
 }
 

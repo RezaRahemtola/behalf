@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -120,6 +122,7 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	warnLocalRPC(log, wc, cfg.BaseURL)
 	root := http.NewServeMux()
 	var pages *web.Server
 	if wc != nil {
@@ -297,4 +300,29 @@ func vapidKeygen(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "public key:", pub)
 	return 0
+}
+
+// warnLocalRPC flags a browser-facing RPC no visitor can reach: the app hands
+// rpcPublic to the visitor's wallet.
+func warnLocalRPC(log *slog.Logger, wc *web.Config, baseURL string) {
+	if wc == nil || wc.App == nil || localURL(wc.App.RPCPublic) == localURL(baseURL) {
+		return
+	}
+	if localURL(wc.App.RPCPublic) {
+		log.Warn("web.app.rpcPublic is a loopback or private address but baseURL is public: visitors' wallets cannot reach it", "rpcPublic", wc.App.RPCPublic)
+	}
+}
+
+// localURL reports whether u's host is loopback, private or link-local.
+func localURL(u string) bool {
+	p, err := url.Parse(u)
+	if err != nil {
+		return false
+	}
+	h := p.Hostname()
+	if h == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
 }

@@ -1,13 +1,17 @@
 package web
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"mime"
 	"net/http"
 	"path"
 	"strings"
+	"time"
 )
 
 // appFS is the Vite build of web/ (make web). Without a build only .gitkeep
@@ -27,6 +31,13 @@ type App struct {
 	// and 4.
 	MaxStreams      int
 	MaxStreamsPerIP int
+}
+
+// staticExt are the extensions that 404 when missing; any other path is a
+// client route (task ids contain dots).
+var staticExt = map[string]bool{
+	".js": true, ".css": true, ".svg": true, ".woff2": true, ".map": true, ".png": true,
+	".ico": true, ".txt": true, ".json": true, ".webmanifest": true, ".gitkeep": true,
 }
 
 const (
@@ -52,7 +63,7 @@ func (s *Server) registerApp(mux *http.ServeMux) {
 		http.Redirect(w, r, "/app/", http.StatusFound)
 	})
 	mux.Handle("GET /app/{path...}", http.HandlerFunc(s.serveApp))
-	mux.Handle("GET /api/config", s.limited(http.HandlerFunc(s.apiConfig)))
+	mux.Handle("GET /api/config", s.limitedBy(s.cfgLimiter, http.HandlerFunc(s.apiConfig)))
 	s.registerAPI(mux)
 }
 
@@ -67,7 +78,7 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 	assets := name == "assets" || strings.HasPrefix(name, "assets/")
 	bz, err := fs.ReadFile(s.appFS, name)
 	if err != nil || name == ".gitkeep" {
-		if assets || (path.Ext(name) != "" && name != "index.html") {
+		if assets || staticExt[path.Ext(name)] {
 			http.NotFound(w, r)
 			return
 		}
@@ -87,7 +98,9 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 	} else {
 		h.Set("Cache-Control", "no-cache")
 	}
-	w.Write(bz)
+	sum := sha256.Sum256(bz)
+	h.Set("ETag", `"`+hex.EncodeToString(sum[:12])+`"`)
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(bz))
 }
 
 func contentType(name string) string {

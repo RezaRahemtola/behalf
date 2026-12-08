@@ -1,5 +1,6 @@
 export type Theme = 'dark' | 'light'
 
+// public/theme.js sets the initial theme before first paint; it reads the same key.
 const KEY = 'behalf.theme'
 
 export function currentTheme(): Theme {
@@ -13,15 +14,4 @@ export function setTheme(t: Theme): void {
   } catch {
     // storage unavailable: the choice lasts for this page only
   }
-}
-
-// Dark unless the visitor chose otherwise.
-export function initTheme(): void {
-  let saved: string | null = null
-  try {
-    saved = localStorage.getItem(KEY)
-  } catch {
-    // storage unavailable
-  }
-  document.documentElement.dataset.theme = saved === 'light' ? 'light' : 'dark'
 }

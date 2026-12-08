@@ -153,9 +153,12 @@ func (s *Server) checkEndpoint(raw string) error {
 }
 
 // limited applies the per-IP rate limit.
-func (s *Server) limited(next http.Handler) http.Handler {
+func (s *Server) limited(next http.Handler) http.Handler { return s.limitedBy(s.limiter, next) }
+
+// limitedBy applies the per-IP rate limit of l.
+func (s *Server) limitedBy(l *limiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ok, wait := s.limiter.allow(s.clientIP(r), s.cfg.Now()); !ok {
+		if ok, wait := l.allow(s.clientIP(r), s.cfg.Now()); !ok {
 			w.Header().Set("Retry-After", retryAfter(wait))
 			http.Error(w, "rate limited", http.StatusTooManyRequests)
 			return

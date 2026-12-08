@@ -61,6 +61,12 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: make web-test web
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.26.11
+          cache-dependency-path: bridge/go.sum
+      - name: go build with the embedded app
+        run: cd bridge && go build ./...
 
   clients:
     runs-on: ubuntu-latest

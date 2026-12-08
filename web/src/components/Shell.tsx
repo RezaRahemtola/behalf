@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet } from 'react-router'
 import { cn } from '../lib/cn'
 import { Logo } from './Logo'
 import { ThemeToggle } from './ThemeToggle'
@@ -12,6 +12,30 @@ const nav = [
   { to: '/demo', label: 'Demo' },
 ]
 
+function NavItems({ className, itemClass }: { className: string; itemClass?: string }) {
+  return (
+    <nav aria-label="Main" className={className}>
+      {nav.map((n) => (
+        <NavLink
+          key={n.to}
+          to={n.to}
+          className={({ isActive }) =>
+            cn(
+              'rounded-lg px-3 py-2 text-sm transition',
+              itemClass,
+              isActive
+                ? 'bg-surface-2 font-medium text-fg'
+                : 'text-muted hover:bg-surface hover:text-fg',
+            )
+          }
+        >
+          {n.label}
+        </NavLink>
+      ))}
+    </nav>
+  )
+}
+
 export function Shell() {
   return (
     <div className="flex min-h-dvh flex-col">
@@ -24,28 +48,12 @@ export function Shell() {
           <WalletButton />
         </div>
       </header>
+      <NavItems
+        className="flex gap-1 overflow-x-auto border-b border-border px-3 py-2 md:hidden"
+        itemClass="whitespace-nowrap"
+      />
       <div className="flex flex-1">
-        <nav
-          aria-label="Main"
-          className="hidden w-52 shrink-0 flex-col gap-1 border-r border-border p-3 md:flex"
-        >
-          {nav.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              className={({ isActive }) =>
-                cn(
-                  'rounded-lg px-3 py-2 text-sm transition',
-                  isActive
-                    ? 'bg-surface-2 font-medium text-fg'
-                    : 'text-muted hover:bg-surface hover:text-fg',
-                )
-              }
-            >
-              {n.label}
-            </NavLink>
-          ))}
-        </nav>
+        <NavItems className="hidden w-52 shrink-0 flex-col gap-1 border-r border-border p-3 md:flex" />
         <main className="mx-auto w-full max-w-5xl flex-1 p-6 md:p-10">
           <Outlet />
         </main>

@@ -112,7 +112,7 @@ web: web/node_modules
 web-test: web/node_modules
 	cd web && npm run lint && npm run typecheck && npm test
 
-web/node_modules: web/package-lock.json
+web/node_modules: web/package.json web/package-lock.json
 	cd web && npm ci && touch node_modules
 
 bridge-test:

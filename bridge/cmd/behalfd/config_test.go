@@ -1,8 +1,10 @@
 package main
 
 import (
+	"behalf/bridge/internal/web"
 	"crypto/ed25519"
 	"encoding/base64"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -315,6 +317,24 @@ func TestERC8004Config(t *testing.T) {
 		}
 		if err == nil && c.ERC8004.AgentsRealm != "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0" {
 			t.Errorf("agentsRealm %q", c.ERC8004.AgentsRealm)
+		}
+	}
+}
+
+func TestWarnLocalRPC(t *testing.T) {
+	for _, tc := range []struct {
+		rpc, base string
+		warn      bool
+	}{
+		{"http://127.0.0.1:26657", "https://behalf.example.org", true},
+		{"http://10.0.0.5:26657", "https://behalf.example.org", true},
+		{"http://127.0.0.1:26657", "http://127.0.0.1:8090", false},
+		{"https://rpc.example.org", "https://behalf.example.org", false},
+	} {
+		var b strings.Builder
+		warnLocalRPC(slog.New(slog.NewTextHandler(&b, nil)), &web.Config{App: &web.App{RPCPublic: tc.rpc}}, tc.base)
+		if got := strings.Contains(b.String(), "rpcPublic"); got != tc.warn {
+			t.Errorf("%s vs %s: warned %v", tc.rpc, tc.base, got)
 		}
 	}
 }

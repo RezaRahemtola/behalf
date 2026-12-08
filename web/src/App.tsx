@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router'
 import { Shell } from './components/Shell'
 import { Landing } from './pages/Landing'
 import { Placeholder } from './pages/Placeholder'
