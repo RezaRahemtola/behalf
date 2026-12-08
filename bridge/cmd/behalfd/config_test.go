@@ -155,6 +155,30 @@ func TestExampleConfigs(t *testing.T) {
 	}
 }
 
+func TestWebAppConfig(t *testing.T) {
+	c, err := loadConfig("../../behalfd.local.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wc, err := c.webConfig()
+	if err != nil || wc.App == nil || wc.App.RPCPublic != "http://127.0.0.1:26657" ||
+		wc.ChainID != "dev" || wc.Namespace != ns || wc.AgentsRealm != "gno.land/r/"+ns+"/agents/v0" {
+		t.Fatalf("%+v %v", wc, err)
+	}
+	c.Web.App.RPCPublic = ""
+	if wc, err = c.webConfig(); err != nil || wc.App.RPCPublic != c.RPC {
+		t.Fatalf("default rpcPublic: %+v %v", wc.App, err)
+	}
+	c.Web.App.Enabled = false
+	if wc, err = c.webConfig(); err != nil || wc.App != nil {
+		t.Fatalf("disabled: %+v %v", wc.App, err)
+	}
+	c.Web.App.Enabled, c.Web.App.MaxStreams = true, -1
+	if _, err = c.webConfig(); err == nil {
+		t.Fatal("negative maxStreams accepted")
+	}
+}
+
 func writeConfigIn(t *testing.T, dir, body string) string {
 	t.Helper()
 	p := filepath.Join(dir, "c.json")

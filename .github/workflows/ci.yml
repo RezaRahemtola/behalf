@@ -50,6 +50,18 @@ jobs:
         run: cd bridge && go vet ./... && go vet -tags e2e ./...
       - run: make bridge-test
 
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: make web-test web
+
   clients:
     runs-on: ubuntu-latest
     timeout-minutes: 10

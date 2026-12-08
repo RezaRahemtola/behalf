@@ -137,6 +137,14 @@ type webConfig struct {
 		Burst     int     `json:"burst"`
 	} `json:"rateLimit"`
 	TrustForwardedFor bool `json:"trustForwardedFor"`
+	// App serves the web app at /app/.
+	App *struct {
+		Enabled         bool   `json:"enabled"`
+		RPCPublic       string `json:"rpcPublic"` // node RPC the browser wallet signs against; default rpc
+		Lookback        int64  `json:"lookback"`  // blocks of history searched; default 100000
+		MaxStreams      int    `json:"maxStreams"`
+		MaxStreamsPerIP int    `json:"maxStreamsPerIP"`
+	} `json:"app"`
 }
 
 // vapidFile is the key pair behalfd vapid-keygen writes.
@@ -158,6 +166,16 @@ func (c *config) webConfig() (*web.Config, error) {
 		Gnotif:            web.Gnotif{Server: w.Gnotif.Server, Network: w.Gnotif.Network},
 		RateLimit:         web.RateLimit{PerSecond: w.RateLimit.PerSecond, Burst: w.RateLimit.Burst},
 		TrustForwardedFor: w.TrustForwardedFor,
+		ChainID:           c.ChainID, Namespace: c.Namespace, AgentsRealm: c.agentsRealm(),
+	}
+	if a := w.App; a != nil && a.Enabled {
+		if a.Lookback < 0 || a.MaxStreams < 0 || a.MaxStreamsPerIP < 0 {
+			return nil, fmt.Errorf("web.app limits must not be negative")
+		}
+		out.App = &web.App{RPCPublic: a.RPCPublic, Lookback: a.Lookback, MaxStreams: a.MaxStreams, MaxStreamsPerIP: a.MaxStreamsPerIP}
+		if out.App.RPCPublic == "" {
+			out.App.RPCPublic = c.RPC
+		}
 	}
 	if p := w.Push; p != nil {
 		bz, err := os.ReadFile(c.path(p.VAPIDFile))
@@ -426,6 +444,17 @@ func (c *config) validateInference() error {
 		return fmt.Errorf("inference.holdWindow %s: want at least %s, twice the realm's 60s MarkPaid margin plus llm.timeout", window, min)
 	}
 	return nil
+}
+
+// agentsRealm is the r/agents path.
+func (c *config) agentsRealm() string {
+	if e := c.ERC8004; e != nil && e.AgentsRealm != "" {
+		return e.AgentsRealm
+	}
+	if c.Namespace == "" {
+		return ""
+	}
+	return "gno.land/r/" + c.Namespace + "/agents/v0"
 }
 
 // agentRealm is the realm of the named agent, "" when none.

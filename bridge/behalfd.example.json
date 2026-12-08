@@ -31,6 +31,7 @@
   "reclaim": {"signer": "sweeper", "lookback": 100000, "max": 20},
   "web": {
     "gnoweb": "https://onyx.testnets.gno.land",
+    "app": {"enabled": true, "rpcPublic": "https://rpc.onyx.testnets.gno.land:443"},
     "gnotif": {"server": "https://gnotif.xyz/onyx", "network": "onyx"},
     "push": {
       "vapidFile": "secrets/vapid.json",

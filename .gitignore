@@ -21,3 +21,6 @@ clients/ap2/*.jwk.pub
 clients/ap2/*.key
 clients/ap2/*.sdjwt
 clients/ap2/verifier-state.json*
+# Vite build output of web/ (make web); only the placeholder is tracked.
+bridge/internal/web/appdist/*
+!bridge/internal/web/appdist/.gitkeep

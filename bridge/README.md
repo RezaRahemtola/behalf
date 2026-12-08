@@ -42,7 +42,7 @@ fields are errors. `"{ns}"` in `escrow` and agent `realm` is replaced by
 | `sessions` | `session` CLI defaults: `master` (signer of the account sessions are created on), `dir` (key files, default `sessions`) |
 | `reclaim` | `reclaim` CLI defaults: `signer` (pays the txs), `lookback` (100000 blocks), `max` (20 per run) |
 | `erc8004` | ERC-8004 registration files: `registry` (CAIP-10 identity registry), `agents` (`{name: agentId}`, written by `scripts/erc8004-register.sh`), optional `agentsRealm` (default `<namespace>/agents/v0`) and `image` (registration-v1 image URL; 8004scan shows it, so set it to a public PNG/SVG). Only Base Sepolia (`eip155:84532`) is accepted. Files are cached for 60s. See [ERC-8004 registration](#erc-8004-registration) |
-| `web` | approval/notify pages: `gnoweb` (base URL for Approve/Reject links), `gnotif` (`server`, `network`), `push` (backup Web Push: `vapidFile` from `vapid-keygen`, `subject`, `storeFile`, limits), `rateLimit`, `trustForwardedFor` |
+| `web` | approval/notify pages: `gnoweb` (base URL for Approve/Reject links), `gnotif` (`server`, `network`), `push` (backup Web Push: `vapidFile` from `vapid-keygen`, `subject`, `storeFile`, limits), `rateLimit`, `trustForwardedFor`, `app` (`enabled` serves the web app at `/app/` and `GET /api/config`; `rpcPublic` defaults to `rpc`, `lookback` 100000, `maxStreams` 256, `maxStreamsPerIP` 4). Build the app with `make web`; without it `/app/` says so |
 
 Secrets never go in the config: bearer tokens are given as a sha256 digest or
 read from an environment variable; keys live in files (mode 0600 for session

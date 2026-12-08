@@ -34,7 +34,7 @@ E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(IND
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
 .PHONY: deps test itest tools dev indexer bridge bridge-test facilitator e2e-up e2e-down e2e tck gnotifd gnotif-js-check \
-	demo-adk demo-approval demo-e2e clients-test erc8004-fork-test
+	demo-adk demo-approval demo-e2e clients-test erc8004-fork-test web web-test
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
 	@test -d .cache/gnotif || (git clone -q https://github.com/gfanton/gnotif .cache/gnotif && git -C .cache/gnotif checkout -q $(GNOTIF_REV))
@@ -104,6 +104,16 @@ gnotif-js-check:
 
 bridge:
 	cd bridge && GOTOOLCHAIN=auto go build -o $(ROOT)/.cache/bin/behalfd ./cmd/behalfd
+
+# Builds web/ into bridge/internal/web/appdist, which behalfd embeds.
+web: web/node_modules
+	cd web && npm run build
+
+web-test: web/node_modules
+	cd web && npm run lint && npm run typecheck && npm test
+
+web/node_modules: web/package-lock.json
+	cd web && npm ci && touch node_modules
 
 bridge-test:
 	cd bridge && GOTOOLCHAIN=auto go test -count=1 ./...

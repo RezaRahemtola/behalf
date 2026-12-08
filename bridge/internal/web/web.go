@@ -87,6 +87,14 @@ type Config struct {
 	Gnoweb  string // gnoweb base URL the Approve/Reject links open, e.g. https://gno.land
 	Gnotif  Gnotif
 	Push    *Push
+	// App, when set, serves the web app at /app/ and /api/config.
+	App *App
+	// ChainID, Namespace and AgentsRealm are published by /api/config.
+	ChainID     string
+	Namespace   string
+	AgentsRealm string
+	// AppFS replaces the embedded app build (tests).
+	AppFS fs.FS
 	// RateLimit defaults to 2/s with burst 10.
 	RateLimit RateLimit
 	// TrustForwardedFor takes the client IP from the last X-Forwarded-For
@@ -105,6 +113,7 @@ type Server struct {
 	gnoweb   string
 	webPath  string // escrow's gnoweb path, e.g. /r/<ns>/behalf/v0
 	pages    map[string]*template.Template
+	appFS    fs.FS
 	limiter  *limiter
 	store    *store
 	sender   *webpush.Sender
@@ -141,6 +150,19 @@ func New(c Chain, feed Subscriber, cfg Config) (*Server, error) {
 		cfg: cfg, chain: c, feed: feed, origin: origin, gnoweb: gnoweb,
 		webPath: strings.TrimPrefix(cfg.Escrow, "gno.land"),
 		limiter: newLimiter(cfg.RateLimit, 10000),
+	}
+	if cfg.App != nil {
+		a := *cfg.App
+		a.defaults()
+		if _, err := originOf(a.RPCPublic); err != nil {
+			return nil, fmt.Errorf("web: app rpcPublic: %w", err)
+		}
+		s.cfg.App = &a
+		if s.appFS = cfg.AppFS; s.appFS == nil {
+			if s.appFS, err = fs.Sub(appFS, "appdist"); err != nil {
+				return nil, err
+			}
+		}
 	}
 	connect := "'self'"
 	if cfg.Gnotif.Server != "" {
@@ -228,6 +250,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /static/notify.js", s.serveFile("static/notify.js", "no-cache"))
 	mux.HandleFunc("GET /static/gnotif-0.4.0.js", s.serveFile("static/vendor/gnotif-0.4.0/gnotif.js", "public, max-age=86400, immutable"))
 	mux.HandleFunc("GET /static/gnotif-0.4.0.LICENSE", s.serveFile("static/vendor/gnotif-0.4.0/LICENSE", "public, max-age=86400"))
+	if s.cfg.App != nil {
+		s.registerApp(mux)
+	}
 	if s.store != nil {
 		mux.Handle("POST /bp/subscribe", s.limited(s.sameOrigin(http.HandlerFunc(s.subscribe))))
 		mux.Handle("POST /bp/unsubscribe", s.limited(s.sameOrigin(http.HandlerFunc(s.unsubscribe))))

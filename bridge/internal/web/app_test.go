@@ -1,0 +1,171 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+)
+
+func newAppServer(t *testing.T, fsys fstest.MapFS, rl RateLimit) *Server {
+	t.Helper()
+	if rl.Burst == 0 {
+		rl = RateLimit{PerSecond: 1000, Burst: 1000}
+	}
+	cfg := Config{
+		BaseURL: "https://bridge.example", Escrow: escrow, Gnoweb: "https://gnoweb.example",
+		ChainID: "dev", Namespace: owner, AgentsRealm: "gno.land/r/" + owner + "/agents/v0",
+		App: &App{RPCPublic: "http://127.0.0.1:26657"}, RateLimit: rl,
+		Now: func() time.Time { return now },
+	}
+	if fsys != nil {
+		cfg.AppFS = fsys
+	}
+	s, err := New(&fakeChain{}, nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+var builtApp = fstest.MapFS{
+	".gitkeep":       {},
+	"index.html":     {Data: []byte("<!doctype html><title>Behalf</title>")},
+	"assets/x.js":    {Data: []byte("console.log(1)")},
+	"assets/x.css":   {Data: []byte("a{}")},
+	"assets/f.woff2": {Data: []byte("font")},
+	"favicon.svg":    {Data: []byte("<svg/>")},
+}
+
+func TestAppServesIndexWithCSP(t *testing.T) {
+	h := newAppServer(t, builtApp, RateLimit{}).Handler()
+	for _, p := range []string{"/app/", "/app/index.html", "/app/grants/3", "/app/approvals", "/app/a/b/c"} {
+		code, body, hdr := get(t, h, p)
+		if code != 200 || !strings.Contains(body, "<title>Behalf</title>") {
+			t.Errorf("%s: %d %q", p, code, body)
+		}
+		if ct := hdr.Get("Content-Type"); ct != "text/html; charset=utf-8" {
+			t.Errorf("%s content type %q", p, ct)
+		}
+		csp := hdr.Get("Content-Security-Policy")
+		for _, want := range []string{"script-src 'self'", "style-src 'self'", "connect-src 'self'", "img-src 'self' data:", "frame-ancestors 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Errorf("%s: CSP %q lacks %q", p, csp, want)
+			}
+		}
+		if strings.Contains(csp, "unsafe-") {
+			t.Errorf("%s: CSP %q", p, csp)
+		}
+		if hdr.Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: cache %q", p, hdr.Get("Cache-Control"))
+		}
+	}
+}
+
+func TestAppAssets(t *testing.T) {
+	h := newAppServer(t, builtApp, RateLimit{}).Handler()
+	for p, ct := range map[string]string{
+		"/app/assets/x.js":    "text/javascript; charset=utf-8",
+		"/app/assets/x.css":   "text/css; charset=utf-8",
+		"/app/assets/f.woff2": "font/woff2",
+		"/app/favicon.svg":    "image/svg+xml",
+	} {
+		code, _, hdr := get(t, h, p)
+		if code != 200 || hdr.Get("Content-Type") != ct {
+			t.Errorf("%s: %d %q", p, code, hdr.Get("Content-Type"))
+		}
+		if strings.HasPrefix(p, "/app/assets/") && hdr.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			t.Errorf("%s: cache %q", p, hdr.Get("Cache-Control"))
+		}
+		if hdr.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: no nosniff", p)
+		}
+	}
+	// A stale hashed asset is a 404, never the index page.
+	for _, p := range []string{"/app/assets/gone.js", "/app/assets/", "/app/missing.png", "/app/.gitkeep"} {
+		if code, body, _ := get(t, h, p); code != 404 {
+			t.Errorf("%s: %d %q", p, code, body)
+		}
+	}
+}
+
+func TestAppNotBuilt(t *testing.T) {
+	h := newAppServer(t, fstest.MapFS{".gitkeep": {}}, RateLimit{}).Handler()
+	for _, p := range []string{"/app/", "/app/grants/3"} {
+		code, body, hdr := get(t, h, p)
+		if code != http.StatusServiceUnavailable || !strings.Contains(body, "web app not built: make web") || !strings.HasPrefix(hdr.Get("Content-Type"), "text/plain") {
+			t.Errorf("%s: %d %q %q", p, code, body, hdr.Get("Content-Type"))
+		}
+	}
+}
+
+func TestAppEmbeddedPlaceholder(t *testing.T) {
+	s := newAppServer(t, nil, RateLimit{})
+	if code, _, _ := get(t, s.Handler(), "/app/"); code != 200 && code != http.StatusServiceUnavailable {
+		t.Errorf("embedded app: %d", code)
+	}
+}
+
+func TestRootRedirectsToApp(t *testing.T) {
+	h := newAppServer(t, builtApp, RateLimit{}).Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/app/" {
+		t.Errorf("/: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if code, _, _ := get(t, h, "/nope"); code != 404 {
+		t.Errorf("/nope: %d", code)
+	}
+}
+
+func TestAppDisabledByDefault(t *testing.T) {
+	h := newServer(t, &fakeChain{}, nil, nil).Handler()
+	for _, p := range []string{"/", "/app/", "/api/config"} {
+		if code, _, _ := get(t, h, p); code != 404 {
+			t.Errorf("%s: %d", p, code)
+		}
+	}
+}
+
+func TestAPIConfig(t *testing.T) {
+	h := newAppServer(t, builtApp, RateLimit{}).Handler()
+	code, body, hdr := get(t, h, "/api/config")
+	if code != 200 || hdr.Get("Content-Type") != "application/json" {
+		t.Fatalf("%d %q", code, hdr.Get("Content-Type"))
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"chainId": "dev", "rpcPublic": "http://127.0.0.1:26657", "gnoweb": "https://gnoweb.example",
+		"escrow": escrow, "agentsRealm": "gno.land/r/" + owner + "/agents/v0", "namespace": owner,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %v, want %v", k, got[k], v)
+		}
+	}
+}
+
+func TestAPIConfigRateLimited(t *testing.T) {
+	h := newAppServer(t, builtApp, RateLimit{PerSecond: 0.001, Burst: 2}).Handler()
+	var codes []int
+	for range 3 {
+		c, _, _ := get(t, h, "/api/config")
+		codes = append(codes, c)
+	}
+	if codes[0] != 200 || codes[1] != 200 || codes[2] != 429 {
+		t.Errorf("codes %v", codes)
+	}
+}
+
+func TestAppRPCPublicChecked(t *testing.T) {
+	_, err := New(&fakeChain{}, nil, Config{BaseURL: "https://b.example", Escrow: escrow, Gnoweb: "https://g.example", App: &App{}})
+	if err == nil || !strings.Contains(err.Error(), "rpcPublic") {
+		t.Errorf("err %v", err)
+	}
+}
