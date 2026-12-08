@@ -20,7 +20,7 @@ import { countNodes, grantStatus, loadTree, otherGrantsOfAgent, statusLabel, sta
 import { sessionLimitGnot } from '../lib/sizing'
 import { addSession, bindAP2, delegate, reclaim, revoke, withdraw } from '../lib/owner'
 import { clearPending, loadPending } from '../lib/pending'
-import { bridgeError, commitBridge } from '../lib/bridge'
+import { bridgeError, bridgeKey, commitBridge, stale, type BridgeKey } from '../lib/bridge'
 import { parsePubKey } from '../lib/pubkey'
 import type { Period } from '../lib/rules'
 import { toGnot, toUgnot } from '../lib/units'
@@ -694,23 +694,161 @@ function AP2Form({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
 }
 
 function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
-  const { address, cfg } = useWallet()
-  const labels: Labels = { me: address ?? '', agents: cfg?.agents }
-  const [f, setF] = useState<DelegateForm>(() => newDelegateForm(grant))
+  const { address, cfg, api } = useWallet()
+  const owner = address ?? ''
+  const labels: Labels = { me: owner, agents: cfg?.agents }
+  const [f, setF] = useState<DelegateForm>(() => newDelegateForm(grant, sessionLimitGnot(cfg)))
   const [show, setShow] = useState(false)
+  const [bridge, setBridge] = useState<BridgeKey | null>(null)
+  const [preparing, setPreparing] = useState(false)
+  const [prepErr, setPrepErr] = useState('')
+  const [binding, setBinding] = useState('')
   const tx = useTx()
-  const c = checkDelegate(f, grant)
+  const bridgeAgents = cfg?.bridgeAgents ?? []
+  const bridgeTtl = bridgeAgents.find((a) => a.name === f.bridgeAgent)?.maxTtlSeconds
+  const key = f.agentKind === 'bridge' && bridge && bridge.agent === f.bridgeAgent ? bridge : null
+  const c = checkDelegate(f, grant, undefined, key, bridgeTtl)
   const parent = parseStored(grant.rules)
   const set = <K extends keyof DelegateForm>(k: K, v: DelegateForm[K]) => setF((x) => ({ ...x, [k]: v }))
   const e = (k: DelegateField) => (show ? c.errors[k] : undefined)
   const done = tx.state.phase === 'ok'
   const ok = Object.keys(c.errors).length === 0 && c.constraints !== ''
+
+  const bind = async (k: BridgeKey) => {
+    setBinding('binding')
+    try {
+      await commitBridge(api, k.agent, k.address)
+      setBinding('bound')
+    } catch (err) {
+      setBinding(bridgeError(err, owner))
+    }
+  }
+
+  // sign draws a bridge agent's key first; a session key already live on
+  // the owner's account is reused, any other is created in the same tx.
+  const sign = async () => {
+    setShow(true)
+    setPrepErr('')
+    if (!ok) return
+    let chk = c
+    let fresh: BridgeKey | null = null
+    setPreparing(true)
+    try {
+      if (f.agentKind === 'bridge') {
+        let k = key
+        if (!k || stale(k)) {
+          k = await bridgeKey(api, cfg!, f.bridgeAgent, owner, c.sessionExpires, bridge)
+          setBridge(k)
+        }
+        chk = checkDelegate(f, grant, undefined, k, bridgeTtl)
+        if (!k.reuse) fresh = k
+      } else if (f.agentKind === 'session' && c.agent) {
+        const { sessions } = await api.sessions(owner)
+        if (sessions.some((x) => x.address === c.agent!.address && !x.expired)) chk = { ...c, agent: { ...c.agent, any: undefined } }
+      }
+    } catch (err) {
+      setPrepErr(bridgeError(err, owner))
+      return
+    } finally {
+      setPreparing(false)
+    }
+    const agent = chk.agent
+    if (Object.keys(chk.errors).length > 0 || !agent) return
+    const session = agent.any && (f.agentKind !== 'bridge' || fresh) ? { expires: chk.sessionExpires, limit: chk.sessionLimit } : undefined
+    const s = await tx.run((x) => delegate(x, grant, agent, chk.constraints, chk.stored, session))
+    onOk(s)
+    if (s.phase === 'ok' && fresh) void bind(fresh)
+  }
+
   return (
     <div className="flex flex-col gap-4 text-sm">
       <p className="text-muted">The sub-grant draws from this grant’s deposit and can never exceed its rules.</p>
-      <Field label="Sub-agent address" error={e('child')}>
-        {(p) => <TextInput {...p} value={f.child} onChange={(ev) => set('child', ev.target.value.trim())} placeholder="g1…" className="font-mono" spellCheck={false} />}
-      </Field>
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1 font-medium">Who is the sub-agent?</legend>
+        {(
+          [
+            ['account', 'Agent with its own account', 'It signs with its own g1 account and pays its own network fees.'],
+            ['session', 'Agent with a session key', 'Its key becomes a session key on your account, limited to Behalf realms and a fee allowance.'],
+            ['bridge', 'Bridge agent', bridgeAgents.length === 0 ? 'None on this bridge.' : 'An agent this bridge runs, on a fresh key that only you authorize.'],
+          ] as const
+        ).map(([v, title, hint]) => (
+          <label key={v} className={cn('flex items-start gap-2', v === 'bridge' && bridgeAgents.length === 0 && 'opacity-55')}>
+            <input
+              type="radio"
+              name="subAgentKind"
+              checked={f.agentKind === v}
+              disabled={v === 'bridge' && bridgeAgents.length === 0}
+              onChange={() =>
+                setF((x) => ({ ...x, agentKind: v, bridgeAgent: v === 'bridge' && x.bridgeAgent === '' ? (bridgeAgents[0]?.name ?? '') : x.bridgeAgent }))
+              }
+              className="mt-1 accent-[var(--accent)]"
+            />
+            <span className="flex flex-col">
+              <span className="font-medium">{title}</span>
+              <span className="text-xs text-muted">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {f.agentKind === 'account' && (
+        <Field label="Sub-agent address" error={e('child')}>
+          {(p) => <TextInput {...p} value={f.child} onChange={(ev) => set('child', ev.target.value.trim())} placeholder="g1…" className="font-mono" spellCheck={false} />}
+        </Field>
+      )}
+      {f.agentKind === 'session' && (
+        <>
+          <Field label="Sub-agent public key" hint="gpub1… or base64. A key already live on your account is reused." error={e('agentKey')}>
+            {(p) => (
+              <textarea
+                {...p}
+                rows={2}
+                spellCheck={false}
+                value={f.agentKey}
+                onChange={(ev) => set('agentKey', ev.target.value)}
+                className={inputClass + ' resize-none font-mono text-xs'}
+              />
+            )}
+          </Field>
+          {c.agent && (
+            <p className="flex flex-wrap items-center gap-2">
+              <span className="text-muted">Sub-agent address</span>
+              <Address value={c.agent.address} />
+            </p>
+          )}
+          <Field
+            label="Key spend allowance"
+            hint={c.sessionExpires ? `Network fees and storage, from your balance. The key ends ${formatDate(c.sessionExpires)}.` : 'Network fees and storage, from your balance.'}
+            error={e('sessionLimit')}
+          >
+            {(p) => <GnotInput {...p} value={f.sessionLimit} onChange={(ev) => set('sessionLimit', ev.target.value)} />}
+          </Field>
+        </>
+      )}
+      {f.agentKind === 'bridge' && (
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1 font-medium">Which agent</legend>
+          {bridgeAgents.map((a) => (
+            <label key={a.name} className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="subBridgeAgent"
+                checked={f.bridgeAgent === a.name}
+                onChange={() => set('bridgeAgent', a.name)}
+                className="accent-[var(--accent)]"
+              />
+              <span>{a.label}</span>
+            </label>
+          ))}
+          {e('bridgeAgent') && <p className="text-xs text-danger">{e('bridgeAgent')}</p>}
+          {key && (
+            <p className="text-xs text-muted">
+              {key.reuse
+                ? `Reuses the key ${key.label} already holds for you.`
+                : `This transaction also registers its key as a session key on your account, until ${formatDate(key.expiresAt)}, with ${toGnot(key.spendLimit)} GNOT for fees and storage.`}
+            </p>
+          )}
+        </fieldset>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Budget" hint={parent ? `At most ${toGnot(parent.subMax)} GNOT` : undefined} error={e('budget')}>
           {(p) => <GnotInput {...p} value={f.budget} onChange={(ev) => set('budget', ev.target.value)} />}
@@ -760,16 +898,25 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
       {e('rules') && <p className="text-xs text-danger">{e('rules')}</p>}
       {ok && <CanonicalRules rules={c.stored} label="Exact rules of the sub-grant" />}
       <TxStatus state={tx.state} success={tx.state.phase === 'ok' && tx.state.id ? `Sub-grant #${tx.state.id} created.` : undefined} />
+      {prepErr && (
+        <Banner tone="danger" title="The sub-agent’s key isn’t ready.">
+          {prepErr}
+        </Banner>
+      )}
       {!done && (
-        <SignButton
-          state={tx.state}
-          onClick={() => {
-            setShow(true)
-            if (ok) void tx.run((x) => delegate(x, grant, f.child.trim(), c.constraints, c.stored)).then(onOk)
-          }}
-        >
+        <SignButton state={tx.state} disabled={preparing} onClick={() => void sign()}>
           Create in Adena
         </SignButton>
+      )}
+      {binding === 'binding' && <Banner tone="info" title="Handing the key to the bridge agent…" />}
+      {binding === 'bound' && <Banner tone="ok" title="The bridge agent is live with its key." />}
+      {key && !key.reuse && binding !== '' && binding !== 'binding' && binding !== 'bound' && (
+        <Banner tone="warn" title="The bridge agent hasn’t taken its key yet.">
+          <p>{binding}</p>
+          <Button variant="secondary" className="mt-2" onClick={() => void bind(key)}>
+            Try again
+          </Button>
+        </Banner>
       )}
     </div>
   )

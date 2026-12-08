@@ -74,6 +74,32 @@ describe('checkDelegate', () => {
     expect(at({ subMax: '0.6' }).subMax).toMatch(/can’t exceed the total budget/)
     expect(checkDelegate(base(), grant(`budget=10;payees=${addr1}`), 1).errors.rules).toMatch(/doesn’t allow sub-delegation/)
   })
+
+  it('takes a session key, whose session ends with the sub-grant within 90 days', () => {
+    const k = keys.find((x) => x.name === 'mallory')!
+    const now = 1_800_000_000
+    const c = checkDelegate({ ...base(), agentKind: 'session', agentKey: k.gpub, sessionLimit: '2' }, parent, now)
+    expect(c.errors).toEqual({})
+    expect(c.agent).toMatchObject({ address: k.address, keyType: 'session' })
+    expect(c.sessionLimit).toBe(2_000_000n)
+    expect(c.sessionExpires).toBe(now + 90 * 86400)
+    expect(checkDelegate({ ...base(), agentKind: 'session', agentKey: k.gpub, expiry: '2027-01-15' }, parent, now).sessionExpires).toBeLessThan(now + 90 * 86400)
+    const at = (over: object) => checkDelegate({ ...base(), agentKind: 'session', ...over }, parent, now).errors
+    expect(at({ agentKey: 'nope' }).agentKey).toMatch(/Not a public key/)
+    expect(at({ agentKey: keys.find((x) => x.name === 'agent')!.gpub }).agentKey).toMatch(/must differ/)
+    expect(at({ agentKey: k.gpub, sessionLimit: '0' }).sessionLimit).toMatch(/above 0/)
+  })
+
+  it('names a bridge agent by the key the bridge drew', () => {
+    const f = { ...base(), agentKind: 'bridge' as const, bridgeAgent: 'echo' }
+    expect(checkDelegate(f, parent, 1).agent).toBeNull()
+    expect(checkDelegate({ ...f, bridgeAgent: '' }, parent, 1).errors.bridgeAgent).toMatch(/Pick/)
+    const k = { agent: 'echo', label: 'Echo', address: addr('mallory'), spendLimit: 7n, expiresAt: 99, reuse: false, preparedAt: 0 }
+    const c = checkDelegate(f, parent, 1, k)
+    expect(c.agent).toMatchObject({ address: addr('mallory'), keyType: 'session' })
+    expect([c.sessionExpires, c.sessionLimit]).toEqual([99, 7n])
+    expect(checkDelegate(f, parent, 1, { ...k, address: addr('agent') }).errors.bridgeAgent).toMatch(/must differ/)
+  })
 })
 
 describe('errors', () => {

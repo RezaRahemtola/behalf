@@ -25,10 +25,13 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
 ## Guardrails
 
 - **Never call** `OpenGrant`, `Withdraw`, `RevokeGrant`, `DelegateGrant` (unless
-  the user asks for a sub-agent grant), `BindAP2`, `Approve`, `Reject`, `Capture`, `Void`,
-  `MarkPaid`, `Complete`, `SetOperator`. Opening, funding, approving and revoking
-  are the user's (or the approver's) acts, signed with their own key. `Approve`
-  and `Withdraw` refuse session keys anyway; do not try.
+  the user asks for a sub-agent grant: `DelegateGrant(<grantID>, <child>,
+  <keyType>, <constraints>)`, keyType `account` for an agent signing with its
+  own account, `session` for a session key on the grant owner's account),
+  `BindAP2`, `Approve`, `Reject`, `Capture`, `Void`, `MarkPaid`, `Complete`,
+  `SetOperator`. Opening, funding, approving and revoking are the user's (or
+  the approver's) acts, signed with their own key. `Approve` and `Withdraw`
+  refuse session keys anyway; do not try.
 - **Never pass `send`** with these calls. The grant's vault pays; your session's
   spend limit only covers gas and storage deposits (about 0.37 GNOT per
   `Authorize`, 0.38 GNOT per `AuthorizeAP2`).
@@ -137,13 +140,13 @@ decide. The approval task is an A2A task in `INPUT_REQUIRED`; its
    `<gnoweb>/r/<ns>/behalf/v0:task/<taskID>/view`. The approver may also get a
    push notification.
 2. Poll, spaced out, with `gno_eval` expr `GetTaskStatus("<taskID>")`:
-   - `TASK_STATE_INPUT_REQUIRED` → still pending (compare `metadata.gno.deadline`
-     with now: past it, it will expire).
+   - `TASK_STATE_INPUT_REQUIRED` → still pending.
    - `TASK_STATE_COMPLETED` ("approved") → call `Authorize` again with the
      **same** gid, payee, amount and paymentID → `ok:<root>/<paymentID>`.
      The approval is one-shot and lapses at its deadline.
    - `TASK_STATE_REJECTED` → report it; this paymentID can never be used again.
-   - `TASK_STATE_CANCELED` → expired (or withdrawn); ask before a new request.
+   - `TASK_STATE_CANCELED` → `status.message` "expired" (it reads so from its
+     deadline on) or withdrawn; ask before a new request.
 3. If the user changes their mind while it is pending, you may withdraw your own
    request: `gno_call … func=CancelTask args=["<taskID>"] identity=session`.
 

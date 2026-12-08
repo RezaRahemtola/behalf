@@ -187,7 +187,7 @@ show "Authorize pay-1 again (replay)" "$r"
 expect Authorize "$r" '"already_settled"'
 
 log "delegation"
-C=$(call agent $BEHALF DelegateGrant "$G" "$CHILD" "budget=$((1 * GNOT));max=$((5 * GNOT / 10));payees=$PAYEE" "${AS[@]}")
+C=$(call agent $BEHALF DelegateGrant "$G" "$CHILD" account "budget=$((1 * GNOT));max=$((5 * GNOT / 10));payees=$PAYEE" "${AS[@]}")
 C=${C%% *}
 show "agent DelegateGrant -> child" "$C"
 expect DelegateGrant "$C" '[0-9]*'

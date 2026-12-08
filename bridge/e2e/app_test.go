@@ -79,7 +79,7 @@ func TestAppGrantsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cid, _, err := e.c.Call(ctx, owner, behalf, "DelegateGrant", gid, freshKey(t).Key().String(), "budget=500000;max=500000;payees="+payee)
+	cid, _, err := e.c.Call(ctx, owner, behalf, "DelegateGrant", gid, freshKey(t).Key().String(), "account", "budget=500000;max=500000;payees="+payee)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestOwnerGas(t *testing.T) {
 		o.Send = "5000000ugnot"
 		gid = call(owner, o, "OpenGrant", key.Key().String(), "session", rules, appr.Caller().String(), expires)
 	}
-	call(owner, big, "DelegateGrant", gid, freshKey(t).Key().String(), "budget=500000;max=500000;payees="+payee)
+	call(owner, big, "DelegateGrant", gid, freshKey(t).Key().String(), "account", "budget=500000;max=500000;payees="+payee)
 	call(owner, big, "Withdraw", gid, "100000")
 
 	ask := func() string {

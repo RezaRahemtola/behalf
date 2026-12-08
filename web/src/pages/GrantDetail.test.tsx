@@ -15,7 +15,7 @@ const SESSION_KEY = { type_url: '/tm.PubKeySecp256k1', value: 'CiEDk14zXkFDWgDhR
 
 const config = {
   chainId: 'dev', rpcPublic: 'http://127.0.0.1:26657', gnoweb: '', escrow: ESCROW, agentsRealm: '', namespace: OWNER,
-  gas: { RevokeGrant: { wanted: 9300000, fee: 9300 }, RevokeSession: { wanted: 1300000, fee: 1300 }, Withdraw: { wanted: 12000000, fee: 12000 } },
+  gas: { RevokeGrant: { wanted: 9300000, fee: 9300 }, RevokeSession: { wanted: 1300000, fee: 1300 }, Withdraw: { wanted: 12000000, fee: 12000 }, DelegateGrant: { wanted: 36000000, fee: 36000 }, CreateSession: { wanted: 1800000, fee: 1800 } },
   agents: [],
 }
 
@@ -152,6 +152,25 @@ describe('GrantDetail', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Max' }))
     expect(within(dialog).getByLabelText('Amount')).toHaveValue('8.1')
     expect(doContract).not.toHaveBeenCalled()
+  })
+})
+
+describe('Sub-grant dialog', () => {
+  it('delegates to a session key and creates the key in the same tx', async () => {
+    const doContract = setup([grant()])
+    at('/grants/3')
+    await screen.findByText('Live')
+    fireEvent.click(screen.getByRole('button', { name: /^Create a sub-grant/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Create a sub-grant' })
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Agent with a session key/ }))
+    fireEvent.change(within(dialog).getByLabelText('Sub-agent public key'), { target: { value: key('child').gpub } })
+    fireEvent.change(within(dialog).getByLabelText('Budget'), { target: { value: '0.5' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
+    await vi.waitFor(() => expect(doContract).toHaveBeenCalled())
+    const [tx] = doContract.mock.calls[0] as unknown as [{ messages: Array<{ type: string; value: Record<string, unknown> }> }]
+    expect(tx.messages.map((m) => m.type)).toEqual(['/vm.m_call', '/auth.m_create_session'])
+    expect(tx.messages[0]!.value).toMatchObject({ func: 'DelegateGrant', args: ['3', key('child').address, 'session', `budget=500000;max=5000000;payees=${PAYEE};period=day`] })
+    expect(tx.messages[1]!.value).toMatchObject({ creator: OWNER, spend_limit: expect.stringMatching(/^[1-9]\d*ugnot$/) })
   })
 })
 

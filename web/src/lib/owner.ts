@@ -1,6 +1,6 @@
 import { WalletError, type SignedTx, type Wallet } from './adena'
 import type { Api, AppConfig, GasKey, Grant, SessionInfo } from './api'
-import type { CheckedGrant } from './grantForm'
+import type { Agent, CheckedGrant } from './grantForm'
 import { createSession, mCall, revokeSession, type Msg } from './msgs'
 import type { AnyKey } from './pubkey'
 import { expectTask, submitAndVerify, taskPending, txValueFrom, type TxOutcome, type Verdict } from './tx'
@@ -230,25 +230,39 @@ export function reclaim(c: Ctx, key: string): Action {
   })
 }
 
-// delegate: DelegateGrant(parent, child, constraints); stored is the
+// delegate: DelegateGrant(parent, child, keyType, constraints), plus the
+// child's session key in the same tx when session is set; stored is the
 // canonical rules the child will read (expires inherited when unset).
-export function delegate(c: Ctx, parent: Grant, child: string, constraints: string, stored: string): Action {
+export function delegate(c: Ctx, parent: Grant, child: Agent, constraints: string, stored: string, session?: { expires: number; limit: bigint }): Action {
+  const msgs: Msg[] = [mCall(c.me, c.cfg.escrow, 'DelegateGrant', [parent.id, child.address, child.keyType, constraints])]
+  const gas: GasKey[] = ['DelegateGrant']
+  if (session) {
+    if (!child.any) throw new Error('session agent without a key')
+    msgs.push(sessionMsg(c, child.any, session.expires, session.limit))
+    gas.push('CreateSession')
+  }
   let id: string | undefined
   return action(
     c,
-    [mCall(c.me, c.cfg.escrow, 'DelegateGrant', [parent.id, child, constraints])],
-    ['DelegateGrant'],
+    msgs,
+    gas,
     {
-      before: async () => ((await readGrant(c, parent.id)).revoked ? no('revoked') : ok),
+      before: async () => {
+        if ((await readGrant(c, parent.id)).revoked) return no('revoked')
+        if (!session) return ok
+        const { sessions } = await c.api.sessions(c.me)
+        if (liveSession(sessions, child.address)) return no('the sub-agent already has a live session key')
+        return sessions.length >= 16 ? no('you already have 16 session keys: revoke an expired one first') : ok
+      },
       after: async (tx) => {
         const v = await returned(c, tx)
         if (v === undefined || !/^\d+$/.test(v)) return no('unverified: grant id unknown')
         id = v
         const got = await c.api.grant(v)
         if (!got) return no('unverified: grant ' + v + ' not readable yet')
-        if (got.parent !== parent.id || got.agent !== child) return no('grant ' + v + ' is not the one sent')
+        if (got.parent !== parent.id || got.agent !== child.address || got.keyType !== child.keyType) return no('grant ' + v + ' is not the one sent')
         if (got.rules !== stored) return no('rules on chain differ: ' + got.rules)
-        return ok
+        return session ? sessionPresent(c, child.address) : ok
       },
     },
     () => id,

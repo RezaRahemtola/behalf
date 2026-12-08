@@ -3,6 +3,7 @@ import type { SignedTx } from './adena'
 import { createApi, type AppConfig, type Grant } from './api'
 import { checkGrant, newGrantForm } from './grantForm'
 import { bindAP2, delegate, openGrant, reclaim, revoke, settle, withdraw, type Ctx } from './owner'
+import { parsePubKey } from './pubkey'
 import keys from './testdata/pubkeys.json'
 
 const key = (n: string) => keys.find((k) => k.name === n)!
@@ -148,6 +149,42 @@ describe('owner actions', () => {
   })
 })
 
+describe('delegate', () => {
+  const rules = 'budget=500000;payees=' + PAYEE
+  const parent = grant({ rules: rules + ';sub_max=1000000' })
+  const sk = key('child')
+
+  it('signs DelegateGrant for a session key with its create_session and verifies both', async () => {
+    const { c, sign } = ctx({
+      '/api/grants/3': [200, parent],
+      '/api/grants/7': [200, grant({ id: 7, parent: 3, agent: sk.address, keyType: 'session', rules })],
+      ['/api/sessions?account=' + OWNER]: [
+        [200, { sessions: [] }],
+        [200, { sessions: [{ address: sk.address, expired: false }] }],
+      ],
+    }, '7')
+    const child = { address: sk.address, keyType: 'session' as const, any: parsePubKey(sk.gpub).any }
+    const a = delegate(c, parent, child, rules, rules, { expires: NOW + 3600, limit: 5_000_000n })
+    expect(await a.run()).toMatchObject({ status: 'ok', id: '7' })
+    expect(sign).toHaveBeenCalledWith(a.msgs, { signer: OWNER, gasKey: ['DelegateGrant', 'CreateSession'] })
+    expect(a.msgs[0]).toEqual({
+      type: '/vm.m_call',
+      value: { caller: OWNER, send: '', pkg_path: ESCROW, func: 'DelegateGrant', args: ['3', sk.address, 'session', rules] },
+    })
+    expect(a.msgs[1]).toMatchObject({ type: '/auth.m_create_session', value: { creator: OWNER, expires_at: String(NOW + 3600), spend_limit: '5000000ugnot' } })
+  })
+
+  it('refuses a sub-grant recorded with another key type', async () => {
+    const { c } = ctx({
+      '/api/grants/3': [200, parent],
+      '/api/grants/7': [200, grant({ id: 7, parent: 3, agent: sk.address, keyType: 'account', rules })],
+    }, '7')
+    const a = delegate(c, parent, { address: sk.address, keyType: 'session' }, rules, rules)
+    expect(a.msgs).toHaveLength(1)
+    expect(await a.run()).toMatchObject({ status: 'refused', reason: 'grant 7 is not the one sent' })
+  })
+})
+
 describe('settle', () => {
   const pending: SignedTx = { hash: 'aGFzaA==', height: 0, gasUsed: 0, value: undefined, raw: {} }
 
@@ -160,10 +197,10 @@ describe('settle', () => {
         [404, { gone: true }],
         [200, { hash: 'aGFzaA==', height: 9, failed: false, value: '7' }],
       ],
-      '/api/grants/7': [200, grant({ id: 7, parent: 3, agent: child, rules: 'budget=500000;payees=' + PAYEE })],
+      '/api/grants/7': [200, grant({ id: 7, parent: 3, agent: child, keyType: 'account', rules: 'budget=500000;payees=' + PAYEE })],
     })
     sign.mockResolvedValueOnce(pending)
-    const out = await delegate(c, parent, child, 'budget=500000;payees=' + PAYEE, 'budget=500000;payees=' + PAYEE).run()
+    const out = await delegate(c, parent, { address: child, keyType: 'account' }, 'budget=500000;payees=' + PAYEE, 'budget=500000;payees=' + PAYEE).run()
     expect(out).toMatchObject({ status: 'ok', id: '7', tx: { height: 9, value: '7' } })
   })
 
