@@ -346,4 +346,21 @@ describe('GrantNew', () => {
     expect(screen.queryByRole('button', { name: 'Sign in Adena' })).toBeNull()
     expect(doContract).not.toHaveBeenCalled()
   })
+
+  it('says in the summary which limit is off before the fields are flagged', async () => {
+    stub({ stored: '', listed: true, session: false })
+    adena()
+    render(
+      <MemoryRouter initialEntries={['/grants/new']}>
+        <App />
+      </MemoryRouter>,
+    )
+    fireEvent.change(await screen.findByLabelText('Agent public key'), { target: { value: AGENT.gpub } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next: limits' }))
+    fireEvent.click(screen.getByRole('button', { name: /\+ inference/ }))
+    fireEvent.change(screen.getByLabelText('Total budget'), { target: { value: '5' } })
+    const summary = screen.getByText('In plain English').parentElement!
+    expect(within(summary).getByText('The per-period cap can’t exceed the total budget.')).toBeInTheDocument()
+    expect(screen.getAllByText('The per-period cap can’t exceed the total budget.')).toHaveLength(1)
+  })
 })

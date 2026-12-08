@@ -206,7 +206,7 @@ export function RequestCard({
   const unknownApprover = !req.approver
   const wrongAccount = !unknownApprover && address !== req.approver
   const blocked = unknownApprover || wrongAccount
-  const who = (a: string) => (a === address ? 'you' : shortAddress(a))
+  const who = (a: string) => (a === address ? 'you' : <Address value={a} />)
 
   const run = async (approve: boolean) => {
     setChoice(approve ? 'approve' : 'reject')

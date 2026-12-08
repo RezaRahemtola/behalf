@@ -623,10 +623,16 @@ function LimitsStep({
               <Headline rules={checked.rules} approver={checked.approver} labels={labels} className="text-base font-medium" />
               <RuleList rules={checked.rules} approver={checked.approver} labels={labels} />
             </>
-          ) : (
+          ) : form.payees.length === 0 ? (
             <p className="text-sm text-muted" aria-live="polite">
-              {form.payees.length === 0 ? 'Add at least one payee to see the summary.' : 'Fix the highlighted limits to see the summary.'}
+              Add at least one payee to see the summary.
             </p>
+          ) : (
+            <ul className="flex flex-col gap-1 text-sm text-danger" aria-live="polite">
+              {STEP_FIELDS[1]!.filter((k) => checked.errors[k]).map((k) => (
+                <li key={k}>{checked.errors[k]}</li>
+              ))}
+            </ul>
           )}
         </Card>
       </aside>
