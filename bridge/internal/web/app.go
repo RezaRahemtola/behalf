@@ -53,6 +53,7 @@ func (s *Server) registerApp(mux *http.ServeMux) {
 	})
 	mux.Handle("GET /app/{path...}", http.HandlerFunc(s.serveApp))
 	mux.Handle("GET /api/config", s.limited(http.HandlerFunc(s.apiConfig)))
+	s.registerAPI(mux)
 }
 
 // serveApp serves a built file, or index.html for any other path outside
@@ -109,18 +110,20 @@ func contentType(name string) string {
 }
 
 type apiConfig struct {
-	ChainID     string `json:"chainId"`
-	RPCPublic   string `json:"rpcPublic"`
-	Gnoweb      string `json:"gnoweb"`
-	Escrow      string `json:"escrow"`
-	AgentsRealm string `json:"agentsRealm"`
-	Namespace   string `json:"namespace"`
+	ChainID     string              `json:"chainId"`
+	RPCPublic   string              `json:"rpcPublic"`
+	Gnoweb      string              `json:"gnoweb"`
+	Escrow      string              `json:"escrow"`
+	AgentsRealm string              `json:"agentsRealm"`
+	Namespace   string              `json:"namespace"`
+	Gas         map[string]GasEntry `json:"gas"`
 }
 
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 	bz, err := json.Marshal(apiConfig{
 		ChainID: s.cfg.ChainID, RPCPublic: s.cfg.App.RPCPublic, Gnoweb: s.gnoweb,
 		Escrow: s.cfg.Escrow, AgentsRealm: s.cfg.AgentsRealm, Namespace: s.cfg.Namespace,
+		Gas: GasTable(),
 	})
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)

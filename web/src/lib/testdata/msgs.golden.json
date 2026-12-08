@@ -1,0 +1,61 @@
+{
+  "openGrant": {
+    "type": "/vm.m_call",
+    "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "10000000ugnot",
+      "pkg_path": "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0",
+      "func": "OpenGrant",
+      "args": [
+        "g12573mg0ckcxnsw6uc8vf8hstj4wzm32kng3ptn",
+        "session",
+        "budget=10000000;payees=g1nqzz0j37eg09jc66v9wzwnp6m80fn4c6qkdf0y;period=day",
+        "g1ge87r9lhagxla7peluxj3t6gax4lttp2jgplf8",
+        "1767225600"
+      ]
+    }
+  },
+  "approve": {
+    "type": "/vm.m_call",
+    "value": {
+      "caller": "g1ge87r9lhagxla7peluxj3t6gax4lttp2jgplf8",
+      "send": "",
+      "pkg_path": "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0",
+      "func": "Approve",
+      "args": ["3.pay-big.1"]
+    }
+  },
+  "withdraw": {
+    "type": "/vm.m_call",
+    "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "pkg_path": "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0",
+      "func": "Withdraw",
+      "args": ["3", "2500000"]
+    }
+  },
+  "createSession": {
+    "type": "/auth.m_create_session",
+    "value": {
+      "creator": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "session_key": {
+        "type_url": "/tm.PubKeySecp256k1",
+        "value": "CiEDk14zXkFDWgDhRMA5s6jNuW+hVvsD41dZz1RUNbOZEBA="
+      },
+      "expires_at": "1767225600",
+      "allow_paths": ["vm/exec:gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"],
+      "spend_limit": "40000000ugnot"
+    }
+  },
+  "revokeSession": {
+    "type": "/auth.m_revoke_session",
+    "value": {
+      "creator": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "session_key": {
+        "type_url": "/tm.PubKeySecp256k1",
+        "value": "CiEDk14zXkFDWgDhRMA5s6jNuW+hVvsD41dZz1RUNbOZEBA="
+      }
+    }
+  }
+}

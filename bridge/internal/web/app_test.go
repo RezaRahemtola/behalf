@@ -149,6 +149,18 @@ func TestAPIConfig(t *testing.T) {
 			t.Errorf("%s = %v, want %v", k, got[k], v)
 		}
 	}
+	gas, _ := got["gas"].(map[string]any)
+	for _, fn := range []string{"OpenGrant", "DelegateGrant", "RevokeGrant", "Withdraw", "Approve", "Reject", "BindAP2", "Reclaim", "CreateSession", "RevokeSession"} {
+		g, _ := gas[fn].(map[string]any)
+		w, _ := g["wanted"].(float64)
+		f, _ := g["fee"].(float64)
+		if w <= 0 || f < w/1000 {
+			t.Errorf("gas %s = %v", fn, gas[fn])
+		}
+	}
+	if g := GasTable(); g["OpenGrant"] != (GasEntry{23_500_000, 23_500}) || g["BindAP2"] != (GasEntry{15_000_000, 30_000}) {
+		t.Errorf("gas table %+v", g)
+	}
 }
 
 func TestAPIConfigRateLimited(t *testing.T) {

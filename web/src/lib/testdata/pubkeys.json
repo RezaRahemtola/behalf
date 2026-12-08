@@ -1,0 +1,38 @@
+[
+  {
+    "name": "agent",
+    "address": "g12573mg0ckcxnsw6uc8vf8hstj4wzm32kng3ptn",
+    "gpub": "gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqwf4uv67g9p45q8pgnqrnvagekuklg2klvp7x46eea29gddnnygpqy3wr5v",
+    "pubkey": "A5NeM15BQ1oA4UTAObOozblvoVb7A+NXWc9UVDWzmRAQ"
+  },
+  {
+    "name": "approver",
+    "address": "g1ge87r9lhagxla7peluxj3t6gax4lttp2jgplf8",
+    "gpub": "gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqt6wavwrlwjnr5t6krgym44u4gwqyzn4p9mvp8n9ht3uzehkz3t7clu2z46",
+    "pubkey": "AvTuscP7pTHRerDQTda8qhwCCnUJdsCeZbrjwWb2FFfs"
+  },
+  {
+    "name": "child",
+    "address": "g1unj86n2y9wzx7wxu0t8zlf77lfjfr0unp7yf9w",
+    "gpub": "gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqgtfww33nh8llrjrqkmlms08eu5f980rqzzcujd7994hr878zrjxsu7p8wr",
+    "pubkey": "AhaXOjGdz/+OQwW3/cHnzyiSneMAhY5JvilrcZ/HEORo"
+  },
+  {
+    "name": "mallory",
+    "address": "g1zx4l3jak42uyag827e78mfxdzy80zx0aj484w3",
+    "gpub": "gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqf8u2xeunavp6m6le2hpp3lf7cnx0jedlxc0kj9j3dskc48guf9a78hzjpt",
+    "pubkey": "Ak/FGzyfWB1vX8quEMfp9iZnyy35sPtIsothbFTo4kvf"
+  },
+  {
+    "name": "payee",
+    "address": "g1nqzz0j37eg09jc66v9wzwnp6m80fn4c6qkdf0y",
+    "gpub": "gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqdfz7n052wn40frnd7rpkfz2nlm0mhwsms2q2nw470smn0cffjg8x6u6ce9",
+    "pubkey": "A1IvTfRTp1ekc2+GGyRKn/b93dDcFAVN1fPhub8JTJBz"
+  },
+  {
+    "name": "test1",
+    "address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+    "gpub": "gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pq0skzdkmzu0r9h6gny6eg8c9dc303xrrudee6z4he4y7cs5rnjwmyf40yaj",
+    "pubkey": "A+FhNtsXHjLfSJk1lB8FbiL4mGPjc50Kt81J7EKDnJ2y"
+  }
+]

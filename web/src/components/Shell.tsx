@@ -2,7 +2,7 @@ import { NavLink, Outlet } from 'react-router-dom'
 import { cn } from '../lib/cn'
 import { Logo } from './Logo'
 import { ThemeToggle } from './ThemeToggle'
-import { Button, Pill } from './ui'
+import { WalletButton } from './WalletButton'
 
 const nav = [
   { to: '/grants', label: 'Grants' },
@@ -20,9 +20,8 @@ export function Shell() {
           <Logo />
         </NavLink>
         <div className="flex items-center gap-3">
-          <Pill dot>Not connected</Pill>
           <ThemeToggle />
-          <Button disabled>Connect Adena</Button>
+          <WalletButton />
         </div>
       </header>
       <div className="flex flex-1">

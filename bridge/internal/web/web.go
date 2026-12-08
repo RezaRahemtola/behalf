@@ -17,6 +17,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gnolang/gno/tm2/pkg/crypto"
+
+	"behalf/bridge/internal/chain"
 	"behalf/bridge/internal/events"
 	"behalf/bridge/internal/webpush"
 )
@@ -27,15 +30,19 @@ var templateFS embed.FS
 //go:embed static/style.css static/notify.js static/bp-sw.js static/vendor/gnotif-0.4.0/gnotif.js static/vendor/gnotif-0.4.0/sw.js static/vendor/gnotif-0.4.0/LICENSE
 var staticFS embed.FS
 
-// Chain reads realm state.
+// Chain reads chain state (chain.Client).
 type Chain interface {
 	QEval(ctx context.Context, pkg, expr string) (string, error)
 	QEvalCall(ctx context.Context, pkg, fn string, args ...string) (string, error)
+	Render(ctx context.Context, pkg, path string) (string, error)
+	Height(ctx context.Context) (int64, error)
+	Sessions(ctx context.Context, master crypto.Address) ([]chain.Session, error)
 }
 
 // Subscriber is the event feed (events.Feed).
 type Subscriber interface {
 	Subscribe(ctx context.Context, pkgPath string, types []string) (<-chan events.Event, error)
+	History(ctx context.Context, pkgPath string, types []string, from, to int64) ([]events.Event, error)
 }
 
 // Gnotif is the primary notification server the subscribe page uses.
@@ -95,6 +102,9 @@ type Config struct {
 	AgentsRealm string
 	// AppFS replaces the embedded app build (tests).
 	AppFS fs.FS
+	// Managed reports whether behalfd holds the session key of an address;
+	// nil means none.
+	Managed func(address string) bool
 	// RateLimit defaults to 2/s with burst 10.
 	RateLimit RateLimit
 	// TrustForwardedFor takes the client IP from the last X-Forwarded-For
@@ -119,6 +129,7 @@ type Server struct {
 	sender   *webpush.Sender
 	csp      string
 	notifCSP string
+	api      *apiState
 }
 
 // New checks cfg and loads the subscription store.
@@ -158,6 +169,7 @@ func New(c Chain, feed Subscriber, cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("web: app rpcPublic: %w", err)
 		}
 		s.cfg.App = &a
+		s.api = newAPIState()
 		if s.appFS = cfg.AppFS; s.appFS == nil {
 			if s.appFS, err = fs.Sub(appFS, "appdist"); err != nil {
 				return nil, err

@@ -17,11 +17,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gnolang/gno/tm2/pkg/crypto"
+
+	"behalf/bridge/internal/chain"
 	"behalf/bridge/internal/events"
 	"behalf/bridge/internal/webpush"
 )
@@ -36,11 +40,15 @@ const (
 var now = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
 type fakeChain struct {
-	mu     sync.Mutex
-	tasks  map[string]string
-	grants map[string]string
-	err    error
-	calls  int
+	mu       sync.Mutex
+	tasks    map[string]string
+	grants   map[string]string
+	holds    map[string]string
+	renders  map[string]string
+	sessions []chain.Session
+	height   int64
+	err      error
+	calls    int
 }
 
 // QEval serves GetGrant(<uint64>), which takes an unquoted number.
@@ -69,13 +77,48 @@ func (f *fakeChain) QEvalCall(_ context.Context, pkg, fn string, args ...string)
 	if f.err != nil {
 		return "", f.err
 	}
-	if pkg != escrow || fn != "GetTaskStatus" || len(args) != 1 {
+	src, ok := map[string]map[string]string{"GetTaskStatus": f.tasks, "GetHold": f.holds}[fn]
+	if pkg != escrow || !ok || len(args) != 1 {
 		return "", fmt.Errorf("unexpected call %s.%s%v", pkg, fn, args)
 	}
-	if v, ok := f.tasks[args[0]]; ok {
+	if v, ok := src[args[0]]; ok {
 		return v, nil
 	}
 	return "{}", nil
+}
+
+func (f *fakeChain) Render(_ context.Context, pkg, path string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.err != nil {
+		return "", f.err
+	}
+	if v, ok := f.renders[path]; ok && pkg == escrow {
+		return v, nil
+	}
+	return "not found", nil
+}
+
+func (f *fakeChain) Height(context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.height, f.err
+}
+
+func (f *fakeChain) Sessions(_ context.Context, master crypto.Address) ([]chain.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []chain.Session
+	for _, s := range f.sessions {
+		if s.Master == master {
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 // task builds GetTaskStatus JSON as r/behalf renders it.
@@ -553,6 +596,23 @@ type fakeFeed struct {
 	ch    chan events.Event
 	pkg   string
 	types []string
+
+	mu      sync.Mutex
+	history []events.Event
+	ranges  [][2]int64
+}
+
+func (f *fakeFeed) History(_ context.Context, pkg string, types []string, from, to int64) ([]events.Event, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ranges = append(f.ranges, [2]int64{from, to})
+	var out []events.Event
+	for _, e := range f.history {
+		if e.PkgPath == pkg && e.Height >= from && e.Height <= to && slices.Contains(types, e.Type) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeFeed) Subscribe(ctx context.Context, pkg string, types []string) (<-chan events.Event, error) {

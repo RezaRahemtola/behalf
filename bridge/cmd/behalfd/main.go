@@ -124,6 +124,13 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 	var pages *web.Server
 	if wc != nil {
 		wc.Logger = log
+		managed := map[string]bool{}
+		for _, cl := range sc.Clients {
+			if cl.Signer.IsSession() {
+				managed[cl.Signer.Key().String()] = true
+			}
+		}
+		wc.Managed = func(a string) bool { return managed[a] }
 		if pages, err = web.New(c, feed, *wc); err != nil {
 			return err
 		}
