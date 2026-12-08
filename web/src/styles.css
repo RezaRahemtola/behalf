@@ -93,3 +93,43 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@layer components {
+  progress.bar {
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 0.5rem;
+    border: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--surface-2);
+  }
+  progress.bar::-webkit-progress-bar {
+    background: var(--surface-2);
+    border-radius: 999px;
+  }
+  progress.bar::-webkit-progress-value {
+    background: currentColor;
+    border-radius: 999px;
+    transition: width 0.4s ease;
+  }
+  progress.bar::-moz-progress-bar {
+    background: currentColor;
+    border-radius: 999px;
+  }
+  dialog.modal {
+    margin: auto;
+    max-width: min(32rem, calc(100vw - 2rem));
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    color: var(--fg);
+    padding: 0;
+  }
+  dialog.modal::backdrop {
+    background: rgb(0 0 0 / 0.55);
+    backdrop-filter: blur(2px);
+  }
+}

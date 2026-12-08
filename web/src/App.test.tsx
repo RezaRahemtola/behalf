@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import App from './App'
@@ -21,7 +21,15 @@ describe('App shell', () => {
   })
 
   it('renders placeholder routes', () => {
-    at('/grants/3')
-    expect(screen.getByRole('heading', { name: 'Grants' })).toBeInTheDocument()
+    at('/approvals/1.p.1')
+    expect(screen.getByRole('heading', { name: 'Approvals' })).toBeInTheDocument()
+  })
+
+  it('routes the grant pages', () => {
+    at('/grants')
+    expect(screen.getByRole('heading', { name: 'Your grants' })).toBeInTheDocument()
+    cleanup()
+    at('/grants/new')
+    expect(screen.getByRole('heading', { name: 'New grant' })).toBeInTheDocument()
   })
 })

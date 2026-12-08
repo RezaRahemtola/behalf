@@ -11,6 +11,12 @@ export type GasKey =
   | 'OpenGrant' | 'DelegateGrant' | 'RevokeGrant' | 'Withdraw' | 'Approve' | 'Reject'
   | 'BindAP2' | 'Reclaim' | 'CreateSession' | 'RevokeSession'
 
+export interface RealmAgent {
+  name: string
+  realm: string
+  paid: boolean
+}
+
 export interface AppConfig {
   chainId: string
   rpcPublic: string
@@ -19,6 +25,8 @@ export interface AppConfig {
   agentsRealm: string
   namespace: string
   gas: Record<GasKey, GasEntry>
+  agents?: RealmAgent[]
+  sessionSizing?: { storageAuthorize: number; storageApproval: number; authorizeFee: number; marginPct: number }
 }
 
 export interface GrantRef {
@@ -124,10 +132,18 @@ export class ApiError extends Error {
 
 type Fetch = typeof fetch
 
+const RETRIES_429 = 3
+
 // get returns null for a {"gone":true} 404: the object is unknown, or was
-// settled and cleaned up.
+// settled and cleaned up. A rate-limited read is retried after Retry-After
+// (at most 5 s each).
 async function get<T>(f: Fetch, path: string): Promise<T | null> {
-  const r = await f(path, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+  let r = await f(path, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+  for (let i = 0; r.status === 429 && i < RETRIES_429; i++) {
+    const s = Number(r.headers.get('Retry-After'))
+    await new Promise((ok) => setTimeout(ok, Math.min(Number.isFinite(s) && s > 0 ? s : 1, 5) * 1000))
+    r = await f(path, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+  }
   let body: unknown = null
   try {
     body = await r.json()

@@ -77,3 +77,39 @@ export function PageHeader({ title, subtitle }: { title: string; subtitle?: stri
     </header>
   )
 }
+
+export function Badge({ tone = 'neutral', children }: { tone?: Tone; children: ReactNode }) {
+  return (
+    <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium', tones[tone])}>
+      <span className="size-1.5 rounded-full bg-current" aria-hidden />
+      {children}
+    </span>
+  )
+}
+
+export function Skeleton({ className }: { className?: string }) {
+  return <div className={cn('animate-pulse rounded-lg bg-surface-2', className)} aria-hidden />
+}
+
+export function Spinner({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={cn('size-4 animate-spin', className)} aria-hidden>
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function EmptyState({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <Card className="flex flex-col items-center gap-3 py-12 text-center">
+      <svg viewBox="0 0 48 48" className="size-12 text-muted" aria-hidden>
+        <rect x="8" y="12" width="32" height="26" rx="5" fill="none" stroke="currentColor" strokeWidth="2" />
+        <path d="M8 19h32M16 27h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+      <h2 className="text-lg font-semibold">{title}</h2>
+      {children && <div className="max-w-md text-sm text-muted">{children}</div>}
+      {action}
+    </Card>
+  )
+}

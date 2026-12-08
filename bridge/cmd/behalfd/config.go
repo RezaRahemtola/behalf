@@ -168,6 +168,11 @@ func (c *config) webConfig() (*web.Config, error) {
 		TrustForwardedFor: w.TrustForwardedFor,
 		ChainID:           c.ChainID, Namespace: c.Namespace, AgentsRealm: c.agentsRealm(),
 	}
+	for _, ac := range c.Agents {
+		if ac.Kind == a2a.KindRealm {
+			out.Agents = append(out.Agents, web.RealmAgent{Name: ac.Name, Realm: ac.Realm, Paid: ac.Paid})
+		}
+	}
 	if a := w.App; a != nil && a.Enabled {
 		if a.Lookback < 0 || a.MaxStreams < 0 || a.MaxStreamsPerIP < 0 {
 			return nil, fmt.Errorf("web.app limits must not be negative")

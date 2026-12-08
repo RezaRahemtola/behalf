@@ -1,0 +1,139 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { SignedTx } from './adena'
+import { createApi, type AppConfig, type Grant } from './api'
+import { checkGrant, newGrantForm } from './grantForm'
+import { bindAP2, openGrant, reclaim, revoke, withdraw, type Ctx } from './owner'
+import keys from './testdata/pubkeys.json'
+
+const key = (n: string) => keys.find((k) => k.name === n)!
+const OWNER = key('test1').address
+const ESCROW = 'gno.land/r/' + OWNER + '/behalf/v0'
+const PAYEE = key('payee').address
+const NOW = 1_800_000_000
+
+const cfg = {
+  chainId: 'dev', rpcPublic: '', gnoweb: '', escrow: ESCROW, agentsRealm: '', namespace: OWNER,
+  gas: { OpenGrant: { wanted: 1, fee: 100 }, CreateSession: { wanted: 1, fee: 10 }, Withdraw: { wanted: 1, fee: 5 }, Reclaim: { wanted: 1, fee: 5 }, RevokeGrant: { wanted: 1, fee: 3 }, RevokeSession: { wanted: 1, fee: 1 }, BindAP2: { wanted: 1, fee: 30 } },
+} as unknown as AppConfig
+
+type Route = [number, unknown] | Array<[number, unknown]>
+function api(routes: Record<string, Route>) {
+  const seen: Record<string, number> = {}
+  const f = vi.fn(async (input: RequestInfo | URL) => {
+    const k = String(input)
+    let r = routes[k] ?? [500, { error: 'no route ' + k }]
+    if (Array.isArray(r[0])) {
+      const list = r as Array<[number, unknown]>
+      r = list[Math.min(seen[k] ?? 0, list.length - 1)]!
+      seen[k] = (seen[k] ?? 0) + 1
+    }
+    const [status, body] = r as [number, unknown]
+    return new Response(JSON.stringify(body), { status })
+  })
+  return createApi(f as unknown as typeof fetch)
+}
+
+const tx = (value?: string): SignedTx => ({ hash: 'aGFzaA==', height: 1, gasUsed: 1, value, raw: {} })
+
+function ctx(routes: Record<string, Route>, value?: string) {
+  const sign = vi.fn(async () => tx(value))
+  const c: Ctx = { api: api(routes), wallet: { sign }, cfg, me: OWNER, nowSeconds: () => NOW }
+  return { c, sign }
+}
+
+const grant = (over: Partial<Grant> = {}): Grant => ({
+  id: 3, owner: OWNER, agent: key('agent').address, keyType: 'session', approver: OWNER, parent: 0, root: 3,
+  rules: 'budget=10000000;payees=' + PAYEE + ';period=day', spent: 0, periodSpent: 0, periodCount: 0, deposit: 10_000_000,
+  paid: 0, held: 0, revoked: false, children: [], expires: 0, ap2Mandate: '', ap2Verifier: '', ap2Live: '', free: 10_000_000, ...over,
+})
+
+describe('openGrant', () => {
+  const f = { ...newGrantForm(new Date(NOW * 1000)), agentKey: key('agent').gpub, payees: [PAYEE] }
+  const checked = checkGrant(f, OWNER, NOW)
+
+  it('signs OpenGrant then create_session in one tx and verifies both', async () => {
+    const g = grant({ rules: checked.stored })
+    const { c, sign } = ctx({
+      '/api/grants/3': [200, g],
+      ['/api/sessions?account=' + OWNER]: [200, { sessions: [{ address: key('agent').address, expired: false }] }],
+    }, '3')
+    const a = openGrant(c, checked, true)
+    expect(a.fee).toBe(110n)
+    expect(await a.run()).toMatchObject({ status: 'ok', id: '3' })
+    expect(sign).toHaveBeenCalledWith(a.msgs, { signer: OWNER, gasKey: ['OpenGrant', 'CreateSession'] })
+    expect(a.msgs[0]).toEqual({
+      type: '/vm.m_call',
+      value: {
+        caller: OWNER, send: '10000000ugnot', pkg_path: ESCROW, func: 'OpenGrant',
+        args: [key('agent').address, 'session', checked.constraints, OWNER, String(checked.expires)],
+      },
+    })
+    expect(a.msgs[1]).toEqual({
+      type: '/auth.m_create_session',
+      value: {
+        creator: OWNER,
+        session_key: { type_url: '/tm.PubKeySecp256k1', value: btoa(String.fromCharCode(0x0a, 0x21, ...atob(key('agent').pubkey).split('').map((ch) => ch.charCodeAt(0)))) },
+        expires_at: String(checked.expires), allow_paths: ['vm/exec:gno.land/r/' + OWNER], spend_limit: '5000000ugnot',
+      },
+    })
+  })
+
+  it('refuses when the stored rules differ from the reviewed ones', async () => {
+    const { c } = ctx({ '/api/grants/3': [200, grant({ rules: 'budget=1;payees=' + PAYEE + ';period=day' })] }, '3')
+    expect(await openGrant(c, checked, false).run()).toMatchObject({ status: 'refused', reason: expect.stringMatching(/^rules on chain differ/) })
+  })
+
+  it('takes the grant id from the node when the wallet hides it', async () => {
+    const { c } = ctx({ '/api/txs?hash=aGFzaA%3D%3D': [200, { value: '3' }], '/api/grants/3': [200, grant({ rules: checked.stored })] })
+    expect(await openGrant(c, checked, false).run()).toMatchObject({ status: 'ok', id: '3' })
+  })
+})
+
+describe('owner actions', () => {
+  it('does not send a withdrawal above the free funds', async () => {
+    const { c, sign } = ctx({ '/api/grants/3': [200, grant({ free: 1_000_000 })] })
+    expect(await withdraw(c, grant(), 2_000_000n).run()).toMatchObject({ status: 'refused', reason: 'more than the free funds', tx: null })
+    expect(sign).not.toHaveBeenCalled()
+  })
+
+  it('withdraws only when the deposit dropped by the amount', async () => {
+    const { c } = ctx({ '/api/grants/3': [[200, grant()], [200, grant({ deposit: 8_000_000 })]] })
+    const a = withdraw(c, grant(), 2_000_000n)
+    expect(a.msgs[0]!.value).toMatchObject({ func: 'Withdraw', args: ['3', '2000000'], send: '' })
+    expect(await a.run()).toMatchObject({ status: 'ok' })
+    const { c: c2 } = ctx({ '/api/grants/3': [200, grant()] })
+    expect(await withdraw(c2, grant(), 2_000_000n).run()).toMatchObject({ status: 'refused', reason: 'deposit unchanged on chain' })
+  })
+
+  it('reclaims only past the deadline and shows the returned reason', async () => {
+    const hold = (state: string, deadline: number) => ({ id: '3/p', grant: 3, payee: PAYEE, amount: 1, paymentId: 'p', deadline, ref: '', state, at: 0 })
+    let t = ctx({ '/api/holds/3/p': [200, hold('held', NOW + 10)] })
+    expect(await reclaim(t.c, '3/p').run()).toMatchObject({ status: 'refused', reason: 'the deadline has not passed yet', tx: null })
+    expect(t.sign).not.toHaveBeenCalled()
+    t = ctx({ '/api/holds/3/p': [200, hold('held', NOW - 10)] }, 'bad_state')
+    expect(await reclaim(t.c, '3/p').run()).toMatchObject({ status: 'refused', reason: 'bad_state' })
+    t = ctx({ '/api/holds/3/p': [[200, hold('held', NOW - 10)], [200, hold('reclaimed', NOW - 10)]] }, 'ok')
+    expect(await reclaim(t.c, '3/p').run()).toMatchObject({ status: 'ok' })
+  })
+
+  it('revokes the grant and the agent session in one tx', async () => {
+    const s = { address: key('agent').address, pubKey: { type_url: '/tm.PubKeySecp256k1', value: 'AAA' }, expired: false }
+    const { c, sign } = ctx({
+      '/api/grants/3': [[200, grant()], [200, grant({ revoked: true })]],
+      ['/api/sessions?account=' + OWNER]: [200, { sessions: [] }],
+    })
+    const a = revoke(c, grant(), s as never)
+    expect(a.msgs).toEqual([
+      { type: '/vm.m_call', value: { caller: OWNER, send: '', pkg_path: ESCROW, func: 'RevokeGrant', args: ['3'] } },
+      { type: '/auth.m_revoke_session', value: { creator: OWNER, session_key: s.pubKey } },
+    ])
+    expect(await a.run()).toMatchObject({ status: 'ok' })
+    expect(sign).toHaveBeenCalledWith(a.msgs, { signer: OWNER, gasKey: ['RevokeGrant', 'RevokeSession'] })
+  })
+
+  it('does not bind AP2 twice', async () => {
+    const { c, sign } = ctx({ '/api/grants/3': [200, grant({ ap2Mandate: 'a'.repeat(64) })] })
+    expect(await bindAP2(c, grant(), 'b'.repeat(64), 'c'.repeat(64)).run()).toMatchObject({ status: 'refused', tx: null })
+    expect(sign).not.toHaveBeenCalled()
+  })
+})

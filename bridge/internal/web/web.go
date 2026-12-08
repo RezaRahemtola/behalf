@@ -102,6 +102,8 @@ type Config struct {
 	ChainID     string
 	Namespace   string
 	AgentsRealm string
+	// Agents are the realm agents /api/config offers as one-click payees.
+	Agents []RealmAgent
 	// AppFS replaces the embedded app build (tests).
 	AppFS fs.FS
 	// Managed reports whether behalfd holds the session key of an address;
@@ -114,6 +116,13 @@ type Config struct {
 	TrustForwardedFor bool
 	Logger            *slog.Logger
 	Now               func() time.Time
+}
+
+// RealmAgent is a realm agent behalfd serves.
+type RealmAgent struct {
+	Name  string `json:"name"`
+	Realm string `json:"realm"`
+	Paid  bool   `json:"paid"`
 }
 
 // Server serves the pages and sends backup pushes.

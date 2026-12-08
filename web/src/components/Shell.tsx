@@ -54,7 +54,7 @@ export function Shell() {
       />
       <div className="flex flex-1">
         <NavItems className="hidden w-52 shrink-0 flex-col gap-1 border-r border-border p-3 md:flex" />
-        <main className="mx-auto w-full max-w-5xl flex-1 p-6 md:p-10">
+        <main className="mx-auto w-full min-w-0 max-w-5xl flex-1 p-6 md:p-10">
           <Outlet />
         </main>
       </div>

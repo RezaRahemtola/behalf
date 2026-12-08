@@ -18,7 +18,8 @@ func newAppServer(t *testing.T, fsys fstest.MapFS, rl RateLimit) *Server {
 	cfg := Config{
 		BaseURL: "https://bridge.example", Escrow: escrow, Gnoweb: "https://gnoweb.example",
 		ChainID: "dev", Namespace: owner, AgentsRealm: "gno.land/r/" + owner + "/agents/v0",
-		App: &App{RPCPublic: "http://127.0.0.1:26657"}, RateLimit: rl,
+		Agents: []RealmAgent{{Name: "inference", Realm: "gno.land/r/" + owner + "/agents/inference/v0", Paid: true}},
+		App:    &App{RPCPublic: "http://127.0.0.1:26657"}, RateLimit: rl,
 		Now: func() time.Time { return now },
 	}
 	if fsys != nil {
@@ -172,6 +173,14 @@ func TestAPIConfig(t *testing.T) {
 		if w <= 0 || f < w/1000 {
 			t.Errorf("gas %s = %v", fn, gas[fn])
 		}
+	}
+	agents, _ := got["agents"].([]any)
+	if a, _ := agents[0].(map[string]any); len(agents) != 1 || a["name"] != "inference" || a["paid"] != true || a["realm"] != "gno.land/r/"+owner+"/agents/inference/v0" {
+		t.Errorf("agents %v", got["agents"])
+	}
+	sz, _ := got["sessionSizing"].(map[string]any)
+	if sz["storageAuthorize"] != 370000.0 || sz["storageApproval"] != 410000.0 || sz["authorizeFee"] != 60000.0 || sz["marginPct"] != 20.0 {
+		t.Errorf("sessionSizing %v", got["sessionSizing"])
 	}
 	if g := GasTable(); g["OpenGrant"] != (GasEntry{28_600_000, 28_600}) || g["BindAP2"] != (GasEntry{15_000_000, 30_000}) {
 		t.Errorf("gas table %+v", g)

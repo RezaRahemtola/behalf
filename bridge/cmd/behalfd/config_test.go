@@ -167,6 +167,9 @@ func TestWebAppConfig(t *testing.T) {
 		wc.ChainID != "dev" || wc.Namespace != ns || wc.AgentsRealm != "gno.land/r/"+ns+"/agents/v0" {
 		t.Fatalf("%+v %v", wc, err)
 	}
+	if len(wc.Agents) != 3 || wc.Agents[2] != (web.RealmAgent{Name: "inference", Realm: "gno.land/r/" + ns + "/agents/inference/v0", Paid: true}) {
+		t.Errorf("realm agents %+v", wc.Agents)
+	}
 	c.Web.App.RPCPublic = ""
 	if wc, err = c.webConfig(); err != nil || wc.App.RPCPublic != c.RPC {
 		t.Fatalf("default rpcPublic: %+v %v", wc.App, err)

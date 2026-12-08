@@ -1,0 +1,224 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import App from '../App'
+import type { AdenaApi } from '../lib/adena'
+import keys from '../lib/testdata/pubkeys.json'
+
+const key = (n: string) => keys.find((k) => k.name === n)!
+const OWNER = key('test1').address
+const AGENT = key('agent')
+const PAYEE = key('payee').address
+const ESCROW = 'gno.land/r/' + OWNER + '/behalf/v0'
+const INFER = 'gno.land/r/' + OWNER + '/agents/inference/v0'
+
+const config = {
+  chainId: 'dev', rpcPublic: 'http://127.0.0.1:26657', gnoweb: '', escrow: ESCROW, agentsRealm: '', namespace: OWNER,
+  gas: { OpenGrant: { wanted: 28600000, fee: 28600 }, CreateSession: { wanted: 1800000, fee: 1800 } },
+  agents: [{ name: 'inference', realm: INFER, paid: true }],
+}
+
+const ok = (type: string, data: unknown = {}) => ({ code: 0, status: 'success', type, message: '', data })
+const b64 = (s: string) => btoa(s)
+
+interface Chain {
+  stored: string
+  listed: boolean
+  session: boolean
+}
+
+function stub(chain: Chain) {
+  const routes: Record<string, () => unknown> = {
+    '/api/config': () => config,
+    '/api/grants/7': () => ({ id: 7, owner: OWNER, agent: AGENT.address, keyType: 'session', deposit: 12000000, rules: chain.stored }),
+    ['/api/sessions?account=' + OWNER]: () => ({ sessions: chain.session ? [{ address: AGENT.address, expired: false }] : [] }),
+    ['/api/grants?owner=' + OWNER]: () => ({ grants: chain.listed ? [{ id: '7', root: '7', parent: '0', depth: 0 }] : [] }),
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (u: string) => {
+      const r = routes[u]
+      return r ? new Response(JSON.stringify(r()), { status: 200 }) : new Response('{"error":"x"}', { status: 500 })
+    }),
+  )
+}
+
+const canonicalShown = () => within(screen.getByText('Exact rules signed on chain').closest('details')!).getByText(/^approve_above=/).textContent!
+
+function adena(over: Partial<AdenaApi> = {}) {
+  const DoContract = vi.fn(async () =>
+    ok('TRANSACTION_SUCCESS', { hash: 'aGFzaA==', height: '9', deliverTx: { ResponseBase: { Error: null, Data: b64('(7 uint64)\n\n') } } }),
+  )
+  window.adena = {
+    AddEstablish: async () => ok('CONNECTION_SUCCESS'),
+    AddNetwork: async () => ok('ADD_NETWORK_SUCCESS'),
+    SwitchNetwork: async () => ok('SWITCH_NETWORK_SUCCESS'),
+    GetAccount: async () => ok('GET_ACCOUNT', { address: OWNER, chainId: 'mainnet' }),
+    DoContract,
+    On: () => {},
+    ...over,
+  } as unknown as AdenaApi
+  return DoContract
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  delete window.adena
+  localStorage.clear()
+})
+
+async function fillToReview() {
+  render(
+    <MemoryRouter initialEntries={['/grants/new']}>
+      <App />
+    </MemoryRouter>,
+  )
+  fireEvent.change(await screen.findByLabelText('Agent public key'), { target: { value: AGENT.gpub } })
+  expect(await screen.findByTitle(AGENT.address)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Next: limits' }))
+
+  fireEvent.change(screen.getByLabelText('Total budget'), { target: { value: '12' } })
+  expect(screen.getByLabelText('Deposit')).toHaveValue('12')
+  fireEvent.change(screen.getByLabelText('Max per payment'), { target: { value: '2' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+  expect(screen.getByText('Add at least one payee.')).toBeInTheDocument()
+  expect(screen.getByText('The approval threshold must be below the max per payment.')).toBeInTheDocument()
+
+  fireEvent.change(screen.getByLabelText('Max per payment'), { target: { value: '5' } })
+  fireEvent.click(screen.getByRole('button', { name: /\+ inference/ }))
+  fireEvent.change(screen.getByPlaceholderText('g1… or gno.land/r/…'), { target: { value: PAYEE } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+  const summary = screen.getByText(/^Can spend up to/)
+  expect(summary).toHaveTextContent('Can spend up to 6 GNOT/day (12 GNOT in total), never more than 5 GNOT per payment, only to inference or g1nqzz0j…df0y, asks you above 2 GNOT.')
+  fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+  return screen.findByRole('button', { name: 'Sign in Adena' })
+}
+
+describe('GrantNew', () => {
+  it('signs OpenGrant and the session in one DoContract and shows the stored rules', async () => {
+    const chain = { stored: '', listed: true, session: true }
+    stub(chain)
+    const doContract = adena()
+    const sign = await fillToReview()
+    const canonical = canonicalShown()
+    chain.stored = canonical
+    expect(screen.getByText('12.0304 GNOT')).toBeInTheDocument()
+    fireEvent.click(sign)
+    expect(await screen.findByText('Grant #7 is open.')).toBeInTheDocument()
+    expect(await screen.findByText('Rules match')).toBeInTheDocument()
+    expect(await screen.findByText('Listed in your grants.', undefined, { timeout: 3000 })).toBeInTheDocument()
+
+    expect(doContract).toHaveBeenCalledTimes(1)
+    const [tx, opts] = doContract.mock.calls[0] as unknown as [Record<string, unknown>, unknown]
+    expect(opts).toEqual({ isVisibleResult: false })
+    expect(tx.networkInfo).toEqual({ chainId: 'dev', rpcUrl: 'http://127.0.0.1:26657' })
+    expect(tx.gasWanted).toBe(28600000 + 1800000)
+    expect(tx.gasFee).toBe(28600 + 1800)
+    const expires = /expires=(\d+)/.exec(canonical)![1]!
+    expect(canonical).toBe(`approve_above=2000000;budget=12000000;expires=${expires};max=5000000;payees=${INFER},${PAYEE};period=day;period_budget=6000000`)
+    const pk33 = Uint8Array.from(atob(AGENT.pubkey), (c) => c.charCodeAt(0))
+    expect(tx.messages).toEqual([
+      {
+        type: '/vm.m_call',
+        value: {
+          caller: OWNER, send: '12000000ugnot', pkg_path: ESCROW, func: 'OpenGrant',
+          args: [AGENT.address, 'session', canonical.replace(`expires=${expires};`, ''), OWNER, expires],
+        },
+      },
+      {
+        type: '/auth.m_create_session',
+        value: {
+          creator: OWNER,
+          session_key: { type_url: '/tm.PubKeySecp256k1', value: btoa(String.fromCharCode(0x0a, 0x21, ...pk33)) },
+          expires_at: expires, allow_paths: ['vm/exec:gno.land/r/' + OWNER], spend_limit: '5000000ugnot',
+        },
+      },
+    ])
+  })
+
+  it('blocks a wrong Adena account before DoContract', async () => {
+    stub({ stored: '', listed: false, session: false })
+    let calls = 0
+    const doContract = adena({
+      GetAccount: async () => ok('GET_ACCOUNT', { address: calls++ < 1 ? OWNER : AGENT.address, chainId: 'dev' }) as never,
+    })
+    fireEvent.click(await fillToReview())
+    expect(await screen.findByText('Switch Adena account to ' + OWNER)).toBeInTheDocument()
+    expect(doContract).not.toHaveBeenCalled()
+  })
+
+  it('shows a realm panic in plain words, then falls back to two steps and finishes setup', async () => {
+    const chain = { stored: '', listed: false, session: false }
+    stub(chain)
+    const doContract = adena()
+    doContract.mockResolvedValueOnce({ code: 4000, status: 'failure', type: 'TRANSACTION_FAILED', message: '', data: { log: 'behalf: deposit below budget' } } as never)
+    doContract.mockResolvedValueOnce({ code: 4000, status: 'failure', type: 'UNSUPPORTED_TYPE', message: 'unsupported', data: {} } as never)
+    const sign = await fillToReview()
+    chain.stored = canonicalShown()
+    fireEvent.click(sign)
+    expect(await screen.findByText('The deposit must cover the whole budget.')).toBeInTheDocument()
+    fireEvent.click(sign)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue in two steps' }, { timeout: 6000 }))
+    expect(screen.getByText('0.0286 GNOT')).toBeInTheDocument()
+
+    doContract.mockImplementationOnce(async () => {
+      chain.listed = true
+      return ok('TRANSACTION_SUCCESS', { hash: 'aGFzaA==', height: '9', deliverTx: { ResponseBase: { Error: null, Data: b64('(7 uint64)\n\n') } } }) as never
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in Adena' }))
+    expect(await screen.findByText('Grant #7 is open.')).toBeInTheDocument()
+    const opened = (doContract.mock.calls[2] as unknown as [{ messages: Array<{ type: string; value: { func?: string } }> }])[0].messages
+    expect(opened.map((m) => m.type + ':' + (m.value.func ?? ''))).toEqual(['/vm.m_call:OpenGrant'])
+    const pending = JSON.parse(localStorage.getItem('behalf.pendingSession.7')!)
+    expect(pending).toMatchObject({ address: AGENT.address, limit: '5000000', key: { type_url: '/tm.PubKeySecp256k1' } })
+
+    doContract.mockImplementationOnce(async () => {
+      chain.session = true
+      return ok('TRANSACTION_SUCCESS', { hash: 'aGFzaA==', height: '10', deliverTx: { ResponseBase: { Error: null, Data: '' } } }) as never
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create session key in Adena' }))
+    expect(await screen.findByText('The agent’s key is live.')).toBeInTheDocument()
+    const [tx] = doContract.mock.calls[3] as unknown as [{ messages: unknown[]; gasFee: number }]
+    expect(tx.gasFee).toBe(1800)
+    expect(tx.messages).toEqual([
+      {
+        type: '/auth.m_create_session',
+        value: {
+          creator: OWNER, session_key: pending.key, expires_at: String(pending.expires),
+          allow_paths: ['vm/exec:gno.land/r/' + OWNER], spend_limit: '5000000ugnot',
+        },
+      },
+    ])
+    expect(localStorage.getItem('behalf.pendingSession.7')).toBeNull()
+  }, 15000)
+
+  it('pins the owner: an account switch resets to the first step and blocks going on', async () => {
+    stub({ stored: '', listed: false, session: false })
+    let change: (v: unknown) => void = () => {}
+    adena({ On: ((ev: string, cb: (v: unknown) => void) => ev === 'changedAccount' && (change = cb)) as never })
+    await fillToReview()
+    act(() => change(AGENT.address))
+    expect(await screen.findByText(`Adena switched to g12573mg…3ptn.`)).toBeInTheDocument()
+    expect(screen.getByLabelText('Agent public key')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next: limits' })).toBeDisabled()
+    act(() => change(OWNER))
+    expect(screen.queryByText(/Adena switched/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Next: limits' })).toBeEnabled()
+  })
+
+  it('shows a sent but unverified grant as confirming, never offers a second signature, and links it once found', async () => {
+    const chain = { stored: 'x', listed: false, session: true }
+    stub(chain)
+    const doContract = adena()
+    doContract.mockImplementationOnce(async () => {
+      setTimeout(() => (chain.listed = true), 500)
+      return ok('TRANSACTION_SUCCESS', { hash: '', height: '9', deliverTx: { ResponseBase: { Error: null, Data: '' } } }) as never
+    })
+    fireEvent.click(await fillToReview())
+    expect(await screen.findByText('Sent, confirming…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign in Adena' })).toBeNull()
+    expect(await screen.findByText('Grant #7 is open.', undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View grant' })).toHaveAttribute('href', '/grants/7')
+    expect(doContract).toHaveBeenCalledTimes(1)
+  }, 10000)
+})

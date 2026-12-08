@@ -130,13 +130,19 @@ type apiConfig struct {
 	AgentsRealm string              `json:"agentsRealm"`
 	Namespace   string              `json:"namespace"`
 	Gas         map[string]GasEntry `json:"gas"`
+	Agents      []RealmAgent        `json:"agents"`
+	Sizing      SessionSizing       `json:"sessionSizing"`
 }
 
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
+	agents := s.cfg.Agents
+	if agents == nil {
+		agents = []RealmAgent{}
+	}
 	bz, err := json.Marshal(apiConfig{
 		ChainID: s.cfg.ChainID, RPCPublic: s.cfg.App.RPCPublic, Gnoweb: s.gnoweb,
 		Escrow: s.cfg.Escrow, AgentsRealm: s.cfg.AgentsRealm, Namespace: s.cfg.Namespace,
-		Gas: GasTable(),
+		Gas: GasTable(), Agents: agents, Sizing: sessionSizing(),
 	})
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)

@@ -1,7 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AdenaApi } from '../lib/adena'
+import { WalletProvider } from '../wallet'
 import { WalletButton } from './WalletButton'
+
+const ui = () => (
+  <WalletProvider>
+    <WalletButton />
+  </WalletProvider>
+)
 
 const OWNER = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5'
 
@@ -33,14 +40,14 @@ afterEach(() => {
 describe('WalletButton', () => {
   it('links to the Adena install page without the extension', async () => {
     stubConfig()
-    render(<WalletButton />)
+    render(ui())
     const link = await screen.findByRole('link', { name: 'Install Adena' }, { timeout: 5000 })
     expect(link).toHaveAttribute('href', 'https://adena.app/')
   })
 
   it('picks up a late injected extension and an existing connection', async () => {
     stubConfig()
-    render(<WalletButton />)
+    render(ui())
     await new Promise((r) => setTimeout(r, 400))
     window.adena = fakeAdena()
     expect(await screen.findByTitle(OWNER, undefined, { timeout: 3000 })).toHaveTextContent('g1jg8mtu…sqf5')
@@ -59,7 +66,7 @@ describe('WalletButton', () => {
       },
       GetAccount: async () => (connected ? res('GET_ACCOUNT', { address: OWNER, chainId: 'dev' }) : { ...res('NOT_CONNECTED'), status: 'failure' }),
     } as unknown as AdenaApi
-    render(<WalletButton />)
+    render(ui())
     const btn = await screen.findByRole('button', { name: 'Connect Adena' })
     await vi.waitFor(() => expect(btn).toBeEnabled())
     fireEvent.click(btn)

@@ -1,5 +1,7 @@
 package web
 
+import "behalf/bridge/internal/session"
+
 // GasEntry is the gas wanted and fee (ugnot) the app offers for one owner or
 // approver call.
 type GasEntry struct {
@@ -43,4 +45,22 @@ func GasTable() map[string]GasEntry {
 		t[fn] = GasEntry{Wanted: wanted, Fee: fee}
 	}
 	return t
+}
+
+// SessionSizing is /api/config.sessionSizing: what one action of a session
+// key costs its SpendLimit, in ugnot (session.Sizing's constants).
+type SessionSizing struct {
+	StorageAuthorize int64 `json:"storageAuthorize"`
+	StorageApproval  int64 `json:"storageApproval"`
+	// AuthorizeFee is the fee of one Authorize tx at the x402 client's
+	// offer (2 × 30M gas × gas price), the highest a session pays.
+	AuthorizeFee int64 `json:"authorizeFee"`
+	MarginPct    int64 `json:"marginPct"`
+}
+
+func sessionSizing() SessionSizing {
+	return SessionSizing{
+		StorageAuthorize: session.StorageAuthorize, StorageApproval: session.StorageApproval,
+		AuthorizeFee: 2 * 30_000_000 * gasUgnotPer1000 / 1000, MarginPct: 20,
+	}
 }
