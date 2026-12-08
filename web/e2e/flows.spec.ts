@@ -282,6 +282,34 @@ test('09 delegate: a sub-grant to another agent', async () => {
   await shot(app, 'tree', true)
 })
 
+test('09b delegate to a session-key agent: its session in the same tx', async () => {
+  const shot = shooter('09b-delegate-session')
+  const subAgent = addr('sub-agent')
+  await app.goto(APP + '/grants/' + ids.own)
+  await app.getByRole('button', { name: /Create a sub-grant/ }).click()
+  const dlg = app.getByRole('dialog')
+  await dlg.getByLabel('Agent with a session key').check()
+  await dlg.getByLabel('Sub-agent public key').fill(pub('sub-agent'))
+  await expect(dlg.getByTitle(subAgent)).toBeVisible()
+  await dlg.getByLabel('Budget').fill('0.4')
+  await dlg.getByLabel(/^g1|payee/).first().check()
+  await shot(app, 'form')
+  await sign(() => dlg.getByRole('button', { name: 'Create in Adena' }).click(), shot)
+  const made = dlg.getByText(/^Sub-grant #\d+ created\.$/)
+  await expect(made).toBeVisible()
+  ids.subSession = /#(\d+)/.exec((await made.textContent())!)![1]!
+  await shot(app, 'created')
+  await dlg.getByRole('button', { name: 'Close' }).first().click()
+  expect(txs.at(-1)!.funcs).toEqual(['DelegateGrant', '/auth.m_create_session'])
+  expect(grantJSON(ids.subSession).keyType).toBe('session')
+  expect(sessions(alice)).toContain(subAgent)
+  // The sub-agent pays with its new session key, within the sub-grant.
+  expect(call('sub-agent', 'Authorize', [ids.subSession, payee, 100_000, 'sub-1', now() + 3600, ''], { master: 'alice' })).toBe(`ok:${ids.own}/sub-1`)
+  await app.reload()
+  await expect(app.getByRole('link', { name: new RegExp('#' + ids.subSession) })).toBeVisible()
+  await shot(app, 'tree', true)
+})
+
 test('10 bind AP2: hash and key from clients/ap2 issue', async () => {
   const shot = shooter('10-ap2')
   const dir = OUT + '/ap2-' + Date.now()

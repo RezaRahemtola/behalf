@@ -2,8 +2,8 @@
 # Web app click-through with the real Adena extension (web/e2e), on a running
 # seeded local stack (make e2e-up). Run through `make web-e2e`.
 # usage: web-e2e.sh up|test|down
-#   up    keys: alice (the owner, Adena's first account, funded from test1)
-#         and ext-agent (an agent's own session key); behalfd with the app and
+#   up    keys: alice (the owner, Adena's first account, funded from test1),
+#         ext-agent and sub-agent (agents' own session keys); behalfd with the app and
 #         the demo, alice as the demo owner, its bridge agent unbound
 #   test  Playwright, headed (Adena popups never open headless); extra args go
 #         to `playwright test`
@@ -45,13 +45,16 @@ up() {
 	if [ ! -s "$KB/alice.mnemonic" ]; then
 		(umask 077 && "$BIN/gnokey" generate -home "$KB" | tail -1 >"$KB/alice.mnemonic")
 	fi
-	if [ ! -s "$KB/ext-agent.mnemonic" ]; then
-		(umask 077 && "$BIN/gnokey" generate -home "$KB" | tail -1 >"$KB/ext-agent.mnemonic")
-	fi
+	for k in ext-agent sub-agent; do
+		if [ ! -s "$KB/$k.mnemonic" ]; then
+			(umask 077 && "$BIN/gnokey" generate -home "$KB" | tail -1 >"$KB/$k.mnemonic")
+		fi
+	done
 	addkey alice "$(cat "$KB/alice.mnemonic")"
 	addkey ext-agent "$(cat "$KB/ext-agent.mnemonic")"
+	addkey sub-agent "$(cat "$KB/sub-agent.mnemonic")"
 	fund "$(addr alice)"
-	printf '  alice     %s\n  ext-agent %s\n' "$(addr alice)" "$(addr ext-agent)"
+	for k in alice ext-agent sub-agent; do printf '  %-9s %s\n' "$k" "$(addr $k)"; done
 	# A key file from an earlier chain would show the agent bound to its owner.
 	pid=$ROOT/.cache/demo/behalfd.pid
 	if ! { [ -f "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null; }; then
