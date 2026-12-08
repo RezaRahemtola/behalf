@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
@@ -41,7 +42,10 @@ func startApp(t *testing.T, e env) *pages {
 	}
 	hs.Config.Handler = s.Handler()
 	hs.Start()
-	t.Cleanup(hs.Close)
+	rctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(rctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done; hs.Close() })
 	return &pages{srv: s, url: base}
 }
 

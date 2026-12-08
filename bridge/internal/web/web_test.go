@@ -207,6 +207,9 @@ func TestApprovalPageStates(t *testing.T) {
 					}
 				}
 			}
+			if strings.Contains(body, "/app/approvals/") || !strings.Contains(body, `<a href="/notify">Notifications</a>`) {
+				t.Errorf("app link without the app, or no notifications link")
+			}
 			if hdr.Get("Cache-Control") != "no-store" || !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'none'") ||
 				strings.Contains(hdr.Get("Content-Security-Policy"), "script-src") {
 				t.Errorf("headers %v", hdr)
@@ -800,5 +803,30 @@ func TestLimitKeyIPv6Prefix(t *testing.T) {
 	}
 	if limitKey("2001:db8:1:3::1") == limitKey("2001:db8:1:2::1") || limitKey("10.0.0.1") != "10.0.0.1" {
 		t.Fatal("distinct prefixes share a bucket")
+	}
+}
+
+// With the web app, a pending request's page opens it in the app; the
+// gnoweb links stay.
+func TestApprovalPageAppLink(t *testing.T) {
+	const id = "1.pay-1.7"
+	grants := map[string]string{"1": `{"id":1,"owner":"` + owner + `","agent":"` + agentKey + `","approver":"` + approver + `","root":1}`}
+	for _, tc := range []struct {
+		state string
+		link  bool
+	}{{"TASK_STATE_INPUT_REQUIRED", true}, {"TASK_STATE_COMPLETED", false}} {
+		c := &fakeChain{tasks: map[string]string{id: task(id, "1", tc.state, "", "g1payee", 1500000, now.Add(time.Hour).Unix())}, grants: grants}
+		s, err := New(c, nil, Config{
+			BaseURL: "https://bridge.example", Escrow: escrow, Gnoweb: "https://gnoweb.example",
+			App: &App{RPCPublic: "http://127.0.0.1:26657"}, Now: func() time.Time { return now },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, body, _ := get(t, s.Handler(), "/a/1/"+id)
+		app := strings.Contains(body, `<a class="btn btn-approve" href="/app/approvals/1.pay-1.7">Approve in Behalf app</a>`)
+		if app != tc.link || strings.Contains(body, "func=Approve") != tc.link {
+			t.Fatalf("%s: app link %v\n%s", tc.state, app, body)
+		}
 	}
 }

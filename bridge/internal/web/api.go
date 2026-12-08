@@ -47,6 +47,7 @@ type apiState struct {
 
 	grantsIdx *index // GrantOpened: owner -> root ids
 	holdsIdx  *index // hold events: root -> hold key -> latest event
+	tasksIdx  *index // approval events: approver -> undecided task -> request
 
 	mu    sync.Mutex
 	cache map[string]cached
@@ -62,6 +63,7 @@ func newAPIState() *apiState {
 		slots:     make(chan struct{}, listSlots),
 		grantsIdx: &index{types: []string{"GrantOpened"}, roots: map[string][]rootRec{}},
 		holdsIdx:  &index{types: reclaim.HoldEvents, holds: map[string]map[string]*holdRec{}},
+		tasksIdx:  &index{types: approvalEvents, tasks: map[string]map[string]*taskRec{}, taskOf: map[string]string{}},
 		cache:     map[string]cached{},
 	}
 }
@@ -76,6 +78,8 @@ type index struct {
 	at      time.Time
 	roots   map[string][]rootRec           // owner -> root grants, oldest first
 	holds   map[string]map[string]*holdRec // root -> hold key -> latest event
+	tasks   map[string]map[string]*taskRec // approver -> task -> request
+	taskOf  map[string]string              // task -> approver
 }
 
 type rootRec struct {
@@ -139,6 +143,10 @@ func (ix *index) refresh(ctx context.Context, s *Server) error {
 }
 
 func (ix *index) apply(e events.Event) {
+	if ix.tasks != nil {
+		ix.applyTask(e)
+		return
+	}
 	if ix.roots != nil {
 		owner, id := e.Attrs["owner"], e.Attrs["id"]
 		if e.Type == "GrantOpened" && validGrant(id) && !slices.ContainsFunc(ix.roots[owner], func(r rootRec) bool { return r.id == id }) {
@@ -188,12 +196,21 @@ func (ix *index) prune(floor int64) {
 			delete(ix.holds, root)
 		}
 	}
+	for appr, m := range ix.tasks {
+		for task, r := range m {
+			if r.Height < floor {
+				ix.dropTask(appr, task)
+			}
+		}
+	}
 }
 
 func (s *Server) registerAPI(mux *http.ServeMux) {
 	if s.feed != nil {
 		mux.Handle("GET /api/grants", s.limited(http.HandlerFunc(s.apiGrants)))
 		mux.Handle("GET /api/holds", s.limited(http.HandlerFunc(s.apiHolds)))
+		mux.Handle("GET /api/approvals", s.limited(http.HandlerFunc(s.apiApprovals)))
+		mux.Handle("GET /api/events", s.limited(http.HandlerFunc(s.apiEvents)))
 	}
 	mux.Handle("GET /api/grants/{id}", s.limited(http.HandlerFunc(s.apiGrant)))
 	mux.Handle("GET /api/holds/{root}/{pid}", s.limited(http.HandlerFunc(s.apiHold)))

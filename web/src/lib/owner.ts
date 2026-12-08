@@ -3,7 +3,7 @@ import type { Api, AppConfig, GasKey, Grant, SessionInfo } from './api'
 import type { CheckedGrant } from './grantForm'
 import { createSession, mCall, revokeSession, type Msg } from './msgs'
 import type { AnyKey } from './pubkey'
-import { submitAndVerify, txValueFrom, type TxOutcome, type Verdict } from './tx'
+import { expectTask, submitAndVerify, taskPending, txValueFrom, type TxOutcome, type Verdict } from './tx'
 import { coins } from './units'
 
 // Owner transactions: each Action carries the exact msgs it will sign and
@@ -243,5 +243,18 @@ export function bindAP2(c: Ctx, g: Grant, mandateHash: string, verifierKey: stri
       const cur = await readGrant(c, g.id)
       return cur.ap2Mandate === mandateHash && cur.ap2Verifier === verifierKey ? ok : no('mandate not bound on chain')
     },
+  })
+}
+
+// decide: Approve or Reject(taskID), signed by the grant's approver (c.me).
+// The task must be pending before; after, GetTaskStatus must show the
+// decision.
+export function decide(c: Ctx, task: string, approve: boolean): Action {
+  const fn = approve ? 'Approve' : 'Reject'
+  return action(c, [mCall(c.me, c.cfg.escrow, fn, [task])], [fn], {
+    returnsReason: true,
+    txValue: txValueFrom(c.api),
+    before: taskPending(c.api, task, () => now(c)),
+    after: expectTask(c.api, task, approve ? 'TASK_STATE_COMPLETED' : 'TASK_STATE_REJECTED'),
   })
 }

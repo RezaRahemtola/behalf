@@ -132,4 +132,32 @@
     background: rgb(0 0 0 / 0.55);
     backdrop-filter: blur(2px);
   }
+  .toast-in {
+    animation: toast-in 0.25s ease-out;
+  }
+  .event-in {
+    animation: event-in 0.6s ease-out;
+  }
+  .live-dot {
+    animation: live-pulse 2s ease-in-out infinite;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}
+
+@keyframes event-in {
+  from {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
+
+@keyframes live-pulse {
+  50% {
+    opacity: 0.35;
+  }
 }

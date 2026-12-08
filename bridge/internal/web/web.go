@@ -149,6 +149,7 @@ type Server struct {
 	csp         string
 	notifCSP    string
 	api         *apiState
+	hub         *hub // the activity feed; nil without App or feed
 }
 
 // New checks cfg and loads the subscription store.
@@ -191,6 +192,9 @@ func New(c Chain, feed Subscriber, cfg Config) (*Server, error) {
 		}
 		s.cfg.App = &a
 		s.api = newAPIState()
+		if feed != nil {
+			s.hub = newHub(s)
+		}
 		if s.appFS = cfg.AppFS; s.appFS == nil {
 			if s.appFS, err = fs.Sub(appFS, "appdist"); err != nil {
 				return nil, err
@@ -344,9 +348,17 @@ func (s *Server) render(w http.ResponseWriter, page string, status int, data any
 	w.Write([]byte(b.String()))
 }
 
-// Run sends backup pushes for ApprovalRequested events until ctx ends; it
-// only waits when backup push is off.
+// Run follows the escrow for the activity feed and sends backup pushes for
+// ApprovalRequested events until ctx ends; event streams end with it.
 func (s *Server) Run(ctx context.Context) error {
+	if s.hub != nil {
+		ctx, cancel := context.WithCancel(ctx)
+		go s.hub.run(ctx)
+		defer func() {
+			cancel()
+			<-s.hub.done
+		}()
+	}
 	if s.store == nil || s.feed == nil {
 		<-ctx.Done()
 		return ctx.Err()

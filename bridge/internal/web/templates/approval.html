@@ -16,11 +16,18 @@
     <dt>Task</dt><dd><code>{{.Task}}</code></dd>
   </dl>
   {{- if .ApproveURL}}
+  {{- if .AppURL}}
   <div class="actions">
-    <a class="btn btn-approve" href="{{.ApproveURL}}" rel="noopener noreferrer">Approve</a>
+    <a class="btn btn-approve" href="{{.AppURL}}">Approve in Behalf app</a>
+  </div>
+  <p class="hint">Opens this request in the Behalf app, where you approve or reject it with Adena as the approver.</p>
+  <p class="or">or sign on gnoweb</p>
+  {{- end}}
+  <div class="actions">
+    <a class="btn {{if .AppURL}}btn-quiet{{else}}btn-approve{{end}}" href="{{.ApproveURL}}" rel="noopener noreferrer">Approve</a>
     <a class="btn btn-reject" href="{{.RejectURL}}" rel="noopener noreferrer">Reject</a>
   </div>
-  <p class="hint">Each button opens gnoweb with the transaction filled in. Sign it as the approver, with that account's own key (a session key is refused).</p>
+  <p class="hint">{{if .AppURL}}These{{else}}Each button{{end}} open{{if not .AppURL}}s{{end}} gnoweb with the transaction filled in. Sign it as the approver, with that account's own key (a session key is refused).</p>
   <details>
     <summary>Use the command line instead</summary>
     <pre>gnokey maketx call -pkgpath {{.Escrow}} -func Approve -args {{.Task}} \

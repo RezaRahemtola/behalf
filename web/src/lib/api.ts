@@ -130,6 +130,30 @@ export interface TaskStatus {
   }
 }
 
+// StreamEvent is one escrow event of the /api/events stream; id is its
+// chain position "<height>:<txIndex>:<index>".
+export interface StreamEvent {
+  id: string
+  type: string
+  height: number
+  tx: string
+  attrs: Record<string, string>
+  time?: number // unix seconds the bridge saw it; unset for older events
+}
+
+// Approval is a request /api/approvals read as pending on chain.
+export interface Approval {
+  task: string
+  grant: string
+  owner: string
+  agent: string
+  payee: string
+  amount: number
+  paymentId: string
+  deadline: number
+  height: number
+}
+
 export interface SessionInfo {
   address: string
   pubKey: AnyKey | null
@@ -223,6 +247,8 @@ export function createApi(f: Fetch = (...a) => fetch(...a)) {
     hold: (key: string) => get<Hold>(f, '/api/holds/' + key.split('/').map(q).join('/')),
     receipt: (key: string) => get<Receipt>(f, '/api/holds/' + key.split('/').map(q).join('/') + '/receipt'),
     task: (id: string) => get<TaskStatus>(f, '/api/tasks/' + q(id)),
+    approvals: (approver: string) =>
+      must(get<{ approver: string; approvals: Approval[]; truncated?: boolean }>(f, '/api/approvals?approver=' + q(approver)), 'approvals'),
     tx: (hash: string) => get<TxRecord>(f, '/api/txs?hash=' + q(hash)),
     prepareSession: (agent: string, master: string, expiresAt: number, replaces?: string) =>
       post<PreparedSession>(f, '/api/sessions/prepare', replaces ? { agent, master, expiresAt, replaces } : { agent, master, expiresAt }),

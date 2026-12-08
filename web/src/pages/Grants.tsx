@@ -1,4 +1,5 @@
 import { Link } from 'react-router'
+import { useLiveReload } from '../activity'
 import { Bar } from '../components/Bar'
 import { ConnectGate } from '../components/ConnectGate'
 import { Address } from '../components/Copy'
@@ -34,6 +35,7 @@ export function Grants() {
 function GrantList({ owner }: { owner: string }) {
   const { api, cfg } = useWallet()
   const res = useLoad(owner, () => loadRoots(api, owner))
+  useLiveReload(() => true, res.reload)
   const labels: Labels = { me: owner, agents: cfg?.agents }
 
   if (res.loading) {

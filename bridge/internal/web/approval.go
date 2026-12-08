@@ -45,8 +45,8 @@ type approvalView struct {
 	DeadlineUTC, DeadlineRel string
 	Escrow                   string
 
-	// Set only while pending.
-	ApproveURL, RejectURL string
+	// Set only while pending; AppURL only with the web app.
+	ApproveURL, RejectURL, AppURL string
 
 	TaskURL string
 }
@@ -162,7 +162,7 @@ func (s *Server) finish(w http.ResponseWriter, v *approvalView) {
 		status = http.StatusNotFound
 	}
 	if v.State != statePending {
-		v.ApproveURL, v.RejectURL = "", ""
+		v.ApproveURL, v.RejectURL, v.AppURL = "", "", ""
 	}
 	s.render(w, "approval", status, v)
 }
@@ -210,6 +210,9 @@ func (s *Server) loadApproval(ctx context.Context, grant, task, root string, v *
 			q := "&taskID=" + url.QueryEscape(task)
 			v.ApproveURL = s.gnoweb + s.webPath + "$help&func=Approve" + q
 			v.RejectURL = s.gnoweb + s.webPath + "$help&func=Reject" + q
+			if s.cfg.App != nil {
+				v.AppURL = "/app/approvals/" + url.PathEscape(task)
+			}
 		} else {
 			v.State = stateExpired
 		}

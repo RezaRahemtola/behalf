@@ -43,6 +43,10 @@ body {
 }
 .brand { color: var(--fg); font-weight: 700; font-size: 18px; text-decoration: none; letter-spacing: -0.01em; }
 .tag { color: var(--muted); font-size: 14px; }
+.top-nav { margin-left: auto; font-size: 14px; }
+.top-nav a { color: var(--muted); text-decoration: none; }
+.top-nav a:hover { color: var(--fg); }
+.or { margin: 18px 0 0; color: var(--muted); font-size: 13px; text-align: center; }
 main { max-width: 640px; margin: 0 auto; padding: 8px 16px 24px; }
 footer { max-width: 640px; margin: 0 auto; padding: 0 16px 32px; color: var(--muted); font-size: 13px; }
 .card {

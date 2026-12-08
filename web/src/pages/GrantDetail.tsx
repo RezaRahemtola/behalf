@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
+import { useLiveReload } from '../activity'
 import { Bar } from '../components/Bar'
 import { SessionList } from '../components/SessionList'
 import { Address } from '../components/Copy'
@@ -9,6 +10,7 @@ import { CanonicalRules, Headline, RuleList } from '../components/RuleSummary'
 import { Banner, busy, SignButton, TxStatus, useTx, type TxState } from '../components/Tx'
 import { Badge, Button, Card, EmptyState, PageHeader, Skeleton } from '../components/ui'
 import { shortAddress } from '../lib/address'
+import { grantOf } from '../lib/activity'
 import { ap2Errors, fromIssueJson } from '../lib/ap2'
 import type { Grant, HoldEntry, SessionInfo } from '../lib/api'
 import { cn } from '../lib/cn'
@@ -25,6 +27,10 @@ import { toGnot, toUgnot } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
 import { useNow } from '../lib/useNow'
 import { useWallet } from '../wallet'
+
+function inTree(n: GrantNode, id: string): boolean {
+  return String(n.grant.id) === id || n.children.some((c) => inTree(c, id))
+}
 
 interface Data {
   grant: Grant
@@ -50,6 +56,11 @@ export function GrantDetail() {
     res.reload()
     sess.reload()
   }
+  useLiveReload((e) => {
+    const g = res.data?.grant
+    if (!g) return false
+    return grantOf(e) === id || e.attrs.parent === id || !!e.attrs.hold?.startsWith(g.root + '/') || (!!res.data && inTree(res.data.tree, grantOf(e)))
+  }, res.reload)
 
   const back = (
     <Link to="/grants" className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
@@ -297,7 +308,9 @@ function Holds({ holds, labels, onChange }: { holds: HoldEntry[]; labels: Labels
                     </td>
                     <td className="px-2 py-2 text-right tabular-nums">{toGnot(h.amount)} GNOT</td>
                     <td className="max-w-[10rem] truncate px-2 py-2 font-mono text-xs" title={h.paymentId}>
-                      {h.paymentId}
+                      <Link to={'/holds/' + h.key} className="hover:text-accent hover:underline">
+                        {h.paymentId}
+                      </Link>
                     </td>
                     <td className="px-2 py-2">
                       {state ? (

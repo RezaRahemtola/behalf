@@ -1,7 +1,10 @@
 import { NavLink, Outlet } from 'react-router'
+import { useActivity } from '../activity'
 import { cn } from '../lib/cn'
+import { useNow } from '../lib/useNow'
 import { Logo } from './Logo'
 import { ThemeToggle } from './ThemeToggle'
+import { Toasts } from './Toasts'
 import { WalletButton } from './WalletButton'
 
 const nav = [
@@ -14,6 +17,9 @@ const nav = [
 ]
 
 function NavItems({ className, itemClass }: { className: string; itemClass?: string }) {
+  const { approvals, status } = useActivity()
+  const now = useNow(5000)
+  const pending = approvals?.filter((a) => a.deadline > now).length ?? 0
   return (
     <nav aria-label="Main" className={className}>
       {nav.map((n) => (
@@ -22,7 +28,7 @@ function NavItems({ className, itemClass }: { className: string; itemClass?: str
           to={n.to}
           className={({ isActive }) =>
             cn(
-              'rounded-lg px-3 py-2 text-sm transition',
+              'flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition',
               itemClass,
               isActive
                 ? 'bg-surface-2 font-medium text-fg'
@@ -31,6 +37,17 @@ function NavItems({ className, itemClass }: { className: string; itemClass?: str
           }
         >
           {n.label}
+          {n.to === '/approvals' && pending > 0 && (
+            <span
+              className="min-w-5 rounded-full bg-warn px-1.5 text-center text-xs font-semibold text-bg tabular-nums"
+              aria-label={pending + ' pending'}
+            >
+              {pending}
+            </span>
+          )}
+          {n.to === '/activity' && status === 'live' && (
+            <span className="live-dot size-1.5 rounded-full bg-ok" aria-label="live" />
+          )}
         </NavLink>
       ))}
     </nav>
@@ -59,6 +76,7 @@ export function Shell() {
           <Outlet />
         </main>
       </div>
+      <Toasts />
     </div>
   )
 }
