@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/secp256k1"
 
+	"behalf/bridge/internal/chain"
 	"behalf/bridge/internal/events"
 	"behalf/bridge/internal/reclaim"
 )
@@ -30,10 +32,7 @@ const (
 	// listTTL bounds how stale a list (grants of an owner, holds of a root)
 	// may be; single-object reads are never cached, so a read after a tx
 	// always sees the chain.
-	listTTL = 3 * time.Second
-	// scanOverlap re-reads the last blocks of the previous scan: the indexer
-	// may lag the node head by a few blocks.
-	scanOverlap    = 20
+	listTTL        = 3 * time.Second
 	maxGrantDepth  = 4
 	maxTreeNodes   = 100
 	maxHoldsListed = 50
@@ -61,7 +60,7 @@ type cached struct {
 func newAPIState() *apiState {
 	return &apiState{
 		slots:     make(chan struct{}, listSlots),
-		grantsIdx: &index{types: []string{"GrantOpened"}, roots: map[string][]string{}},
+		grantsIdx: &index{types: []string{"GrantOpened"}, roots: map[string][]rootRec{}},
 		holdsIdx:  &index{types: reclaim.HoldEvents, holds: map[string]map[string]*holdRec{}},
 		cache:     map[string]cached{},
 	}
@@ -75,8 +74,13 @@ type index struct {
 	mu      sync.Mutex
 	scanned int64
 	at      time.Time
-	roots   map[string][]string            // owner -> root grant ids, oldest first
+	roots   map[string][]rootRec           // owner -> root grants, oldest first
 	holds   map[string]map[string]*holdRec // root -> hold key -> latest event
+}
+
+type rootRec struct {
+	id     string
+	height int64
 }
 
 type holdRec struct {
@@ -101,7 +105,8 @@ func (r *holdRec) before(e events.Event) bool {
 	return r.evIndex < e.Index
 }
 
-// refresh scans new blocks at most every listTTL; ix.mu must be held.
+// refresh scans new blocks at most every listTTL, up to the last height the
+// feed has indexed in full; ix.mu must be held.
 func (ix *index) refresh(ctx context.Context, s *Server) error {
 	now := s.cfg.Now()
 	if !ix.at.IsZero() && now.Sub(ix.at) < listTTL {
@@ -111,25 +116,33 @@ func (ix *index) refresh(ctx context.Context, s *Server) error {
 	if err != nil {
 		return err
 	}
-	floor := max(1, head-s.cfg.App.Lookback+1)
-	from := max(floor, ix.scanned+1-scanOverlap)
-	evs, err := s.feed.History(ctx, s.cfg.Escrow, ix.types, from, head)
+	indexed, err := s.feed.IndexedHeight(ctx)
 	if err != nil {
 		return err
 	}
-	for _, e := range evs {
-		ix.apply(e)
+	floor := max(1, head-s.cfg.App.Lookback+1)
+	to := min(head, indexed)
+	from := max(floor, ix.scanned+1)
+	if from <= to {
+		evs, err := s.feed.History(ctx, s.cfg.Escrow, ix.types, from, to)
+		if err != nil {
+			return err
+		}
+		for _, e := range evs {
+			ix.apply(e)
+		}
+		ix.scanned = to
 	}
 	ix.prune(floor)
-	ix.scanned, ix.at = head, now
+	ix.at = now
 	return nil
 }
 
 func (ix *index) apply(e events.Event) {
 	if ix.roots != nil {
 		owner, id := e.Attrs["owner"], e.Attrs["id"]
-		if e.Type == "GrantOpened" && validGrant(id) && !slices.Contains(ix.roots[owner], id) {
-			ix.roots[owner] = append(ix.roots[owner], id)
+		if e.Type == "GrantOpened" && validGrant(id) && !slices.ContainsFunc(ix.roots[owner], func(r rootRec) bool { return r.id == id }) {
+			ix.roots[owner] = append(ix.roots[owner], rootRec{id, e.Height})
 		}
 		return
 	}
@@ -154,8 +167,17 @@ func (ix *index) apply(e events.Event) {
 	r.LastEvent, r.Height, r.txIndex, r.evIndex = e.Type, e.Height, e.TxIndex, e.Index
 }
 
-// prune drops closed holds whose last event left the lookback window.
+// prune drops roots opened and closed holds last touched before the lookback
+// window.
 func (ix *index) prune(floor int64) {
+	for owner, rs := range ix.roots {
+		rs = slices.DeleteFunc(rs, func(r rootRec) bool { return r.height < floor })
+		if len(rs) == 0 {
+			delete(ix.roots, owner)
+		} else {
+			ix.roots[owner] = rs
+		}
+	}
 	for root, m := range ix.holds {
 		for k, r := range m {
 			if r.LastEvent != "HoldAuthorized" && r.Height < floor {
@@ -178,6 +200,7 @@ func (s *Server) registerAPI(mux *http.ServeMux) {
 	mux.Handle("GET /api/holds/{root}/{pid}/receipt", s.limited(http.HandlerFunc(s.apiReceipt)))
 	mux.Handle("GET /api/tasks/{task}", s.limited(http.HandlerFunc(s.apiTask)))
 	mux.Handle("GET /api/sessions", s.limited(http.HandlerFunc(s.apiSessions)))
+	mux.Handle("GET /api/txs", s.limited(http.HandlerFunc(s.apiTx)))
 }
 
 func writeJSON(w http.ResponseWriter, status int, body []byte) {
@@ -325,7 +348,11 @@ func (s *Server) apiGrants(w http.ResponseWriter, r *http.Request) {
 		ix := s.api.grantsIdx
 		ix.mu.Lock()
 		err := ix.refresh(ctx, s)
-		roots, height := slices.Clone(ix.roots[owner]), ix.scanned
+		var roots []string
+		for _, r := range ix.roots[owner] {
+			roots = append(roots, r.id)
+		}
+		height := ix.scanned
 		ix.mu.Unlock()
 		if err != nil {
 			return nil, err
@@ -598,4 +625,50 @@ func (s *Server) apiSessions(w http.ResponseWriter, r *http.Request) {
 		Account  string       `json:"account"`
 		Sessions []sessionOut `json:"sessions"`
 	}{account, out})
+}
+
+// txHash accepts a tx hash as base64 (the indexer's form) or hex and returns
+// the base64 form TxResult takes.
+func txHash(s string) (string, bool) {
+	if bz, err := hex.DecodeString(s); err == nil && len(bz) == 32 {
+		return base64.StdEncoding.EncodeToString(bz), true
+	}
+	if bz, err := base64.StdEncoding.DecodeString(s); err == nil && len(bz) == 32 {
+		return s, true
+	}
+	return "", false
+}
+
+// apiTx reports a committed tx's outcome as the node recorded it: value is
+// the first return value of its first message, so the app reads a refusal
+// string even when the wallet does not expose the result.
+func (s *Server) apiTx(w http.ResponseWriter, r *http.Request) {
+	hash, ok := txHash(r.URL.Query().Get("hash"))
+	if !ok {
+		badRequest(w, "hash must be a 32-byte base64 or hex tx hash")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	st, err := s.chain.TxResult(ctx, hash)
+	if err != nil {
+		s.chainError(w, r, err)
+		return
+	}
+	if st == nil {
+		gone(w)
+		return
+	}
+	out := struct {
+		Hash   string  `json:"hash"`
+		Height int64   `json:"height"`
+		Failed bool    `json:"failed"`
+		Value  *string `json:"value,omitempty"`
+	}{Hash: hash, Height: st.Height, Failed: st.Err != nil}
+	if st.Err == nil {
+		if v, err := chain.First(string(st.Data)); err == nil {
+			out.Value = &v
+		}
+	}
+	writeValue(w, http.StatusOK, out)
 }

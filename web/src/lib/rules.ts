@@ -14,7 +14,7 @@ export interface Rules {
   approveAbove: bigint
   subMax: bigint
   period: Period
-  recurrence: number
+  recurrence: bigint
   payees: string[]
   charge: string[]
   notBefore: bigint
@@ -100,14 +100,14 @@ function parseOrThrow(s: string): Rules {
   if (int('budget') <= 0n) throw perr('budget', 'must be > 0')
   const r: Rules = {
     budget: int('budget'), periodBudget: 0n, min: 0n, max: 0n, approveAbove: 0n, subMax: 0n,
-    period: 'day', recurrence: 0, payees: [], charge: [], notBefore: 0n, expires: 0n,
+    period: 'day', recurrence: 0n, payees: [], charge: [], notBefore: 0n, expires: 0n,
   }
 
   const rec = raw.get('recurrence')
   if (rec !== undefined) {
     const n = parseInt64('recurrence', rec)
     if (n < 1n) throw perr('recurrence', 'must be >= 1')
-    r.recurrence = Number(n)
+    r.recurrence = n
   }
 
   const period = raw.get('period')
@@ -190,7 +190,7 @@ export function rulesString(r: Rules): string {
   add('payees', r.payees.join(','))
   add('period', r.period)
   addInt('period_budget', r.periodBudget)
-  addInt('recurrence', BigInt(r.recurrence))
+  addInt('recurrence', r.recurrence)
   addInt('sub_max', r.subMax)
   return parts.join(';')
 }

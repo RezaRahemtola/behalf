@@ -52,7 +52,7 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -61,10 +61,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: make web-test web
-      - uses: actions/setup-go@v7
-        with:
-          go-version: 1.26.11
-          cache-dependency-path: bridge/go.sum
+      # bridge/go.mod replaces gno with .cache/gno: the setup action provides it.
+      - uses: ./.github/actions/setup
       - name: go build with the embedded app
         run: cd bridge && go build ./...
 

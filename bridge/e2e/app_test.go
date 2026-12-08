@@ -21,12 +21,6 @@ import (
 	"behalf/bridge/internal/web"
 )
 
-// dev-seed's keys (scripts/dev-seed.sh): the seeded grant's agent and approver.
-const (
-	seedAgent    = "g12573mg0ckcxnsw6uc8vf8hstj4wzm32kng3ptn"
-	seedApprover = "g1ge87r9lhagxla7peluxj3t6gax4lttp2jgplf8"
-)
-
 // startApp serves the web app API in-process against the local stack.
 func startApp(t *testing.T, e env) *pages {
 	t.Helper()
@@ -51,73 +45,101 @@ func startApp(t *testing.T, e env) *pages {
 	return &pages{srv: s, url: base}
 }
 
-// After dev-seed, test1's grants include the seeded root and the child its
-// agent delegated.
+type grantList struct {
+	Grants []struct {
+		ID, Root, Parent string
+		Depth            int
+	}
+}
+
+func listGrants(t *testing.T, p *pages, owner string) grantList {
+	t.Helper()
+	code, body := p.get(t, "/api/grants?owner="+owner)
+	var l grantList
+	if code != 200 || json.Unmarshal([]byte(body), &l) != nil {
+		t.Fatalf("grants: %d %s", code, body)
+	}
+	return l
+}
+
+// A fresh owner's grant and the child it delegates are listed as a tree
+// once the indexer has them.
 func TestAppGrantsAPI(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, time.Minute)
 	p := startApp(t, e)
-	code, body := p.get(t, "/api/grants?owner="+ns)
-	if code != 200 {
-		t.Fatalf("%d %s", code, body)
-	}
-	var list struct {
-		Grants []struct {
-			ID, Root, Parent string
-			Depth            int
-		}
-	}
-	if err := json.Unmarshal([]byte(body), &list); err != nil {
+	owner := master(t, ctx, e)
+	payee := freshKey(t).Key().String()
+	gid, _, err := e.c.CallWith(ctx, owner, chain.TxOpts{Send: "2000000ugnot"}, behalf, "OpenGrant",
+		freshKey(t).Key().String(), "account", "budget=2000000;max=1000000;sub_max=1000000;payees="+payee, "", "0")
+	if err != nil {
 		t.Fatal(err)
 	}
-	children := map[string][]string{}
-	for _, g := range list.Grants {
-		children[g.Parent] = append(children[g.Parent], g.ID)
+	cid, _, err := e.c.Call(ctx, owner, behalf, "DelegateGrant", gid, freshKey(t).Key().String(), "budget=500000;max=500000;payees="+payee)
+	if err != nil {
+		t.Fatal(err)
 	}
-	found := false
-	for _, g := range list.Grants {
-		if g.Depth != 0 {
+	var l grantList
+	waitFor(t, 20*time.Second, "grant tree listed", func() bool {
+		l = listGrants(t, p, owner.Caller().String())
+		return len(l.Grants) == 2
+	})
+	g, c := l.Grants[0], l.Grants[1]
+	if g.ID != gid || g.Root != gid || g.Parent != "0" || g.Depth != 0 || c.ID != cid || c.Root != gid || c.Parent != gid || c.Depth != 1 {
+		t.Fatalf("tree %+v", l)
+	}
+	code, body := p.get(t, "/api/grants/"+cid)
+	var cg struct {
+		Parent, Root int
+		Free         int64
+	}
+	json.Unmarshal([]byte(body), &cg)
+	if code != 200 || strconv.Itoa(cg.Parent) != gid || strconv.Itoa(cg.Root) != gid || cg.Free != 2000000 {
+		t.Fatalf("child %s: %d %s", cid, code, body)
+	}
+	if code, body := p.get(t, "/api/sessions?account="+owner.Caller().String()); code != 200 || !strings.Contains(body, `"sessions":[]`) {
+		t.Fatalf("sessions: %d %s", code, body)
+	}
+}
+
+// dev-seed's grant (test1's root with a delegated child) shows its captured
+// pay-1 hold and receipt, and its agent among test1's sessions.
+func TestAppSeededGrant(t *testing.T) {
+	e := setup(t)
+	ctx := ctxT(t, time.Minute)
+	p := startApp(t, e)
+	l := listGrants(t, p, ns)
+	hasChild := map[string]bool{}
+	for _, g := range l.Grants {
+		if g.Depth == 1 {
+			hasChild[g.Parent] = true
+		}
+	}
+	for _, g := range l.Grants {
+		if g.Depth != 0 || !hasChild[g.ID] {
 			continue
 		}
-		raw, err := e.c.QEval(ctx, behalf, "GetGrant("+g.ID+")")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var gg struct{ Agent, Approver, Owner string }
-		json.Unmarshal([]byte(raw), &gg)
-		if gg.Owner != ns {
-			t.Fatalf("grant %s owner %s", g.ID, gg.Owner)
-		}
-		if gg.Agent != seedAgent || gg.Approver != seedApprover || len(children[g.ID]) == 0 {
-			continue
-		}
-		found = true
-		c := children[g.ID][0]
-		code, body := p.get(t, "/api/grants/"+c)
-		var cg struct {
-			Parent, Root int
-			Free         int64
-		}
-		json.Unmarshal([]byte(body), &cg)
-		if code != 200 || strconv.Itoa(cg.Parent) != g.ID || strconv.Itoa(cg.Root) != g.ID {
-			t.Fatalf("child %s: %d %s", c, code, body)
-		}
-		code, body = p.get(t, "/api/holds?grant="+g.ID)
+		code, body := p.get(t, "/api/holds?grant="+g.ID)
 		if code != 200 || !strings.Contains(body, `"key":"`+g.ID+`/pay-1"`) {
-			t.Fatalf("holds: %d %s", code, body)
+			continue
 		}
 		code, body = p.get(t, "/api/holds/"+g.ID+"/pay-1/receipt")
 		if code != 200 || !strings.Contains(body, `"status":"captured"`) {
 			t.Fatalf("receipt: %d %s", code, body)
 		}
+		raw, err := e.c.QEval(ctx, behalf, "GetGrant("+g.ID+")")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gg struct{ Agent string }
+		json.Unmarshal([]byte(raw), &gg)
+		code, body = p.get(t, "/api/sessions?account="+ns)
+		if code != 200 || !strings.Contains(body, `"address":"`+gg.Agent+`"`) || strings.Contains(body, "mnemonic") {
+			t.Fatalf("sessions: %d %s", code, body)
+		}
+		return
 	}
-	if !found {
-		t.Fatalf("no seeded grant with a child in %s", body)
-	}
-	code, body = p.get(t, "/api/sessions?account="+ns)
-	if code != 200 || !strings.Contains(body, `"address":"`+seedAgent+`"`) || strings.Contains(body, "mnemonic") {
-		t.Fatalf("sessions: %d %s", code, body)
-	}
+	t.Fatalf("no seeded grant with a child and a pay-1 hold in %+v", l)
 }
 
 // TestOwnerGas measures each owner/approver tx the app signs and checks the
@@ -207,7 +229,7 @@ func TestOwnerGas(t *testing.T) {
 		g, ok := table[n]
 		t.Logf("gas %-14s used %9d  wanted %9d  fee %6d ugnot", n, used[n], g.Wanted, g.Fee)
 		if !ok || used[n]*11/10 > g.Wanted {
-			t.Errorf("%s: gasUsed %d leaves under 10%% margin to wanted %d: re-measure and update web.GasTable", n, used[n], g.Wanted)
+			t.Errorf("%s: gasUsed %d leaves under 10%% margin to wanted %d: re-measure and update web.gasWanted", n, used[n], g.Wanted)
 		}
 	}
 }

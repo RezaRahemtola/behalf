@@ -19,6 +19,35 @@ const maxHistoryPages = 50
 // Head returns the latest committed height.
 func (f *Feed) Head(ctx context.Context) (int64, error) { return f.cfg.Blocks.Head(ctx) }
 
+// IndexedHeight is the last height History serves in full: the indexer's
+// latest block, or the node head when the feed has no indexer. Scans that
+// stop at it never skip blocks the indexer has not reached yet.
+func (f *Feed) IndexedHeight(ctx context.Context) (int64, error) {
+	if f.cfg.IndexerWS == "" {
+		return f.Head(ctx)
+	}
+	body := []byte(`{"query":"{ latestBlockHeight }"}`)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpURL(f.cfg.IndexerWS), bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("indexer height: %w", err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Data struct {
+			LatestBlockHeight *int64 `json:"latestBlockHeight"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&out); err != nil || resp.StatusCode != http.StatusOK || out.Data.LatestBlockHeight == nil {
+		return 0, fmt.Errorf("indexer height: HTTP %d: %v", resp.StatusCode, err)
+	}
+	return *out.Data.LatestBlockHeight, nil
+}
+
 // History returns pkgPath's events of the given types (all when empty) at
 // heights from..to inclusive, oldest first: from the indexer's
 // getTransactions query, or by reading every block when the feed has no

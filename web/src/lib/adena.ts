@@ -200,7 +200,7 @@ export function createWallet(env: WalletEnv) {
     const a = need()
     const r = await a.GetAccount()
     if (r.status === 'success' && r.data?.address) return r.data
-    if (NOT_CONNECTED.has(r.type) || r.type === 'WALLET_LOCKED') return null
+    if (NOT_CONNECTED.has(r.type)) return null
     throw errorOf(r)
   }
 

@@ -2,15 +2,16 @@ import type { Api, Grant, Hold } from './api'
 import type { SignedTx } from './adena'
 
 // A committed tx is not a success: r/behalf refuses with reason strings
-// instead of panicking, so every outcome is decided by a chain read after
-// the tx (or by a refusal the tx itself returned). Never report success
-// from the wallet response alone.
+// instead of panicking. A tx counts as ok only when the precondition held
+// before sending, the chain read after it shows the transition, and the
+// tx's own return value (from the wallet, else from the node by hash) is not
+// a refusal.
 
 export type Verdict = { ok: true } | { ok: false; reason: string }
 
 export type TxOutcome =
   | { status: 'ok'; tx: SignedTx }
-  | { status: 'refused'; reason: string; tx: SignedTx }
+  | { status: 'refused'; reason: string; tx: SignedTx | null } // null: refused before sending
 
 // isRefusal: functions returning a reason string answer "ok" or "ok:<id>"
 // on success; anything else is the refusal reason.
@@ -18,30 +19,58 @@ export function isRefusal(value: string): boolean {
   return value !== 'ok' && !value.startsWith('ok:')
 }
 
-export interface SubmitOpts {
+export interface TxPlan {
+  // State the call needs (task pending, hold held, ...); checked first.
+  before: () => Promise<Verdict>
+  send: () => Promise<SignedTx>
+  // The transition the call must have made.
+  after: (tx: SignedTx) => Promise<Verdict>
   // The function returns a reason string (Approve, Reject, Reclaim, ...).
   returnsReason?: boolean
+  // The node's record of the tx's first return value, for when the wallet
+  // does not expose it; undefined when unknown.
+  txValue?: (hash: string) => Promise<string | undefined>
 }
 
-export async function submitAndVerify(
-  send: () => Promise<SignedTx>,
-  verify: (tx: SignedTx) => Promise<Verdict>,
-  opts: SubmitOpts = {},
-): Promise<TxOutcome> {
-  const tx = await send()
-  if (opts.returnsReason && tx.value !== undefined && isRefusal(tx.value)) {
-    return { status: 'refused', reason: tx.value, tx }
-  }
-  let v: Verdict
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+export async function submitAndVerify(p: TxPlan): Promise<TxOutcome> {
+  let pre: Verdict
   try {
-    v = await verify(tx)
+    pre = await p.before()
   } catch (e) {
-    return { status: 'refused', reason: 'unverified: ' + (e instanceof Error ? e.message : String(e)), tx }
+    return { status: 'refused', reason: 'unverified: ' + message(e), tx: null }
   }
-  return v.ok ? { status: 'ok', tx } : { status: 'refused', reason: v.reason, tx }
+  if (!pre.ok) return { status: 'refused', reason: pre.reason, tx: null }
+
+  const tx = await p.send()
+  let value = tx.value
+  if (value === undefined && p.returnsReason && p.txValue && tx.hash) {
+    try {
+      value = await p.txValue(tx.hash)
+    } catch {
+      // the chain read below still decides
+    }
+  }
+  if (p.returnsReason && value !== undefined && isRefusal(value)) {
+    return { status: 'refused', reason: value, tx }
+  }
+  let post: Verdict
+  try {
+    post = await p.after(tx)
+  } catch (e) {
+    return { status: 'refused', reason: 'unverified: ' + message(e), tx }
+  }
+  return post.ok ? { status: 'ok', tx } : { status: 'refused', reason: post.reason, tx }
 }
 
-// taskReason maps a non-matching GetTaskStatus to the realm's reason words.
+export const always = async (): Promise<Verdict> => ({ ok: true })
+
+export function txValueFrom(api: Api) {
+  return async (hash: string) => (await api.tx(hash))?.value
+}
+
+// taskReason maps a GetTaskStatus state to the realm's reason words.
 function taskReason(state: string, message: string): string {
   switch (state) {
     case 'TASK_STATE_INPUT_REQUIRED':
@@ -56,6 +85,18 @@ function taskReason(state: string, message: string): string {
   return state || 'unknown'
 }
 
+// taskPending is Approve/Reject's precondition: pending and before its
+// deadline (by this clock; the realm's block time decides at the margin).
+export function taskPending(api: Api, task: string, nowSeconds = () => Math.floor(Date.now() / 1000)) {
+  return async (): Promise<Verdict> => {
+    const t = await api.task(task)
+    if (!t) return { ok: false, reason: 'not_found' }
+    if (t.status.state !== 'TASK_STATE_INPUT_REQUIRED') return { ok: false, reason: taskReason(t.status.state, t.status.message) }
+    if (nowSeconds() >= t.metadata.gno.deadline) return { ok: false, reason: 'expired' }
+    return { ok: true }
+  }
+}
+
 // expectTask verifies an Approve (COMPLETED) or Reject (REJECTED).
 export function expectTask(api: Api, task: string, want: 'TASK_STATE_COMPLETED' | 'TASK_STATE_REJECTED') {
   return async (): Promise<Verdict> => {
@@ -66,7 +107,8 @@ export function expectTask(api: Api, task: string, want: 'TASK_STATE_COMPLETED' 
   }
 }
 
-// expectHold verifies a hold reached state (e.g. reclaimed).
+// expectHold verifies a hold is in state (held before Reclaim, reclaimed
+// after it).
 export function expectHold(api: Api, key: string, state: Hold['state']) {
   return async (): Promise<Verdict> => {
     const h = await api.hold(key)

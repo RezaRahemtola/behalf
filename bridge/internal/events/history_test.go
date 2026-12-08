@@ -94,3 +94,34 @@ func TestHistoryIndexerPaging(t *testing.T) {
 		t.Fatalf("%d queries: no paging", len(queries))
 	}
 }
+
+func TestIndexedHeight(t *testing.T) {
+	c := &fakeChain{}
+	for i := 0; i < 7; i++ {
+		c.produce()
+	}
+	f, _ := New(Config{Blocks: c})
+	if h, err := f.IndexedHeight(context.Background()); err != nil || h != 7 {
+		t.Fatalf("poll only: %d %v", h, err)
+	}
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Query string }
+		json.NewDecoder(r.Body).Decode(&req)
+		if req.Query != "{ latestBlockHeight }" {
+			http.Error(w, "bad query", 400)
+			return
+		}
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	f, _ = New(Config{Blocks: c, IndexerWS: "ws" + strings.TrimPrefix(srv.URL, "http") + "/graphql/query"})
+	body = `{"data":{"latestBlockHeight":5}}`
+	if h, err := f.IndexedHeight(context.Background()); err != nil || h != 5 {
+		t.Fatalf("indexer: %d %v", h, err)
+	}
+	body = `{"errors":[{"message":"x"}]}`
+	if _, err := f.IndexedHeight(context.Background()); err == nil {
+		t.Fatal("no height accepted")
+	}
+}

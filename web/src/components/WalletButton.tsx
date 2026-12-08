@@ -21,9 +21,38 @@ export function WalletButton() {
     [cfg],
   )
 
-  useEffect(() => wallet?.onAccountChange(setAddress), [wallet])
+  // Adena may inject window.adena after the app starts.
+  const [installed, setInstalled] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!wallet) return
+    let tries = 0
+    const check = () => {
+      const ok = wallet.installed()
+      if (ok || ++tries >= 10) {
+        clearInterval(timer)
+        setInstalled(ok)
+      }
+    }
+    const timer = setInterval(check, 300)
+    check()
+    return () => clearInterval(timer)
+  }, [wallet])
 
-  if (wallet && !wallet.installed()) {
+  useEffect(() => {
+    if (!wallet || !installed) return
+    let live = true
+    wallet.account().then(
+      (a) => live && setAddress(a?.address ?? null),
+      () => {},
+    )
+    const off = wallet.onAccountChange(setAddress)
+    return () => {
+      live = false
+      off()
+    }
+  }, [wallet, installed])
+
+  if (installed === false) {
     return (
       <a
         href={ADENA_INSTALL_URL}
@@ -62,7 +91,7 @@ export function WalletButton() {
   return (
     <div className="flex items-center gap-3">
       {error ? <span className="text-xs text-danger">{error}</span> : <Pill dot>Not connected</Pill>}
-      <Button disabled={!wallet || busy} onClick={connect}>
+      <Button disabled={!wallet || !installed || busy} onClick={connect}>
         {busy ? 'Connecting…' : 'Connect Adena'}
       </Button>
     </div>

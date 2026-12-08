@@ -37,12 +37,14 @@ type Chain interface {
 	Render(ctx context.Context, pkg, path string) (string, error)
 	Height(ctx context.Context) (int64, error)
 	Sessions(ctx context.Context, master crypto.Address) ([]chain.Session, error)
+	TxResult(ctx context.Context, hash string) (*chain.TxStatus, error)
 }
 
 // Subscriber is the event feed (events.Feed).
 type Subscriber interface {
 	Subscribe(ctx context.Context, pkgPath string, types []string) (<-chan events.Event, error)
 	History(ctx context.Context, pkgPath string, types []string, from, to int64) ([]events.Event, error)
+	IndexedHeight(ctx context.Context) (int64, error)
 }
 
 // Gnotif is the primary notification server the subscribe page uses.

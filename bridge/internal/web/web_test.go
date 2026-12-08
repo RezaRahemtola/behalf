@@ -46,6 +46,7 @@ type fakeChain struct {
 	holds    map[string]string
 	renders  map[string]string
 	sessions []chain.Session
+	txs      map[string]*chain.TxStatus
 	height   int64
 	err      error
 	calls    int
@@ -98,6 +99,16 @@ func (f *fakeChain) Render(_ context.Context, pkg, path string) (string, error) 
 		return v, nil
 	}
 	return "not found", nil
+}
+
+func (f *fakeChain) TxResult(_ context.Context, hash string) (*chain.TxStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.txs[hash], nil
 }
 
 func (f *fakeChain) Height(context.Context) (int64, error) {
@@ -600,6 +611,13 @@ type fakeFeed struct {
 	mu      sync.Mutex
 	history []events.Event
 	ranges  [][2]int64
+	indexed int64
+}
+
+func (f *fakeFeed) IndexedHeight(context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.indexed, nil
 }
 
 func (f *fakeFeed) History(_ context.Context, pkg string, types []string, from, to int64) ([]events.Event, error) {

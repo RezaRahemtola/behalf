@@ -48,7 +48,7 @@ describe('msgs golden', () => {
     openGrant: mCall(NS, BEHALF, 'OpenGrant', [agent.address, 'session', 'budget=10000000;payees=' + key('payee').address + ';period=day', key('approver').address, 1767225600], '10000000ugnot'),
     approve: mCall(key('approver').address, BEHALF, 'Approve', ['3.pay-big.1']),
     withdraw: mCall(NS, BEHALF, 'Withdraw', [3n, 2500000n]),
-    createSession: createSession(NS, agent.any, 1767225600, ['vm/exec:gno.land/r/' + NS], '40000000ugnot'),
+    createSession: createSession(NS, agent.any, 1767225600, ['vm/exec:gno.land/r/' + NS], '40000000ugnot', { namespace: NS, nowSeconds: 1767225600 - 7 * 86400 }),
     revokeSession: revokeSession(NS, agent.any),
   }
 
@@ -63,7 +63,45 @@ describe('msgs golden', () => {
 
   it('rejects malformed coins and paths', () => {
     expect(() => mCall(NS, BEHALF, 'OpenGrant', [], '1.5gnot')).toThrow()
-    expect(() => createSession(NS, agent.any, 1, [], '1ugnot')).toThrow()
-    expect(() => createSession(NS, agent.any, 1, Array(9).fill('*'), '1ugnot')).toThrow()
+  })
+
+  describe('createSession scope', () => {
+    const now = 1767225600
+    const scope = { namespace: NS, nowSeconds: now }
+    const root = 'vm/exec:gno.land/r/' + NS
+    const make = (paths: string[], limit = '1ugnot', exp = now + 3600) => () => createSession(NS, agent.any, exp, paths, limit, scope)
+
+    it('accepts the namespace and realms under it', () => {
+      expect(make([root, root + '/behalf/v0', root + '/agents/echo/v0'])).not.toThrow()
+      expect(make([root], '1ugnot', now + 90 * 86400)).not.toThrow()
+    })
+
+    it.each([
+      ['no paths', []],
+      ['nine paths', Array(9).fill(root)],
+      ['wildcard', ['*']],
+      ['other namespace', ['vm/exec:gno.land/r/' + key('payee').address]],
+      ['namespace prefix', [root + 'x']],
+      ['bank send', ['bank/send']],
+      ['vm/run', ['vm/run:gno.land/r/' + NS]],
+      ['dotdot', [root + '/../x']],
+      ['empty segment', [root + '//x']],
+      ['trailing slash', [root + '/']],
+      ['uppercase', [root + '/Behalf']],
+    ])('rejects %s', (_n, paths) => {
+      expect(make(paths)).toThrow()
+    })
+
+    it.each([[''], ['0ugnot'], ['01ugnot'], ['1.5ugnot'], ['5gnot'], ['-1ugnot'], ['1ugnot,2foo']])('rejects spend limit %j', (limit) => {
+      expect(make([root], limit)).toThrow('spend limit')
+    })
+
+    it.each([now, now - 1, now + 90 * 86400 + 1])('rejects expiry %i', (exp) => {
+      expect(make([root], '1ugnot', exp)).toThrow('expiry')
+    })
+
+    it('rejects a bad namespace', () => {
+      expect(() => createSession(NS, agent.any, now + 60, ['vm/exec:gno.land/r/x'], '1ugnot', { namespace: 'x', nowSeconds: now })).toThrow('namespace')
+    })
   })
 })

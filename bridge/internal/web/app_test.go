@@ -173,7 +173,7 @@ func TestAPIConfig(t *testing.T) {
 			t.Errorf("gas %s = %v", fn, gas[fn])
 		}
 	}
-	if g := GasTable(); g["OpenGrant"] != (GasEntry{23_500_000, 23_500}) || g["BindAP2"] != (GasEntry{15_000_000, 30_000}) {
+	if g := GasTable(); g["OpenGrant"] != (GasEntry{28_600_000, 28_600}) || g["BindAP2"] != (GasEntry{15_000_000, 30_000}) {
 		t.Errorf("gas table %+v", g)
 	}
 }

@@ -11,29 +11,36 @@ type GasEntry struct {
 // (1ugnot/1000gas); the fee is wanted at that price, rounded up.
 const gasUgnotPer1000 = 1
 
-// gasUsed is the highest gasUsed measured on the local stack (bridge/e2e
-// TestOwnerGas, which fails when the margin below gets thin). Some calls grow
-// with realm state, so re-measure before a deploy.
-var gasUsed = map[string]int64{
-	"OpenGrant":     18_052_002,
-	"DelegateGrant": 19_685_421,
-	"RevokeGrant":   6_037_504,
-	"Withdraw":      8_684_145,
-	"Approve":       14_034_677,
-	"Reject":        13_708_831,
-	"Reclaim":       13_213_855,
-	"CreateSession": 1_358_423,
-	"RevokeSession": 935_053,
+// gasWanted is about 1.3 × the gasUsed measured with 300 grants, agents
+// and holds on chain (gas grows logarithmically with realm state, with no
+// plateau; see the plan-4 gas-report.md). CreateSession and RevokeSession
+// are ≥ 1.3 × the highest local measurement; BindAP2 is fixed by the AP2
+// flow. bridge/e2e TestOwnerGas fails when a call leaves under 10 % margin.
+var gasWanted = map[string]int64{
+	"OpenGrant":     28_600_000,
+	"DelegateGrant": 36_000_000,
+	"Approve":       19_300_000,
+	"Reject":        19_300_000,
+	"Reclaim":       18_300_000,
+	"Withdraw":      12_000_000,
+	"RevokeGrant":   9_300_000,
+	"CreateSession": 1_800_000,
+	"RevokeSession": 1_300_000,
+	"BindAP2":       15_000_000,
 }
 
-// GasTable is /api/config.gas: measured gas × 1.3 rounded up to 100k gas,
-// except BindAP2, whose wanted and fee are fixed by the AP2 flow.
+// gasFee overrides wanted × gas price where a flow fixes the fee.
+var gasFee = map[string]int64{"BindAP2": 30_000}
+
+// GasTable is /api/config.gas.
 func GasTable() map[string]GasEntry {
-	t := make(map[string]GasEntry, len(gasUsed)+1)
-	for fn, used := range gasUsed {
-		wanted := (used*13/10 + 99_999) / 100_000 * 100_000
-		t[fn] = GasEntry{Wanted: wanted, Fee: (wanted*gasUgnotPer1000 + 999) / 1000}
+	t := make(map[string]GasEntry, len(gasWanted))
+	for fn, wanted := range gasWanted {
+		fee, ok := gasFee[fn]
+		if !ok {
+			fee = (wanted*gasUgnotPer1000 + 999) / 1000
+		}
+		t[fn] = GasEntry{Wanted: wanted, Fee: fee}
 	}
-	t["BindAP2"] = GasEntry{Wanted: 15_000_000, Fee: 30_000}
 	return t
 }

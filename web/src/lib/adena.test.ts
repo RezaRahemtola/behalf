@@ -60,6 +60,15 @@ describe('wallet', () => {
     await expect(createWallet(env(f.a)).connect()).rejects.toMatchObject({ kind: 'rejected' })
   })
 
+  it('reports a locked wallet', async () => {
+    const f = fakeAdena({ GetAccount: vi.fn(async () => fail('WALLET_LOCKED', {}, 2000)) as unknown as AdenaApi['GetAccount'] })
+    const w = createWallet(env(f.a))
+    await expect(w.account()).rejects.toMatchObject({ kind: 'locked' })
+    await expect(w.connect()).rejects.toMatchObject({ kind: 'locked' })
+    await expect(w.sign([mCall(OWNER, PKG, 'Approve', [])], { signer: OWNER, gasKey: 'Approve' })).rejects.toMatchObject({ kind: 'locked' })
+    expect(f.a.DoContract).not.toHaveBeenCalled()
+  })
+
   it('reports a missing extension', async () => {
     const w = createWallet(env(undefined))
     expect(w.installed()).toBe(false)

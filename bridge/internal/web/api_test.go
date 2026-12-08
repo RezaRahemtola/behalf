@@ -2,9 +2,11 @@ package web
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -70,7 +72,7 @@ func newAPI(t *testing.T, rl RateLimit) *apiFixture {
 			{Address: crypto.AddressFromPreimage([]byte("x")), Master: ownerAddr, ExpiresAt: now.Add(-time.Hour).Unix()},
 		},
 	}
-	feed := &fakeFeed{history: []events.Event{
+	feed := &fakeFeed{indexed: 1000, history: []events.Event{
 		ev("GrantOpened", 10, "id", "3", "owner", owner, "agent", agentKey),
 		ev("GrantOpened", 11, "id", "9", "owner", other, "agent", agentKey),
 		ev("GrantOpened", 12, "id", "11", "owner", owner, "agent", agentKey),
@@ -125,27 +127,47 @@ func TestAPIGrantsTree(t *testing.T) {
 		}
 	}
 
-	// Cached within the TTL, then rescanned incrementally with an overlap.
+	// Cached within the TTL, then rescanned incrementally, never past the
+	// height the indexer holds in full.
 	calls := f.c.calls
 	get(t, f.h, "/api/grants?owner="+owner)
 	if f.c.calls != calls || len(f.feed.ranges) != 1 || f.feed.ranges[0] != [2]int64{1, 1000} {
 		t.Fatalf("not cached: calls %d->%d ranges %v", calls, f.c.calls, f.feed.ranges)
 	}
 	*f.now = f.now.Add(listTTL)
-	f.c.height = 1010
-	f.feed.history = append(f.feed.history, ev("GrantOpened", 1005, "id", "9", "owner", owner, "agent", agentKey))
+	f.c.height, f.feed.indexed = 1010, 1004
+	f.c.grants["13"] = grantJSON(13, 0, 13, owner, "", 1, 0, 0)
+	f.feed.history = append(f.feed.history,
+		ev("GrantOpened", 1003, "id", "9", "owner", owner, "agent", agentKey),
+		ev("GrantOpened", 1008, "id", "13", "owner", owner, "agent", agentKey))
 	_, body, _ = get(t, f.h, "/api/grants?owner="+owner)
-	if r := f.feed.ranges[len(f.feed.ranges)-1]; r != [2]int64{1000 - scanOverlap + 1, 1010} {
+	if r := f.feed.ranges[len(f.feed.ranges)-1]; r != [2]int64{1001, 1004} {
 		t.Fatalf("rescan range %v", r)
 	}
 	// 9 belongs to other on chain: the event's owner attr alone never lists it.
-	if strings.Contains(body, `"id":"9"`) {
-		t.Fatalf("listed another owner's grant: %s", body)
+	if strings.Contains(body, `"id":"9"`) || strings.Contains(body, `"id":"13"`) {
+		t.Fatalf("listed another owner's or a not yet indexed grant: %s", body)
+	}
+	// The indexer catches up: the block it lagged on is scanned, not skipped.
+	*f.now = f.now.Add(listTTL)
+	f.feed.indexed = 1010
+	_, body, _ = get(t, f.h, "/api/grants?owner="+owner)
+	if r := f.feed.ranges[len(f.feed.ranges)-1]; r != [2]int64{1005, 1010} || !strings.Contains(body, `"id":"13"`) {
+		t.Fatalf("catch-up range %v: %s", r, body)
+	}
+
+	// Roots opened before the lookback window are dropped.
+	*f.now = f.now.Add(listTTL)
+	f.c.height = 1008 + 99999
+	f.feed.indexed = f.c.height
+	_, body, _ = get(t, f.h, "/api/grants?owner="+owner)
+	if strings.Contains(body, `"id":"3"`) || !strings.Contains(body, `"id":"13"`) {
+		t.Fatalf("lookback prune: %s", body)
 	}
 
 	_, body, _ = get(t, f.h, "/api/grants?owner="+other)
-	if g := decode[struct{ Grants []grantRef }](t, body).Grants; len(g) != 1 || g[0].ID != "9" {
-		t.Fatalf("other: %s", body)
+	if g := decode[struct{ Grants []grantRef }](t, body).Grants; len(g) != 0 {
+		t.Fatalf("other after prune: %s", body)
 	}
 	_, body, _ = get(t, f.h, "/api/grants?owner=g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
 	if !strings.Contains(body, `"grants":[`) {
@@ -277,7 +299,7 @@ func TestAPISessions(t *testing.T) {
 func TestAPIChainDown(t *testing.T) {
 	f := newAPI(t, RateLimit{})
 	f.c.err = errors.New("dial tcp 10.0.0.1:26657: secret internals")
-	for _, p := range []string{"/api/grants?owner=" + owner, "/api/grants/3", "/api/holds?grant=3", "/api/holds/3/a", "/api/holds/3/a/receipt", "/api/tasks/3.pay-1.1", "/api/sessions?account=" + owner} {
+	for _, p := range []string{"/api/grants?owner=" + owner, "/api/grants/3", "/api/holds?grant=3", "/api/holds/3/a", "/api/holds/3/a/receipt", "/api/tasks/3.pay-1.1", "/api/sessions?account=" + owner, "/api/txs?hash=" + strings.Repeat("ab", 32)} {
 		code, body, _ := get(t, f.h, p)
 		if code != http.StatusBadGateway || body != `{"error":"chain unavailable"}` {
 			t.Errorf("%s: %d %s", p, code, body)
@@ -295,6 +317,35 @@ func TestAPIRateLimited(t *testing.T) {
 	for _, p := range []string{"/api/grants/3", "/api/grants?owner=" + owner, "/api/holds/3/a", "/api/tasks/3.pay-1.1", "/api/sessions?account=" + owner} {
 		if code, _, hdr := get(t, f.h, p); code != http.StatusTooManyRequests || hdr.Get("Retry-After") == "" {
 			t.Errorf("%s: %d", p, code)
+		}
+	}
+}
+
+func TestAPITx(t *testing.T) {
+	f := newAPI(t, RateLimit{})
+	refused := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	hb := make([]byte, 32)
+	hb[0] = 0xab
+	failed := base64.StdEncoding.EncodeToString(hb)
+	f.c.txs = map[string]*chain.TxStatus{
+		refused: {Height: 42, Data: []byte("(\"expired\" string)\n\n")},
+		failed:  {Height: 43, Err: &chain.TxError{Phase: "deliver", Log: "behalf: amount exceeds free funds"}},
+	}
+	code, body, _ := get(t, f.h, "/api/txs?hash="+url.QueryEscape(refused))
+	if code != 200 || body != `{"hash":"`+refused+`","height":42,"failed":false,"value":"expired"}` {
+		t.Fatalf("%d %s", code, body)
+	}
+	code, body, _ = get(t, f.h, "/api/txs?hash=ab"+strings.Repeat("00", 31))
+	if code != 200 || !strings.Contains(body, `"failed":true`) || strings.Contains(body, "value") {
+		t.Fatalf("hex: %d %s", code, body)
+	}
+	hb[0] = 1
+	if code, body, _ := get(t, f.h, "/api/txs?hash="+hex.EncodeToString(hb)); code != 404 || body != `{"gone":true}` {
+		t.Fatalf("unknown: %d %s", code, body)
+	}
+	for _, h := range []string{"", "abc", strings.Repeat("0", 63), base64.StdEncoding.EncodeToString(make([]byte, 31))} {
+		if code, _, _ := get(t, f.h, "/api/txs?hash="+url.QueryEscape(h)); code != 400 {
+			t.Errorf("%q: %d", h, code)
 		}
 	}
 }

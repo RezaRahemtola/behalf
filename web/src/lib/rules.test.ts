@@ -18,16 +18,60 @@ function mustParse(s: string): Rules {
   return r.rules
 }
 
+// Evaluates the Go string expressions of parse_test.gno: literals and the
+// test's constants joined with +.
+const goConsts: Record<string, string> = {
+  addr1, addr2, p: ';payees=' + addr1, shop: 'gno.land/r/demo/shop', cafe: 'gno.land/r/demo/cafe',
+}
+
+function splitTop(s: string, sep: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let quoted = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!
+    if (quoted && c === '\\') {
+      cur += c + s[++i]
+      continue
+    }
+    if (c === '"') quoted = !quoted
+    if (!quoted && c === sep) {
+      out.push(cur)
+      cur = ''
+      continue
+    }
+    cur += c
+  }
+  out.push(cur)
+  return out
+}
+
+function goExpr(expr: string): string {
+  return splitTop(expr, '+')
+    .map((t) => t.trim())
+    .map((t) => {
+      if (t.startsWith('"')) return JSON.parse(t) as string
+      const v = goConsts[t]
+      if (v === undefined) throw new Error('unknown Go identifier ' + t)
+      return v
+    })
+    .join('')
+}
+
+const goLines = (fn: string, re: RegExp) => [...section(fn).matchAll(re)].map((m) => m[1]!)
+
 describe('fixtures track parse_test.gno', () => {
-  it('has the same rejection cases', () => {
-    const names = [...section('TestRejections').matchAll(/^\t\t\{"([^"]+)",/gm)].map((m) => m[1])
-    expect(names).toEqual(rejections.map((c) => c[0]))
+  it('has the same rejection cases, inputs and errors', () => {
+    const cases = goLines('TestRejections', /^\t\t\{(.*)\},$/gm).map((l) => splitTop(l, ',').map(goExpr))
+    expect(cases).toEqual(rejections)
   })
-  it('has the same boundary, round-trip and charge cases', () => {
-    const count = (fn: string, re: RegExp) => [...section(fn).matchAll(re)].length
-    expect(count('TestBoundaryAccepted', /^\t\t"budget=/gm)).toBe(boundaryAccepted.length)
-    expect(count('TestRoundTrip', /^\t\t"(budget|max_per_call)=/gm)).toBe(roundTrip.length)
-    expect(count('TestParseCharge', /^\t\t"budget=100;payees=" \+ shop \+ ";charge=/gm)).toBe(chargeRejections.length)
+  it('has the same boundary and round-trip inputs', () => {
+    expect(goLines('TestBoundaryAccepted', /^\t\t(".*),$/gm).map(goExpr)).toEqual(boundaryAccepted)
+    expect(goLines('TestRoundTrip', /^\t\t(".*),$/gm).map(goExpr)).toEqual(roundTrip)
+  })
+  it('has the same charge rejections', () => {
+    const cases = goLines('TestParseCharge', /^\t\t("budget=100;payees=" \+ shop .*),$/gm).map((l) => splitTop(l, ':').map(goExpr))
+    expect(new Set(cases.map((c) => JSON.stringify(c)))).toEqual(new Set(chargeRejections.map((c) => JSON.stringify(c))))
   })
 })
 
@@ -51,14 +95,14 @@ describe('parseRules mirrors policy.Parse', () => {
     )
     expect(r).toEqual({
       budget: 1000000n, periodBudget: 50000n, min: 10n, max: 800n, approveAbove: 500n, subMax: 200000n,
-      period: 'week', recurrence: 3, notBefore: 1000n, expires: 2000n,
+      period: 'week', recurrence: 3n, notBefore: 1000n, expires: 2000n,
       payees: [addr1, 'gno.land/r/demo/shop', addr2], charge: [],
     })
   })
 
   it('defaults and folds max_per_call', () => {
     const d = mustParse('budget=100;payees=' + addr1)
-    expect([d.period, d.max, d.recurrence]).toEqual(['day', 0n, 0])
+    expect([d.period, d.max, d.recurrence]).toEqual(['day', 0n, 0n])
     expect(mustParse('budget=100;payees=' + addr1 + ';max=50;max_per_call=30').max).toBe(30n)
     expect(mustParse('budget=100;payees=' + addr1 + ';max=20;max_per_call=30').max).toBe(20n)
     expect(mustParse('budget=100;payees=' + addr1 + ';max_per_call=30').max).toBe(30n)

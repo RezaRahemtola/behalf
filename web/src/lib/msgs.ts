@@ -38,22 +38,49 @@ export function mCall(caller: string, pkg: string, fn: string, args: Array<strin
   }
 }
 
+// MAX_SESSION_SECONDS caps a session's lifetime (the chain allows ~4 years).
+export const MAX_SESSION_SECONDS = 90 * 86400
+
+export interface SessionScope {
+  namespace: string // the Behalf deployment's namespace: allow paths stay under gno.land/r/<namespace>
+  nowSeconds?: number
+}
+
+const SPEND_LIMIT = /^[1-9]\d*ugnot$/
+
+// createSession only builds sessions confined to vm/exec under the
+// namespace's realms, with a positive ugnot spend limit and an expiry within
+// MAX_SESSION_SECONDS.
 export function createSession(
   creator: string,
   sessionKey: AnyKey,
   expiresAt: number | bigint,
   allowPaths: string[],
   spendLimit: string,
+  scope: SessionScope,
 ): MsgCreateSession {
+  if (!/^g1[0-9a-z]+$/.test(scope.namespace)) throw new Error('invalid namespace ' + scope.namespace)
   if (allowPaths.length === 0 || allowPaths.length > 8) throw new Error('a session needs 1 to 8 allow paths')
+  const root = 'vm/exec:gno.land/r/' + scope.namespace
+  for (const p of allowPaths) {
+    if (p !== root && !(p.startsWith(root + '/') && /^[a-z0-9_./-]+$/.test(p.slice(root.length + 1)) && !p.slice(root.length + 1).split('/').some((seg) => seg === '' || seg === '..'))) {
+      throw new Error('allow path outside ' + root + ': ' + p)
+    }
+  }
+  if (!SPEND_LIMIT.test(spendLimit)) throw new Error('spend limit must be a positive ugnot amount: ' + spendLimit)
+  const now = BigInt(scope.nowSeconds ?? Math.floor(Date.now() / 1000))
+  const exp = BigInt(expiresAt)
+  if (exp <= now || exp > now + BigInt(MAX_SESSION_SECONDS)) {
+    throw new Error('session expiry must be in the future and at most 90 days away')
+  }
   return {
     type: '/auth.m_create_session',
     value: {
       creator,
       session_key: sessionKey,
-      expires_at: String(expiresAt),
+      expires_at: exp.toString(),
       allow_paths: [...allowPaths],
-      spend_limit: coinsOrEmpty(spendLimit),
+      spend_limit: spendLimit,
     },
   }
 }

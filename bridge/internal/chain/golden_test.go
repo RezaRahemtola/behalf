@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
-	"strconv"
 	"testing"
 
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
@@ -39,6 +38,30 @@ func pubKeyFromAny(t *testing.T, a anyKey) crypto.PubKey {
 		t.Fatalf("any %+v: %v", a, err)
 	}
 	return pub
+}
+
+// aminoSessionJSON rewrites a session msg's session_key from Adena's
+// {type_url, value} Any into amino JSON, after decoding the Any bytes with
+// amino and checking they hold the same key, so amino.UnmarshalJSON can
+// decode every other field as the chain does.
+func aminoSessionJSON(t *testing.T, raw json.RawMessage) []byte {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	var a anyKey
+	if err := json.Unmarshal(fields["session_key"], &a); err != nil {
+		t.Fatal(err)
+	}
+	pk, ok := pubKeyFromAny(t, a).(secp256k1.PubKeySecp256k1)
+	if !ok {
+		t.Fatalf("session key %+v is not secp256k1", a)
+	}
+	key, _ := json.Marshal(map[string]string{"@type": a.TypeURL, "value": base64.StdEncoding.EncodeToString(pk[:])})
+	fields["session_key"] = key
+	bz, _ := json.Marshal(fields)
+	return bz
 }
 
 func TestWebPubKeyFixtures(t *testing.T) {
@@ -93,46 +116,21 @@ func TestWebMsgsGolden(t *testing.T) {
 				t.Errorf("openGrant decoded as %+v", c)
 			}
 		case "/auth.m_create_session":
-			var v struct {
-				Creator    string   `json:"creator"`
-				SessionKey anyKey   `json:"session_key"`
-				ExpiresAt  string   `json:"expires_at"`
-				AllowPaths []string `json:"allow_paths"`
-				SpendLimit string   `json:"spend_limit"`
+			var c auth.MsgCreateSession
+			if err := amino.UnmarshalJSON(aminoSessionJSON(t, m.Value), &c); err != nil {
+				t.Fatalf("%s: %v", name, err)
 			}
-			if err := json.Unmarshal(m.Value, &v); err != nil {
-				t.Fatal(err)
+			if c.SessionKey.Address().String() != "g12573mg0ckcxnsw6uc8vf8hstj4wzm32kng3ptn" || c.ExpiresAt != 1767225600 ||
+				c.SpendLimit.String() != "40000000ugnot" || len(c.AllowPaths) != 1 || c.SpendPeriod != 0 {
+				t.Errorf("%s decoded as %+v", name, c)
 			}
-			creator, err := crypto.AddressFromBech32(v.Creator)
-			if err != nil {
-				t.Fatal(err)
-			}
-			exp, err := strconv.ParseInt(v.ExpiresAt, 10, 64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			limit, err := std.ParseCoins(v.SpendLimit)
-			if err != nil {
-				t.Fatal(err)
-			}
-			pub := pubKeyFromAny(t, v.SessionKey)
-			if pub.Address().String() != "g12573mg0ckcxnsw6uc8vf8hstj4wzm32kng3ptn" {
-				t.Errorf("%s: session key address %s", name, pub.Address())
-			}
-			msg = auth.MsgCreateSession{Creator: creator, SessionKey: pub, ExpiresAt: exp, AllowPaths: v.AllowPaths, SpendLimit: limit}
+			msg = c
 		case "/auth.m_revoke_session":
-			var v struct {
-				Creator    string `json:"creator"`
-				SessionKey anyKey `json:"session_key"`
+			var c auth.MsgRevokeSession
+			if err := amino.UnmarshalJSON(aminoSessionJSON(t, m.Value), &c); err != nil {
+				t.Fatalf("%s: %v", name, err)
 			}
-			if err := json.Unmarshal(m.Value, &v); err != nil {
-				t.Fatal(err)
-			}
-			creator, err := crypto.AddressFromBech32(v.Creator)
-			if err != nil {
-				t.Fatal(err)
-			}
-			msg = auth.MsgRevokeSession{Creator: creator, SessionKey: pubKeyFromAny(t, v.SessionKey)}
+			msg = c
 		default:
 			t.Fatalf("%s: type %s", name, m.Type)
 		}

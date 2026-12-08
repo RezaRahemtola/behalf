@@ -107,6 +107,13 @@ export interface SessionInfo {
   bridgeManaged: boolean
 }
 
+export interface TxRecord {
+  hash: string
+  height: number
+  failed: boolean
+  value?: string // first return value of the first message
+}
+
 export class ApiError extends Error {
   readonly status: number
   constructor(status: number, message: string) {
@@ -152,6 +159,7 @@ export function createApi(f: Fetch = (...a) => fetch(...a)) {
     hold: (key: string) => get<Hold>(f, '/api/holds/' + key.split('/').map(q).join('/')),
     receipt: (key: string) => get<Receipt>(f, '/api/holds/' + key.split('/').map(q).join('/') + '/receipt'),
     task: (id: string) => get<TaskStatus>(f, '/api/tasks/' + q(id)),
+    tx: (hash: string) => get<TxRecord>(f, '/api/txs?hash=' + q(hash)),
     sessions: (account: string) => must(get<{ account: string; sessions: SessionInfo[] }>(f, '/api/sessions?account=' + q(account)), 'sessions'),
   }
 }
