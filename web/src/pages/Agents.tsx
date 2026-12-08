@@ -130,6 +130,9 @@ function PayerCard({ agent: p }: { agent: PayingAgent }) {
   )
 }
 
+// prose shows ugnot amounts in a card's text as GNOT.
+const prose = (t: string) => t.replace(/\b(\d+) ugnot\b/g, (_, n: string) => toGnot(n) + ' GNOT')
+
 // title is the card's name, capitalized, else the agent's.
 const title = (a: DirectoryAgent) => {
   const t = a.title || a.name
@@ -163,7 +166,7 @@ function AgentCard({ agent: a }: { agent: DirectoryAgent }) {
         </div>
         <Price agent={a} />
       </div>
-      {a.description && <p className="line-clamp-3 text-sm text-muted">{a.description}</p>}
+      {a.description && <p className="line-clamp-3 text-sm text-muted">{prose(a.description)}</p>}
       {a.skills.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" aria-label="Skills">
           {a.skills.map((s) => (
@@ -245,7 +248,7 @@ function AgentDetail({ agent: a }: { agent: DirectoryAgent }) {
       <div className="flex flex-col gap-4">
         {a.description && (
           <Card>
-            <p className="text-sm">{a.description}</p>
+            <p className="text-sm">{prose(a.description)}</p>
           </Card>
         )}
         <Card className="flex flex-col gap-4">

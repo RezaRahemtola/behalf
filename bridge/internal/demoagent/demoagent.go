@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,13 +54,20 @@ type Signers interface {
 type Config struct {
 	Client string // managed A2A client it acts as
 	// Payee is the dataset seller the app's over-threshold purchase pays.
-	Payee          string
+	Payee string
+	// Injection is the payee the app's prompt-injection beat tries to pay;
+	// default DefaultInjection. Pay takes only Payee and Injection.
+	Injection string
+	// Owners are the only grant owners the agent acts for; empty refuses
+	// every action.
+	Owners         []string
 	Escrow         string // r/behalf
 	InferenceAgent string // paid A2A agent name
 	InferenceRealm string // its realm: the hold's payee
-	// HoldWindow is how long its holds wait for capture; default 1h, and
-	// at least the inference service's minimum.
-	HoldWindow time.Duration
+	// HoldWindow is how long its holds wait for capture; default 1h. It
+	// must be at least MinHoldWindow, the inference service's minimum.
+	HoldWindow    time.Duration
+	MinHoldWindow time.Duration
 	// PerHour caps the agent's actions (hires and payments) per grant;
 	// default 30.
 	PerHour int
@@ -91,6 +99,10 @@ type Agent struct {
 	busy map[string]bool        // grant -> an action is running
 }
 
+// DefaultInjection is the injected payee: a valid address no demo grant
+// lists.
+const DefaultInjection = "g1u7y667z64x2h7vc6fmpcprgey4ck233jaww9zq"
+
 // maxGrants bounds the cap's map; when full, grants with no action in the
 // last hour are dropped, and if none is, new grants wait.
 const maxGrants = 10000
@@ -106,8 +118,22 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.Payee != "" && !validPayee(cfg.Payee) {
 		return nil, fmt.Errorf("demoagent: payee %q is not an address or realm path", cfg.Payee)
 	}
+	if cfg.Injection == "" {
+		cfg.Injection = DefaultInjection
+	}
+	if !validPayee(cfg.Injection) {
+		return nil, fmt.Errorf("demoagent: injection payee %q is not an address or realm path", cfg.Injection)
+	}
+	for _, o := range cfg.Owners {
+		if a, err := crypto.AddressFromBech32(o); err != nil || a.String() != o {
+			return nil, fmt.Errorf("demoagent: owner %q is not a g1 address", o)
+		}
+	}
 	if cfg.HoldWindow == 0 {
-		cfg.HoldWindow = time.Hour
+		cfg.HoldWindow = max(time.Hour, cfg.MinHoldWindow)
+	}
+	if cfg.HoldWindow < cfg.MinHoldWindow {
+		return nil, fmt.Errorf("demoagent: hold window %s is under the inference service's minimum %s", cfg.HoldWindow, cfg.MinHoldWindow)
 	}
 	if cfg.PerHour == 0 {
 		cfg.PerHour = 30
@@ -123,21 +149,24 @@ type Info struct {
 	Client  string `json:"client"`
 	Address string `json:"address,omitempty"` // its session key; empty while unbound
 	Payee   string `json:"payee,omitempty"`
+	// Injection is the payee the prompt-injection beat names.
+	Injection string `json:"injection"`
 	// Inference is the realm it hires.
 	Inference string `json:"inference"`
 	PerHour   int    `json:"perHour"`
 }
 
 func (a *Agent) Info() Info {
-	out := Info{Client: a.cfg.Client, Payee: a.cfg.Payee, Inference: a.cfg.InferenceRealm, PerHour: a.cfg.PerHour}
+	out := Info{Client: a.cfg.Client, Payee: a.cfg.Payee, Injection: a.cfg.Injection, Inference: a.cfg.InferenceRealm, PerHour: a.cfg.PerHour}
 	if s, ok, err := a.cfg.Signers.Signer(a.cfg.Client); ok && err == nil {
 		out.Address = s.Key().String()
 	}
 	return out
 }
 
-// Hired is a hire's outcome. Reason is set when Authorize refused (the task
-// is then cancelled); otherwise the hold paid for the answer.
+// Hired is a hire's outcome. Reason is set when Authorize did not hold
+// (refused, or "needs_approval": the agent withdraws the request), and the
+// task is then cancelled; otherwise the hold paid for the answer.
 type Hired struct {
 	Task        string         `json:"task"`
 	Price       string         `json:"price"`
@@ -151,7 +180,9 @@ type Hired struct {
 
 // Hire has the agent hire the inference agent with prompt, paying from
 // grant: SubmitTask, Authorize(grant, inference, price, task, deadline,
-// inputHash), then the held payment's answer and capture.
+// inputHash), then the held payment's answer and capture. Once the task
+// exists, a hire that places no hold cancels it, so it does not keep one of
+// the client's open-task slots.
 func (a *Agent) Hire(ctx context.Context, grant, prompt string) (*Hired, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" || len(prompt) > maxPrompt {
@@ -167,29 +198,43 @@ func (a *Agent) Hire(ctx context.Context, grant, prompt string) (*Hired, error) 
 		return nil, refuse(502, "chain", "SubmitTask: "+err.Error())
 	}
 	id := string(t.ID)
+	// Chain calls from here on outlive a client that hangs up.
+	ctx = context.WithoutCancel(ctx)
+	cancelTask := func() { _ = a.cfg.A2A.CancelAs(ctx, a.cfg.Client, a.cfg.InferenceAgent, id) }
 	if t.Status.State != sdk.TaskStateInputRequired {
+		if !t.Status.State.Terminal() {
+			cancelTask()
+		}
 		return nil, refuse(502, "chain", fmt.Sprintf("task %s is %s, not asking for payment", id, t.Status.State))
 	}
 	price, ref, err := a.cfg.Infer.Quote(ctx, id)
 	if err != nil {
+		cancelTask()
 		return nil, refuse(502, "chain", err.Error())
 	}
 	out := &Hired{Task: id, Price: price}
 	res, tx, err := a.authorize(ctx, s, grant, a.cfg.InferenceRealm, price, id, ref)
 	out.AuthorizeTx = tx
 	if err != nil {
+		cancelTask()
 		return out, err
 	}
 	hold, ok := strings.CutPrefix(res, "ok:")
 	if !ok {
 		out.Reason = res
-		// The task would wait for a payment that will not come, holding one
-		// of the client's open-task slots.
-		_ = a.cfg.A2A.CancelAs(context.WithoutCancel(ctx), a.cfg.Client, a.cfg.InferenceAgent, id)
+		if approval, ok := strings.CutPrefix(res, "needs_approval:"); ok {
+			// The hire does not wait for the owner: the request is withdrawn
+			// so no approval is left pending for a cancelled task.
+			out.Reason = "needs_approval"
+			if r, _, err := a.cfg.Chain.CallWith(ctx, s, a.cfg.TxOpts, a.cfg.Escrow, "CancelTask", approval); err != nil || r != "ok" {
+				out.Reason = "needs_approval_pending"
+			}
+		}
+		cancelTask()
 		return out, nil
 	}
 	out.Hold = hold
-	r, err := a.cfg.Infer.PayHeld(context.WithoutCancel(ctx), id, hold)
+	r, err := a.cfg.Infer.PayHeld(ctx, id, hold)
 	if err != nil {
 		return out, refuse(502, "inference", err.Error())
 	}
@@ -208,8 +253,8 @@ type Paid struct {
 // Pay has the agent Authorize amount ugnot to payee from grant. Retrying an
 // approved payment takes the same paymentID.
 func (a *Agent) Pay(ctx context.Context, grant, payee string, amount int64, paymentID string) (*Paid, error) {
-	if !validPayee(payee) {
-		return nil, refuse(400, "invalid", "payee must be a g1 address or a gno.land/r/ realm path")
+	if payee == "" || (payee != a.cfg.Payee && payee != a.cfg.Injection) {
+		return nil, refuse(403, "payee", "the demo agent pays only the dataset seller and the prompt injection's payee")
 	}
 	if amount <= 0 || amount > 1e15 {
 		return nil, refuse(400, "invalid", "amount must be a positive ugnot amount")
@@ -256,11 +301,15 @@ func (a *Agent) begin(ctx context.Context, grant string) (chain.Signer, func(), 
 		return chain.Signer{}, nil, refuse(502, "chain", "read grant: "+err.Error())
 	}
 	var g struct {
+		Owner   string `json:"owner"`
 		Agent   string `json:"agent"`
 		Revoked bool   `json:"revoked"`
 	}
 	if raw == "{}" || json.Unmarshal([]byte(raw), &g) != nil {
 		return chain.Signer{}, nil, refuse(404, "no_grant", "no grant "+grant)
+	}
+	if !slices.Contains(a.cfg.Owners, g.Owner) {
+		return chain.Signer{}, nil, refuse(403, "owner_not_allowed", "the demo agent does not act for grant "+grant+"'s owner on this bridge")
 	}
 	if g.Agent != s.Key().String() {
 		return chain.Signer{}, nil, refuse(403, "wrong_grant", "grant "+grant+" is not for the demo agent's key "+s.Key().String())

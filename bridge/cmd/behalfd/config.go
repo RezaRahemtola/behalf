@@ -108,6 +108,11 @@ type demoConfig struct {
 	Client  string `json:"client"`  // managed client it acts as
 	Payee   string `json:"payee"`   // the app's dataset seller (g1 address or realm path)
 	PerHour int    `json:"perHour"` // actions per grant and hour; default 30
+	// Owners are the grant owners the agent acts for; empty acts for none.
+	Owners []string `json:"owners"`
+	// InjectionPayee is the payee the prompt-injection beat tries; default
+	// demoagent.DefaultInjection.
+	InjectionPayee string `json:"injectionPayee"`
 }
 
 // inferenceConfig is the paid inference service of one paid realm agent.
@@ -157,6 +162,12 @@ type webConfig struct {
 		Lookback        int64  `json:"lookback"`  // blocks of history searched; default 100000
 		MaxStreams      int    `json:"maxStreams"`
 		MaxStreamsPerIP int    `json:"maxStreamsPerIP"`
+		// ReadLimit is the per-IP bucket of the app's GET /api reads;
+		// default 20/s, burst 60.
+		ReadLimit struct {
+			PerSecond float64 `json:"perSecond"`
+			Burst     int     `json:"burst"`
+		} `json:"readLimit"`
 	} `json:"app"`
 }
 
@@ -189,10 +200,11 @@ func (c *config) webConfig() (*web.Config, error) {
 		}
 	}
 	if a := w.App; a != nil && a.Enabled {
-		if a.Lookback < 0 || a.MaxStreams < 0 || a.MaxStreamsPerIP < 0 {
+		if a.Lookback < 0 || a.MaxStreams < 0 || a.MaxStreamsPerIP < 0 || a.ReadLimit.PerSecond < 0 || a.ReadLimit.Burst < 0 {
 			return nil, fmt.Errorf("web.app limits must not be negative")
 		}
-		out.App = &web.App{RPCPublic: a.RPCPublic, Lookback: a.Lookback, MaxStreams: a.MaxStreams, MaxStreamsPerIP: a.MaxStreamsPerIP}
+		out.App = &web.App{RPCPublic: a.RPCPublic, Lookback: a.Lookback, MaxStreams: a.MaxStreams, MaxStreamsPerIP: a.MaxStreamsPerIP,
+			ReadLimit: web.RateLimit{PerSecond: a.ReadLimit.PerSecond, Burst: a.ReadLimit.Burst}}
 		if out.App.RPCPublic == "" {
 			out.App.RPCPublic = c.RPC
 		}
@@ -844,6 +856,13 @@ func (c *config) validateDemo() error {
 		return fmt.Errorf("demo.perHour must not be negative")
 	case d.Payee != "" && !validAddress(d.Payee) && !strings.HasPrefix(d.Payee, "gno.land/r/"):
 		return fmt.Errorf("demo.payee %q: want a g1 address or a gno.land/r/ realm path", d.Payee)
+	case d.InjectionPayee != "" && !validAddress(d.InjectionPayee):
+		return fmt.Errorf("demo.injectionPayee %q: want a g1 address", d.InjectionPayee)
+	}
+	for _, o := range d.Owners {
+		if !validAddress(o) {
+			return fmt.Errorf("demo.owners: %q is not a g1 address", o)
+		}
 	}
 	return nil
 }

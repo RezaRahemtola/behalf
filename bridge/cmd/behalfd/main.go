@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -166,17 +167,22 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 		}
 		if d := cfg.Demo; d != nil && d.Enabled {
 			agent, err := demoagent.New(demoagent.Config{
-				Client: d.Client, Payee: d.Payee, PerHour: d.PerHour, Escrow: cfg.Escrow,
+				Client: d.Client, Payee: d.Payee, Injection: d.InjectionPayee, Owners: d.Owners, PerHour: d.PerHour, Escrow: cfg.Escrow,
 				InferenceAgent: cfg.Inference.Agent, InferenceRealm: cfg.agentRealm(cfg.Inference.Agent),
-				HoldWindow: time.Duration(cfg.Inference.HoldWindow),
-				TxOpts:     chain.TxOpts{GasFee: cfg.Gas.Fee, GasWanted: cfg.Gas.Wanted},
-				Chain:      c, A2A: srv, Infer: svc, Signers: mgr,
+				HoldWindow:    time.Duration(cfg.Inference.HoldWindow),
+				MinHoldWindow: infer.MinHoldWindow(cmp.Or(time.Duration(cfg.Inference.LLM.Timeout), infer.DefaultLLMTimeout)),
+				TxOpts:        chain.TxOpts{GasFee: cfg.Gas.Fee, GasWanted: cfg.Gas.Wanted},
+				Chain:         c, A2A: srv, Infer: svc, Signers: mgr,
 			})
 			if err != nil {
 				return err
 			}
 			wc.Demo = agent
-			log.Warn("demo agent enabled: anyone reaching the app can have it spend from grants naming its key, within their rules", "client", d.Client)
+			if len(d.Owners) == 0 {
+				log.Warn("demo agent enabled with no demo.owners: it acts for nobody", "client", d.Client)
+			} else {
+				log.Warn("demo agent enabled: anyone reaching the app can have it spend from the listed owners' grants naming its key, within their rules", "client", d.Client, "owners", d.Owners)
+			}
 		}
 		if pages, err = web.New(c, feed, *wc); err != nil {
 			return err

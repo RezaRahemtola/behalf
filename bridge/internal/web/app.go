@@ -34,6 +34,10 @@ type App struct {
 	// and 4.
 	MaxStreams      int
 	MaxStreamsPerIP int
+	// ReadLimit is the per-IP bucket of the app's GET /api reads, apart
+	// from the pages' RateLimit: one app screen issues bursts of reads;
+	// default 20/s with burst 60.
+	ReadLimit RateLimit
 }
 
 // staticExt are the extensions that 404 when missing; any other path is a
@@ -59,6 +63,12 @@ func (a *App) defaults() {
 	if a.MaxStreamsPerIP == 0 {
 		a.MaxStreamsPerIP = 4
 	}
+	if a.ReadLimit.PerSecond == 0 {
+		a.ReadLimit = RateLimit{PerSecond: 20, Burst: 60}
+	}
+	if a.ReadLimit.Burst < 1 {
+		a.ReadLimit.Burst = 1
+	}
 }
 
 func (s *Server) registerApp(mux *http.ServeMux) {
@@ -69,7 +79,7 @@ func (s *Server) registerApp(mux *http.ServeMux) {
 	mux.Handle("GET /api/config", s.limitedBy(s.cfgLimiter, http.HandlerFunc(s.apiConfig)))
 	s.registerAPI(mux)
 	s.registerSessions(mux)
-	mux.Handle("GET /api/agents", s.limited(http.HandlerFunc(s.apiAgents)))
+	mux.Handle("GET /api/agents", s.reads(http.HandlerFunc(s.apiAgents)))
 	s.registerDemo(mux)
 }
 

@@ -39,7 +39,7 @@ type demoStack struct {
 	agent string // the managed agent's session address
 }
 
-func startDemo(t *testing.T, e env, owner chain.Signer, llmURL string) *demoStack {
+func startDemo(t *testing.T, e env, owner chain.Signer, seller, mallory, llmURL string) *demoStack {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	f, err := events.New(events.Config{
@@ -54,8 +54,8 @@ func startDemo(t *testing.T, e env, owner chain.Signer, llmURL string) *demoStac
 	ctx, cancel := context.WithCancel(context.Background())
 	srv, err := a2a.New(ctx, e.c, f, a2a.Config{
 		BaseURL: base, ChainID: "dev", Escrow: behalf,
-		Agents: []a2a.AgentConfig{{Name: "inference", Realm: inference, Kind: a2a.KindRealm, Paid: true, PayURL: base + "/pay/inference"}},
-		Clients: []a2a.ClientConfig{{Name: "app-agent", TokenHash: sha256.Sum256([]byte(bearerToken("app-agent"))), Managed: true}},
+		Agents:       []a2a.AgentConfig{{Name: "inference", Realm: inference, Kind: a2a.KindRealm, Paid: true, PayURL: base + "/pay/inference"}},
+		Clients:      []a2a.ClientConfig{{Name: "app-agent", TokenHash: sha256.Sum256([]byte(bearerToken("app-agent"))), Managed: true}},
 		PollInterval: 500 * time.Millisecond, ResolveTimeout: 30 * time.Second, Logger: log,
 	})
 	if err != nil {
@@ -81,6 +81,7 @@ func startDemo(t *testing.T, e env, owner chain.Signer, llmURL string) *demoStac
 	}
 	demo, err := demoagent.New(demoagent.Config{
 		Client: "app-agent", Escrow: behalf, InferenceAgent: "inference", InferenceRealm: inference,
+		Payee: seller, Injection: mallory, Owners: []string{owner.Caller().String()}, MinHoldWindow: infer.MinHoldWindow(infer.DefaultLLMTimeout),
 		Chain: e.c, A2A: srv, Infer: svc, Signers: mgr,
 	})
 	if err != nil {
@@ -147,11 +148,20 @@ func TestDemoAgentPays(t *testing.T) {
 	e := setup(t)
 	ctx := ctxT(t, 4*time.Minute)
 	owner := master(t, ctx, e)
-	d := startDemo(t, e, owner, fakeLLM(t).URL)
 	seller, mallory := freshKey(t).Key().String(), freshKey(t).Key().String()
+	d := startDemo(t, e, owner, seller, mallory, fakeLLM(t).URL)
 
-	if code, body := postJSON(t, d.url, "/api/demo/pay", `{"grant":"1","payee":"`+seller+`","amount":"1"}`); code != 403 || !strings.Contains(body, "wrong_grant") {
-		t.Fatalf("a grant to someone else: %d %s", code, body)
+	if code, body := postJSON(t, d.url, "/api/demo/pay", `{"grant":"1","payee":"`+seller+`","amount":"1"}`); code != 403 || !strings.Contains(body, "owner_not_allowed") {
+		t.Fatalf("another owner's grant: %d %s", code, body)
+	}
+	other, _, err := e.c.CallWith(ctx, owner, chain.TxOpts{Send: "1000000ugnot"}, behalf, "OpenGrant",
+		freshKey(t).Key().String(), "session", "budget=1000000;payees="+seller, owner.Caller().String(),
+		strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := postJSON(t, d.url, "/api/demo/pay", `{"grant":"`+other+`","payee":"`+seller+`","amount":"1"}`); code != 403 || !strings.Contains(body, "wrong_grant") {
+		t.Fatalf("a grant to another key: %d %s", code, body)
 	}
 	gid, _, err := e.c.CallWith(ctx, owner, chain.TxOpts{Send: "5000000ugnot"}, behalf, "OpenGrant",
 		d.agent, "session", "budget=5000000;max=3000000;approve_above=2000000;payees="+inference+","+seller, owner.Caller().String(),

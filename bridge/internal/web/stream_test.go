@@ -51,6 +51,20 @@ func newStreamsAtTimes(t *testing.T, times map[int64]time.Time, hist ...events.E
 	return newStreamsWith(t, App{}, 100, times, hist...)
 }
 
+// Block time lookups that outlast their budget leave events untimed and
+// the feed flowing.
+func TestEventsBlockTimesBudget(t *testing.T) {
+	f := newStreamsWith(t, App{}, 100, map[int64]time.Time{10: {}, 12: time.Unix(1_700_000_012, 0)}, twoOwners...)
+	f.s.hub.mu.Lock()
+	f.s.hub.timesBudget = 50 * time.Millisecond
+	f.s.hub.mu.Unlock()
+	c, _ := f.open(t, owner, "", "")
+	b := c.backlog(t)
+	if b[0].data.Height != 10 || b[0].data.Time != 0 {
+		t.Fatalf("stalled block timed: %+v", b[0].data)
+	}
+}
+
 func newStreamsWith(t *testing.T, app App, height int64, times map[int64]time.Time, hist ...events.Event) *streamFixture {
 	t.Helper()
 	c := &fakeChain{height: height, times: times, grants: map[string]string{

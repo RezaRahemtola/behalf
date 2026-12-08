@@ -57,10 +57,15 @@ type fakeChain struct {
 	stats map[string]string
 }
 
-func (f *fakeChain) BlockTimeAt(_ context.Context, h int64) (time.Time, error) {
+func (f *fakeChain) BlockTimeAt(ctx context.Context, h int64) (time.Time, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	t, ok := f.times[h]
+	f.mu.Unlock()
+	// A zero time is a node that never answers.
+	if ok && t.IsZero() {
+		<-ctx.Done()
+		return time.Time{}, ctx.Err()
+	}
 	if !ok {
 		return time.Time{}, fmt.Errorf("no block %d", h)
 	}

@@ -12,7 +12,7 @@ const INFER = 'gno.land/r/' + OWNER + '/agents/inference/v0'
 const config = { chainId: 'dev', rpcPublic: 'http://127.0.0.1:26657', gnoweb: 'http://127.0.0.1:8888', escrow: ESCROW, agentsRealm: '', namespace: OWNER, gas: {}, agents: [] }
 
 const inference: DirectoryAgent = {
-  name: 'inference', realm: INFER, paid: true, title: 'Inference', description: 'Paid AI inference.', version: '1.0.0',
+  name: 'inference', realm: INFER, paid: true, title: 'Inference', description: 'Paid AI inference. Pay 100000 ugnot per task.', version: '1.0.0',
   skills: [{ id: 'infer', name: 'Infer', description: 'Answers a prompt', tags: ['ai'], examples: ['what is gno?'] }],
   price: 100000, card: '/agents/inference/.well-known/agent-card.json', payUrl: 'http://b/pay/inference', mppUrl: 'http://b/mpp/inference',
   registration: '/agents/inference/registration.json', gnoweb: 'http://127.0.0.1:8888/r/x/agents/inference/v0', profile: 'http://127.0.0.1:8888/r/x/agents/v0:' + INFER,
@@ -53,6 +53,7 @@ describe('Agents', () => {
     const card = (await screen.findByRole('link', { name: 'Inference' })).closest('li')!
     expect(within(card).getByText('0.1')).toBeInTheDocument()
     expect(within(card).getByText('Infer')).toBeInTheDocument()
+    expect(within(card).getByText('Paid AI inference. Pay 0.1 GNOT per task.')).toBeInTheDocument()
     const record = within(card).getByLabelText('Track record')
     expect(within(record).getByText('0.4 GNOT')).toBeInTheDocument()
     expect(within(record).getByText('3')).toBeInTheDocument()

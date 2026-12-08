@@ -111,6 +111,8 @@ type hub struct {
 	tick      time.Duration
 	heartbeat time.Duration
 	maxLog    int
+	// timesBudget bounds one refresh's block time lookups.
+	timesBudget time.Duration
 
 	mu      sync.Mutex
 	log     []logEntry
@@ -127,7 +129,7 @@ type hub struct {
 
 func newHub(s *Server) *hub {
 	return &hub{
-		s: s, tick: time.Second, heartbeat: 15 * time.Second, maxLog: maxLogEvents,
+		s: s, tick: time.Second, heartbeat: 15 * time.Second, maxLog: maxLogEvents, timesBudget: 10 * time.Second,
 		changed: make(chan struct{}), ready: make(chan struct{}), done: make(chan struct{}),
 		perIP: map[string]int{}, grants: map[string]grantParties{},
 	}
@@ -257,6 +259,13 @@ func (h *hub) blockTimes(ctx context.Context, evs []events.Event) map[int64]int6
 	sort.Slice(heights, func(i, j int) bool { return heights[i] > heights[j] })
 	heights = heights[:min(len(heights), maxTimedBlocks)]
 	out := make(map[int64]int64, len(heights))
+	// One budget for the whole batch: a slow node leaves the rest untimed
+	// rather than holding up the feed.
+	h.mu.Lock()
+	budget := h.timesBudget
+	h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
@@ -265,9 +274,10 @@ func (h *hub) blockTimes(ctx context.Context, evs []events.Event) map[int64]int6
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			c, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			if t, err := bt.BlockTimeAt(c, hh); err == nil && !t.IsZero() {
+			if ctx.Err() != nil {
+				return
+			}
+			if t, err := bt.BlockTimeAt(ctx, hh); err == nil && !t.IsZero() {
 				mu.Lock()
 				out[hh] = t.Unix()
 				mu.Unlock()

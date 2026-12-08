@@ -172,7 +172,7 @@ func (s *Server) registerDemo(mux *http.ServeMux) {
 	if s.cfg.Demo == nil {
 		return
 	}
-	mux.Handle("GET /api/demo", s.limited(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /api/demo", s.reads(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeValue(w, http.StatusOK, s.cfg.Demo.Info())
 	})))
 	mux.Handle("POST /api/demo/hire", s.limited(s.sameOrigin(s.limitedBy(s.demoLimiter, http.HandlerFunc(s.apiDemoHire)))))

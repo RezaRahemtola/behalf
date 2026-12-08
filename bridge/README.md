@@ -105,28 +105,40 @@ and keep `sessions/` on persistent storage with mode 0700.
 
 ### Demo agent
 
-`"demo": {"enabled": true, "client": "<managed client>", "payee": "<g1… or
-realm>", "perHour": 30}` (off by default; needs `inference` and `web.app`)
-lets the app's Demo page drive that bridge agent:
+`"demo": {"enabled": true, "client": "<managed client>", "owners": ["g1…"],
+"payee": "<g1… or realm>", "injectionPayee": "g1…", "perHour": 30}` (off by
+default; needs `inference` and `web.app`) lets the app's Demo page drive that
+bridge agent:
 
 - `POST /api/demo/hire {grant, prompt}`: the agent submits the prompt to the
   paid inference agent, `Authorize(grant, inference realm, price, task,
   now + holdWindow, sha256(prompt))`, and the inference service serves the
-  task against that hold: answer, signed receipt, capture. A refused
-  Authorize answers its reason and cancels the task.
+  task against that hold: answer, signed receipt, capture. An Authorize that
+  places no hold answers its reason and cancels the task; a price above the
+  grant's approval threshold (`needs_approval`) is withdrawn
+  (`CancelTask`) rather than left pending.
 - `POST /api/demo/pay {grant, payee, amount, paymentId?}`: a bare `Authorize`
   answering `ok:<hold>`, `needs_approval:<task>` or the refusal; retrying an
-  approved payment takes the same `paymentId`.
-- `GET /api/demo`: the agent's client name, current address and payee (also
-  in `/api/config.demo`).
+  approved payment takes the same `paymentId`. The payee must be `payee` (the
+  dataset seller) or `injectionPayee` (the prompt injection's target,
+  default `g1u7y667z64x2h7vc6fmpcprgey4ck233jaww9zq`): the endpoint cannot be
+  used to pay anyone else.
+- `GET /api/demo`: the agent's client name, current address, payee and
+  injection payee (also in `/api/config.demo`).
 
-The agent spends only from grants naming its current session key, by its own
+The agent acts only on grants whose owner is in `owners` (empty: none) and
+whose agent is its current session key, and spends only by its own
 `Authorize`, so the grant's on-chain rules (payees, limits, approval
 threshold) bound every spend. Anyone who reaches the app can trigger it on
 such a grant, which is the demo's point; each grant gets `perHour` actions an
 hour, one at a time, and each IP has its own bucket. Holds placed by `pay`
 to a payee nobody captures go back to the grant at their deadline
-(`behalfd reclaim`).
+(`behalfd reclaim`). The hold window is the inference service's
+(`inference.holdWindow`, default 1h).
+
+The app's GET `/api` reads have their own per-IP bucket, `web.app.readLimit`
+(default 20/s, burst 60), apart from `web.rateLimit`, which keeps guarding the
+approval pages and every POST.
 
 `GET /api/agents` is the app's directory: each realm agent's card (name,
 description, skills), price (the realm's `price`), pay URLs, ERC-8004

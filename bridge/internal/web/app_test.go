@@ -213,3 +213,28 @@ func TestAppRPCPublicChecked(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// App reads have their own looser bucket: a screen's burst of reads does
+// not exhaust the pages' bucket, nor the reverse.
+func TestAppReadBucket(t *testing.T) {
+	h := newAppServer(t, builtApp, RateLimit{PerSecond: 0.001, Burst: 2}).Handler()
+	for i := range 50 {
+		if c, _, _ := get(t, h, "/api/tasks/3.x.1"); c == 429 {
+			t.Fatalf("read %d limited by the pages' bucket", i)
+		}
+	}
+	n := 0
+	for range 20 {
+		if c, _, _ := get(t, h, "/api/tasks/3.x.1"); c == 429 {
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("reads unbounded")
+	}
+	for range 2 {
+		if c, _, _ := get(t, h, "/a/3/3.x.1"); c == 429 {
+			t.Fatal("pages' bucket spent by reads")
+		}
+	}
+}

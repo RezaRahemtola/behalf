@@ -21,6 +21,8 @@ const (
 	inference = "gno.land/r/g1ns/agents/inference/v0"
 	mnemonic  = "source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
 	mallory   = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+	owner     = "g1manfred47kzduec920z88wfr64ylksmdcedlf5"
+	seller    = "gno.land/r/g1ns/shop"
 )
 
 var now = time.Unix(1_800_000_000, 0)
@@ -43,14 +45,21 @@ type fake struct {
 	cancelled []string
 	paid      []string
 	n         int
+	fail      bool // Authorize calls fail in transport
 }
 
 func (f *fake) CallWith(_ context.Context, s chain.Signer, _ chain.TxOpts, pkg, fn string, args ...string) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, call{s.Key().String(), pkg + "." + fn, args})
+	if pkg == escrow && fn == "CancelTask" {
+		return "ok", "", nil
+	}
 	if pkg != escrow || fn != "Authorize" {
 		return "", "", fmt.Errorf("unexpected %s.%s", pkg, fn)
+	}
+	if f.fail {
+		return "", "", errors.New("connection reset")
 	}
 	return f.authorize(args), "3q2+7w==", nil
 }
@@ -103,7 +112,11 @@ func (f *fake) Signer(name string) (chain.Signer, bool, error) {
 }
 
 func grantFor(agent string, revoked bool) string {
-	return fmt.Sprintf(`{"id":3,"owner":"g1owner","agent":%q,"revoked":%v}`, agent, revoked)
+	return grantOf(owner, agent, revoked)
+}
+
+func grantOf(own, agent string, revoked bool) string {
+	return fmt.Sprintf(`{"id":3,"owner":%q,"agent":%q,"revoked":%v}`, own, agent, revoked)
 }
 
 func newAgent(t *testing.T, tune ...func(*Config)) (*Agent, *fake) {
@@ -117,9 +130,10 @@ func newAgent(t *testing.T, tune ...func(*Config)) (*Agent, *fake) {
 		"3": grantFor(s.Key().String(), false),
 		"4": grantFor("g1someoneelse", false),
 		"5": grantFor(s.Key().String(), true),
+		"8": grantOf(mallory, s.Key().String(), false),
 	}, authorize: func(args []string) string { return "ok:3/" + args[3] }}
 	cfg := Config{
-		Client: "app-agent", Payee: mallory, Escrow: escrow, InferenceAgent: "inference", InferenceRealm: inference,
+		Client: "app-agent", Payee: seller, Injection: mallory, Owners: []string{owner}, Escrow: escrow, InferenceAgent: "inference", InferenceRealm: inference,
 		Chain: f, A2A: f, Infer: f, Signers: f, Now: func() time.Time { return now },
 	}
 	for _, fn := range tune {
@@ -188,7 +202,7 @@ func TestHireRefused(t *testing.T) {
 func TestGrantChecks(t *testing.T) {
 	a, f := newAgent(t)
 	ctx := context.Background()
-	for grant, want := range map[string]string{"4": "wrong_grant", "5": "revoked", "9": "no_grant", "03": "invalid", "x": "invalid"} {
+	for grant, want := range map[string]string{"4": "wrong_grant", "5": "revoked", "8": "owner_not_allowed", "9": "no_grant", "03": "invalid", "x": "invalid"} {
 		if _, err := a.Hire(ctx, grant, "hi"); code(err) != want {
 			t.Errorf("hire on %s: %v, want %s", grant, err, want)
 		}
@@ -223,7 +237,7 @@ func TestPay(t *testing.T) {
 	if err != nil || p.Result != "payee_not_allowed" || !strings.HasPrefix(p.PaymentID, "demo-") || p.Tx != "deadbeef" {
 		t.Fatalf("%+v %v", p, err)
 	}
-	p, err = a.Pay(ctx, "3", "gno.land/r/g1ns/shop", 2_500_000, "dataset-1")
+	p, err = a.Pay(ctx, "3", seller, 2_500_000, "dataset-1")
 	if err != nil || p.Result != "needs_approval:3.dataset-1.1" || p.PaymentID != "dataset-1" {
 		t.Fatalf("%+v %v", p, err)
 	}
@@ -235,10 +249,16 @@ func TestPay(t *testing.T) {
 		payee  string
 		amount int64
 		pid    string
-	}{{"bob", 1, ""}, {"gno.land/r/../x", 1, ""}, {mallory, 0, ""}, {mallory, 1, "has space"}} {
-		if _, err := a.Pay(ctx, "3", bad.payee, bad.amount, bad.pid); code(err) != "invalid" {
+		code   string
+	}{{"bob", 1, "", "payee"}, {"gno.land/r/g1ns/other", 1, "", "payee"}, {"", 1, "", "payee"}, {mallory, 0, "", "invalid"}, {mallory, 1, "has space", "invalid"}} {
+		if _, err := a.Pay(ctx, "3", bad.payee, bad.amount, bad.pid); code(err) != bad.code {
 			t.Errorf("%+v: %v", bad, err)
 		}
+	}
+	// No owners: the agent acts for nobody.
+	none, g := newAgent(t, func(c *Config) { c.Owners = nil })
+	if _, err := none.Pay(ctx, "3", mallory, 1, ""); code(err) != "owner_not_allowed" || len(g.calls) != 0 {
+		t.Fatalf("empty owners: %v %+v", err, g.calls)
 	}
 }
 
@@ -269,4 +289,59 @@ func TestCap(t *testing.T) {
 	if err := a.take("7"); code(err) != "busy" {
 		t.Fatalf("concurrent action: %v", err)
 	}
+}
+
+// A price above the grant's approval threshold is not waited for: the
+// agent withdraws the request and cancels the task.
+func TestHireNeedsApproval(t *testing.T) {
+	a, f := newAgent(t)
+	f.authorize = func(args []string) string { return "needs_approval:3." + args[3] + ".1" }
+	h, err := a.Hire(context.Background(), "3", "hi")
+	if err != nil || h.Reason != "needs_approval" || h.Hold != "" {
+		t.Fatalf("%+v %v", h, err)
+	}
+	if len(f.calls) != 2 || f.calls[1].fn != escrow+".CancelTask" || f.calls[1].args[0] != "3.task-1.1" {
+		t.Fatalf("calls %+v", f.calls)
+	}
+	if len(f.cancelled) != 1 || len(f.paid) != 0 {
+		t.Fatalf("cancelled %v paid %v", f.cancelled, f.paid)
+	}
+}
+
+// A failed Authorize call cancels the task it was for.
+func TestHireAuthorizeFails(t *testing.T) {
+	a, f := newAgent(t)
+	f.authorize = func([]string) string { panic("unreachable") }
+	f.fail = true
+	if _, err := a.Hire(context.Background(), "3", "hi"); code(err) != "chain" {
+		t.Fatalf("%v", err)
+	}
+	if len(f.cancelled) != 1 || f.cancelled[0] != "task-1" {
+		t.Fatalf("cancelled %v", f.cancelled)
+	}
+}
+
+func TestHoldWindow(t *testing.T) {
+	base := func(c *Config) { c.MinHoldWindow = 2 * time.Hour }
+	if _, err := New(withCfg(t, base, func(c *Config) { c.HoldWindow = time.Hour })); err == nil {
+		t.Fatal("window under the minimum accepted")
+	}
+	a, err := New(withCfg(t, base))
+	if err != nil || a.cfg.HoldWindow != 2*time.Hour {
+		t.Fatalf("default window %v %v", a, err)
+	}
+	if _, err := New(withCfg(t, func(c *Config) { c.Owners = []string{"bob"} })); err == nil {
+		t.Fatal("bad owner accepted")
+	}
+}
+
+func withCfg(t *testing.T, tune ...func(*Config)) Config {
+	t.Helper()
+	a, _ := newAgent(t)
+	c := a.cfg
+	c.HoldWindow = 0
+	for _, fn := range tune {
+		fn(&c)
+	}
+	return c
 }

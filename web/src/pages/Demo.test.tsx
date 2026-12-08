@@ -15,7 +15,7 @@ const SELLER = key('payee').address
 const ESCROW = 'gno.land/r/' + OWNER + '/behalf/v0'
 const INFER = 'gno.land/r/' + OWNER + '/agents/inference/v0'
 
-const demo = { client: 'app-agent', address: AGENT, payee: SELLER, inference: INFER, perHour: 30 }
+const demo = { client: 'app-agent', address: AGENT, payee: SELLER, injection: MALLORY, inference: INFER, perHour: 30 }
 const config = (on = true) => ({
   chainId: 'dev', rpcPublic: 'http://127.0.0.1:26657', gnoweb: 'http://127.0.0.1:8888', escrow: ESCROW, agentsRealm: '', namespace: OWNER,
   gas: {}, agents: [{ name: 'inference', realm: INFER, paid: true }],
@@ -62,6 +62,7 @@ interface World {
   on?: boolean
   grants?: Grant[]
   taskState?: string
+  hireReason?: string
 }
 
 function setup(w: World = {}) {
@@ -80,8 +81,9 @@ function setup(w: World = {}) {
       metadata: { gno: { client: AGENT, paymentId: 'dataset-1', deadline: Math.floor(Date.now() / 1000) + 3600, payee: SELLER, amount: 2_500_000 } },
     }),
   }
+  const reads: string[] = []
   const answers: Record<string, (b: Record<string, string>) => unknown> = {
-    '/api/demo/hire': (b) => ({
+    '/api/demo/hire': (b) => w.hireReason ? { task: 'infer-1', price: '100000', reason: w.hireReason } : ({
       task: 'infer-1', price: '100000', hold: b.grant + '/infer-1', output: 'answer: ' + b.prompt, captureTx: 'abcd',
       receipt: { v: 1, chain: 'dev', realm: INFER, task: 'infer-1', hold: '7/infer-1', sha256: '0123456789abcdef', key: 'k', sig: 's' },
     }),
@@ -98,6 +100,7 @@ function setup(w: World = {}) {
         posts.push({ path: u, body })
         return new Response(JSON.stringify(answers[u]!(body)), { status: 200 })
       }
+      reads.push(u)
       const r = routes[u]
       if (!r) return new Response('{"error":"x"}', { status: 500 })
       return new Response(JSON.stringify(r()), { status: 200 })
@@ -111,7 +114,7 @@ function setup(w: World = {}) {
     DoContract: vi.fn(),
     On: () => {},
   } as unknown as AdenaApi
-  return posts
+  return Object.assign(posts, { reads })
 }
 
 const at = (path: string) =>
@@ -147,7 +150,18 @@ describe('Demo', () => {
     expect(await within(pane).findByText('Paid 0.1 GNOT and got the answer')).toBeInTheDocument()
     expect(within(pane).getByText('answer: what is gno?')).toBeInTheDocument()
     expect(within(pane).getByRole('link', { name: 'receipt' })).toHaveAttribute('href', '/holds/7/infer-1')
-    expect(posts).toEqual([{ path: '/api/demo/hire', body: { grant: '7', prompt: 'what is gno?' } }])
+    expect([...posts]).toEqual([{ path: '/api/demo/hire', body: { grant: '7', prompt: 'what is gno?' } }])
+    // The owner's grant card is re-read once the hire settles.
+    await vi.waitFor(() => expect(posts.reads.filter((u) => u === '/api/grants/7').length).toBeGreaterThan(1))
+  })
+
+  it('says a hire above the approval threshold was withdrawn, not left pending', async () => {
+    setup({ hireReason: 'needs_approval' })
+    at('/demo')
+    const pane = await agentPane()
+    fireEvent.click(within(pane).getByRole('button', { name: 'Hire inference' }))
+    expect(await within(pane).findByText('The 0.1 GNOT price is above your approval threshold')).toBeInTheDocument()
+    expect(within(pane).getByText(/withdrew the request and cancelled the task/)).toBeInTheDocument()
   })
 
   it('shows the injected payee refused on chain', async () => {
@@ -182,6 +196,9 @@ describe('Demo', () => {
     })
     FakeSource.last!.send({ id: '30:0:0', type: 'ApprovalGranted', height: 30, tx: '', attrs: { task: '7.dataset-1.1', grant: '7', paymentId: 'dataset-1' }, time: Math.floor(Date.now() / 1000) })
     expect(await within(pane).findByText('You approved it on chain')).toBeInTheDocument()
+    // The request stays in the transcript, marked answered.
+    expect(within(pane).getByText('Above your approval threshold: asking you')).toBeInTheDocument()
+    expect(within(pane).getByText('you answered')).toBeInTheDocument()
     expect(await within(pane).findByText('Paid: 2.5 GNOT held for the dataset seller')).toBeInTheDocument()
     expect(posts[1]).toEqual({ path: '/api/demo/pay', body: { grant: '7', payee: SELLER, amount: '2500000', paymentId: 'dataset-1' } })
     expect(within(pane).getByRole('link', { name: 'Receipt' })).toHaveAttribute('href', '/holds/7/dataset-1')

@@ -87,7 +87,7 @@ func newAPI(t *testing.T, rl RateLimit) *apiFixture {
 	clock := now
 	s, err := New(c, feed, Config{
 		BaseURL: "https://bridge.example", Escrow: escrow, Gnoweb: "https://gnoweb.example",
-		App: &App{RPCPublic: "http://127.0.0.1:26657"}, RateLimit: rl,
+		App: &App{RPCPublic: "http://127.0.0.1:26657", ReadLimit: rl}, RateLimit: rl,
 		Managed: func(a string) bool { return a == pub.Address().String() },
 		Now:     func() time.Time { return clock },
 	})

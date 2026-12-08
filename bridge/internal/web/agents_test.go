@@ -223,3 +223,14 @@ func TestAPIDemo(t *testing.T) {
 		t.Fatalf("%d of 10 rate limited, want 4", n)
 	}
 }
+
+// A price the realm does not answer is null, not an error.
+func TestAPIAgentsPriceUnreadable(t *testing.T) {
+	f := newAgents(t, false)
+	f.c.evals = nil
+	code, body, _ := get(t, f.h, "/api/agents")
+	got := decode[struct{ Agents []agentOut }](t, body)
+	if code != 200 || len(got.Agents) != 2 || got.Agents[1].Price != nil || got.Agents[1].Stats == nil {
+		t.Fatalf("%d %s", code, body)
+	}
+}

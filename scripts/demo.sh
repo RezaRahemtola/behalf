@@ -105,6 +105,14 @@ llm() {
 	printf '{"baseURL": "http://%s/v1", "model": "fake"}' "$FAKE_LLM"
 }
 
+# owners: the demo agent's owners as JSON strings: $DEMO_OWNERS (g1
+# addresses, space-separated), default test1.
+owners() {
+	local o out=
+	for o in ${DEMO_OWNERS:-$NS}; do out="${out:+$out, }\"$o\""; done
+	printf '%s' "$out"
+}
+
 up() {
 	running && return 0
 	[ -s "$KB/agent.mnemonic" ] || { echo "no dev-seed keys: make e2e-up first" >&2 && exit 1; }
@@ -135,7 +143,7 @@ up() {
     {"name": "approvals", "realm": "$BEHALF", "kind": "approvals"}
   ],
   "web": {"gnoweb": "http://$WEB", "app": {"enabled": true, "rpcPublic": "http://$RPC"}},
-  "demo": {"enabled": true, "client": "app-agent", "payee": "$(addr payee)"},
+  "demo": {"enabled": true, "client": "app-agent", "payee": "$(addr payee)", "owners": [$(owners)]},
   "inference": {
     "operator": "operator",
     "facilitator": "http://$FACILITATOR",

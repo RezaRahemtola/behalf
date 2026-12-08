@@ -82,6 +82,7 @@ export interface DemoInfo {
   client: string
   address?: string
   payee?: string
+  injection: string // the payee the prompt-injection beat tries
   inference: string
   perHour: number
 }

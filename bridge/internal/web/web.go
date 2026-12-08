@@ -156,6 +156,8 @@ type Server struct {
 	// prepLimiter is the extra bucket of /api/sessions/prepare.
 	prepLimiter *limiter
 	demoLimiter *limiter
+	// readLimiter is the bucket of the app's GET /api reads.
+	readLimiter *limiter
 	store       *store
 	sender      *webpush.Sender
 	csp         string
@@ -204,6 +206,7 @@ func New(c Chain, feed Subscriber, cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("web: app rpcPublic: %w", err)
 		}
 		s.cfg.App = &a
+		s.readLimiter = newLimiter(a.ReadLimit, 10000)
 		s.api = newAPIState()
 		if feed != nil {
 			s.hub = newHub(s)
@@ -308,6 +311,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 		mux.Handle("POST /bp/unsubscribe", s.limited(s.sameOrigin(http.HandlerFunc(s.unsubscribe))))
 	}
 }
+
+// reads applies the app's read bucket.
+func (s *Server) reads(next http.Handler) http.Handler { return s.limitedBy(s.readLimiter, next) }
 
 // Handler serves only the pages (tests and standalone use).
 func (s *Server) Handler() http.Handler {

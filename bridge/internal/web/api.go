@@ -207,17 +207,17 @@ func (ix *index) prune(floor int64) {
 
 func (s *Server) registerAPI(mux *http.ServeMux) {
 	if s.feed != nil {
-		mux.Handle("GET /api/grants", s.limited(http.HandlerFunc(s.apiGrants)))
-		mux.Handle("GET /api/holds", s.limited(http.HandlerFunc(s.apiHolds)))
-		mux.Handle("GET /api/approvals", s.limited(http.HandlerFunc(s.apiApprovals)))
-		mux.Handle("GET /api/events", s.limited(http.HandlerFunc(s.apiEvents)))
+		mux.Handle("GET /api/grants", s.reads(http.HandlerFunc(s.apiGrants)))
+		mux.Handle("GET /api/holds", s.reads(http.HandlerFunc(s.apiHolds)))
+		mux.Handle("GET /api/approvals", s.reads(http.HandlerFunc(s.apiApprovals)))
+		mux.Handle("GET /api/events", s.reads(http.HandlerFunc(s.apiEvents)))
 	}
-	mux.Handle("GET /api/grants/{id}", s.limited(http.HandlerFunc(s.apiGrant)))
-	mux.Handle("GET /api/holds/{root}/{pid}", s.limited(http.HandlerFunc(s.apiHold)))
-	mux.Handle("GET /api/holds/{root}/{pid}/receipt", s.limited(http.HandlerFunc(s.apiReceipt)))
-	mux.Handle("GET /api/tasks/{task}", s.limited(http.HandlerFunc(s.apiTask)))
-	mux.Handle("GET /api/sessions", s.limited(http.HandlerFunc(s.apiSessions)))
-	mux.Handle("GET /api/txs", s.limited(http.HandlerFunc(s.apiTx)))
+	mux.Handle("GET /api/grants/{id}", s.reads(http.HandlerFunc(s.apiGrant)))
+	mux.Handle("GET /api/holds/{root}/{pid}", s.reads(http.HandlerFunc(s.apiHold)))
+	mux.Handle("GET /api/holds/{root}/{pid}/receipt", s.reads(http.HandlerFunc(s.apiReceipt)))
+	mux.Handle("GET /api/tasks/{task}", s.reads(http.HandlerFunc(s.apiTask)))
+	mux.Handle("GET /api/sessions", s.reads(http.HandlerFunc(s.apiSessions)))
+	mux.Handle("GET /api/txs", s.reads(http.HandlerFunc(s.apiTx)))
 }
 
 func writeJSON(w http.ResponseWriter, status int, body []byte) {
