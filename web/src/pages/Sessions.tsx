@@ -2,7 +2,8 @@ import { ConnectGate } from '../components/ConnectGate'
 import { SessionCount, SessionList } from '../components/SessionList'
 import { Banner } from '../components/Tx'
 import { Box, Button, PageHeader, Skeleton } from '../components/ui'
-import type { Api, Grant } from '../lib/api'
+import type { Api, Grant, SessionInfo } from '../lib/api'
+import { behalfScoped } from '../lib/msgs'
 import { MAX_SESSIONS } from '../lib/bridge'
 import { grantStatus } from '../lib/grants'
 import { useLoad } from '../lib/useLoad'
@@ -21,6 +22,12 @@ export function Sessions() {
   )
 }
 
+// scopeNote says whether every key stays within Behalf realms.
+function scopeNote(ss: SessionInfo[], namespace: string): string {
+  const wide = ss.filter((s) => !behalfScoped(s.allowPaths, namespace)).length
+  return wide === 0 ? 'Behalf realms only' : `${wide} with wider scope`
+}
+
 // grantsByAgent maps each agent address to owner's active grants naming it.
 export async function grantsByAgent(api: Api, owner: string): Promise<Map<string, number[]>> {
   const { grants } = await api.grants(owner)
@@ -33,7 +40,7 @@ export async function grantsByAgent(api: Api, owner: string): Promise<Map<string
 }
 
 function SessionsBody() {
-  const { api, address } = useWallet()
+  const { api, address, cfg } = useWallet()
   const sess = useLoad(address, async () => (await api.sessions(address!)).sessions)
   // The grant names are a nicety: the list works without them.
   const grants = useLoad(address, () => grantsByAgent(api, address!).catch(() => undefined))
@@ -68,7 +75,7 @@ function SessionsBody() {
   const ss = sess.data
   return (
     <>
-      {header(`${ss.length} of ${MAX_SESSIONS} used · Behalf realms only`)}
+      {header(`${ss.length} of ${MAX_SESSIONS} used` + (cfg ? ' · ' + scopeNote(ss, cfg.namespace) : ''))}
       <div className="flex flex-col gap-6">
         <SessionCount count={ss.length} />
         <Box className="px-4">

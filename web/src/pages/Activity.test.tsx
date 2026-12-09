@@ -96,7 +96,7 @@ describe('Activity', () => {
 
     s.send(ev('20:0:0', 'HoldCaptured', { hold: '3/pay-1', grant: '3', owner: OWNER, amount: '1500000', payee: PAYEE, paymentId: 'pay-1' }, Math.floor(Date.now() / 1000)))
     const toast = (await screen.findByRole('button', { name: 'Dismiss' })).parentElement!
-    expect(within(toast).getByText(/^Paid 1.5 GNOT to g1/)).toBeInTheDocument()
+    expect(within(toast).getByText(/^Paid 1.50 GNOT to g1/)).toBeInTheDocument()
     expect(screen.getAllByText('just now').length).toBeGreaterThan(0)
   })
 
@@ -110,11 +110,11 @@ describe('Activity', () => {
     s.send(req('11:0:0', '3.later.2'))
     s.send(ev('12:0:0', 'ApprovalGranted', { task: '3.big.1', grant: '3', paymentId: 'big' }))
     s.ready()
-    const rows = await screen.findAllByText(/^Approval request · 2.5 GNOT/)
+    const rows = await screen.findAllByText(/^Approval request · 2.50 GNOT/)
     expect(rows).toHaveLength(2)
     expect(within(rows[0]!.closest('a')!).getByText('Waiting')).toBeInTheDocument()
     expect(within(rows[1]!.closest('a')!).getByText('Approved')).toBeInTheDocument()
-    expect(screen.getByText('Payment approved').nextSibling?.textContent).toMatch(/^2.5 GNOT to g1.* · Payment big$/)
+    expect(screen.getByText('Payment approved').nextSibling?.textContent).toMatch(/^2.50 GNOT to g1.* · Payment big$/)
   })
 
   it('lists a live request the bridge’s approvals list catches up with only later', async () => {
@@ -147,7 +147,8 @@ describe('Receipt', () => {
       '/api/holds/3/pay-1/receipt': { payment_id: '3/pay-1', reference: 'pay-1', status: 'captured', amount: 1_500_000, payee: PAYEE, grant: 5, iat: 1_800_000_000, psp_confirmation_id: '' },
     })
     at('/holds/3/pay-1')
-    expect(await screen.findByText(/^Paid to g1/)).toBeInTheDocument()
+    expect(await screen.findByText('1.50')).toBeInTheDocument()
+    expect(screen.getByText('Paid')).toBeInTheDocument()
     expect(screen.getByText('order-7')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Raw JSON' })).toHaveAttribute('href', '/api/holds/3/pay-1/receipt')
     expect(screen.getByRole('link', { name: 'View on gnoweb' })).toHaveAttribute('href', 'http://127.0.0.1:8888/r/' + OWNER + '/behalf/v0:hold/3/pay-1/receipt')

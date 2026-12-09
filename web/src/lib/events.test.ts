@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ago, countdown, deniedReason, describe as describeEvent, groupByGrant, txHex } from './activity'
+import { ago, deniedReason, describe as describeEvent, groupByGrant, txHex } from './activity'
+import { formatShort, inTime } from './grantForm'
 import type { StreamEvent } from './api'
 import { compareIds, openEventStream, type EventSourceCtor } from './events'
 
@@ -96,17 +97,17 @@ describe('activity words', () => {
     expect(deniedReason('budget_exceeded')).toBe('Blocked · over budget')
     expect(deniedReason('something_new')).toBe('Blocked · something new')
     const d = describeEvent(ev('1:0:0', 'Denied', { grant: '3', reason: 'payee_not_allowed', amount: '1000000', payee: OWNER, paymentId: 'inj-1' }), l)
-    expect(d).toMatchObject({ kind: 'blocked', tone: 'danger', title: 'Blocked · payee not allowed', detail: '1 GNOT to you · Payment inj-1', grant: '3' })
+    expect(d).toMatchObject({ kind: 'blocked', tone: 'danger', title: 'Blocked · payee not allowed', detail: '1.00 GNOT to you · Payment inj-1', grant: '3' })
   })
 
   it('describes payments, approvals and grants', () => {
     expect(describeEvent(ev('1:0:0', 'HoldCaptured', { hold: '3/p', grant: '3', amount: '1500000', payee: 'gno.land/r/x/agents/inference/v0' }), l)).toMatchObject({
-      title: 'Paid 1.5 GNOT to inference',
+      title: 'Paid 1.50 GNOT to inference',
       link: '/holds/3/p',
     })
     expect(describeEvent(ev('1:0:0', 'ApprovalRequested', { task: '3.big.1', grant: '5', amount: '2500000', payee: OWNER }), l)).toMatchObject({
       kind: 'ask',
-      title: 'Approval request · 2.5 GNOT to you',
+      title: 'Approval request · 2.50 GNOT to you',
       link: '/approvals/3.big.1',
       grant: '5',
     })
@@ -122,10 +123,11 @@ describe('activity words', () => {
   })
 
   it('counts down and formats times', () => {
-    expect(countdown(1000, 1000)).toBeNull()
-    expect(countdown(1045, 1000)).toBe('0:45 left')
-    expect(countdown(1000 + 272, 1000)).toBe('4:32 left')
-    expect(countdown(1000 + 7260, 1000)).toBe('2 h 1 min left')
+    expect(inTime(1000, 1000)).toBeNull()
+    expect(inTime(1045, 1000)).toBe('in 45 s')
+    expect(inTime(1000 + 272, 1000)).toBe('in 4 min')
+    expect(inTime(1000 + 7260, 1000)).toBe('in 2 h 1 min')
+    expect(formatShort(new Date(2026, 11, 9, 19, 7).getTime() / 1000)).toBe('Dec 9, 19:07')
     expect(ago(100, 105)).toBe('just now')
     expect(ago(100, 400)).toBe('5 min ago')
     expect(txHex('3q2+7w==')).toBe('deadbeef')

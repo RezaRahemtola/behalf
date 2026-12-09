@@ -29,7 +29,7 @@ export function Dialog({
     }
   }, [open])
   return (
-    <dialog ref={ref} className="modal" aria-labelledby={titleId} onClose={onClose} onCancel={onClose}>
+    <dialog ref={ref} className="modal" aria-labelledby={titleId} onClose={onClose}>
       {open && (
         <div className="p-5">
           <div className="mb-4 flex items-start justify-between gap-4">

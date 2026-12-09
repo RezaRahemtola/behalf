@@ -75,8 +75,39 @@ describe('Sessions', () => {
     expect(within(mine).getByText(/Stops grant #7\. Behalf demo agent becomes available\./)).toBeInTheDocument()
     fireEvent.click(within(mine).getByRole('button', { name: 'Revoke in Adena' }))
     await waitFor(() => expect(screen.queryByText('Behalf demo agent')).toBeNull())
-    expect(screen.getByText(/14 of 16 used/)).toBeInTheDocument()
+    expect(screen.getByText('14 of 16 used · Behalf realms only')).toBeInTheDocument()
+    expect(within(items[0]!).getByText('Behalf realms only')).toBeInTheDocument()
     const [tx] = DoContract.mock.calls[0] as unknown as [{ messages: unknown[] }]
     expect(tx.messages).toEqual([{ type: '/auth.m_revoke_session', value: { creator: OWNER, session_key: PK } }])
+  })
+
+  it('flags keys whose allow paths reach beyond the Behalf namespace', async () => {
+    const wide = [
+      { ...filler(1, false, 4000000000), allowPaths: [NS, 'vm/exec:gno.land/r/someone/else'] },
+      { ...filler(2, false, 4000000001), allowPaths: [] },
+      filler(3, false, 4000000002),
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (u: string) => {
+        const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status })
+        if (u === '/api/config') return json(config)
+        if (u === '/api/sessions?account=' + OWNER) return json({ account: OWNER, sessions: wide })
+        return json({ error: 'x' }, 500)
+      }),
+    )
+    window.adena = { AddEstablish: async () => ok('CONNECTION_SUCCESS'), GetAccount: async () => ok('GET_ACCOUNT', { address: OWNER }), On: () => {} } as unknown as AdenaApi
+    render(
+      <MemoryRouter initialEntries={['/sessions']}>
+        <App />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('3 of 16 used · 2 with wider scope')).toBeInTheDocument()
+    const [a, b, c] = screen.getAllByRole('listitem')
+    expect(within(a!).getByText('Wider scope')).toBeInTheDocument()
+    expect(within(a!).getByText(NS + ', vm/exec:gno.land/r/someone/else')).toBeInTheDocument()
+    expect(within(b!).getByText('any message')).toBeInTheDocument()
+    expect(within(c!).queryByText('Wider scope')).toBeNull()
+    expect(within(c!).getByText('Behalf realms only')).toBeInTheDocument()
   })
 })

@@ -1,3 +1,4 @@
+import { labelsFor } from '../lib/grantForm'
 import { Link } from 'react-router'
 import { useActivity } from '../activity'
 import { describe } from '../lib/activity'
@@ -13,7 +14,7 @@ export function Toasts() {
   return (
     <div className="pointer-events-none fixed right-4 bottom-4 z-30 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
       {toasts.map((t) => {
-        const d = describe(t.event, { me: address ?? '', agents: cfg?.agents })
+        const d = describe(t.event, labelsFor(address ?? '', cfg))
         return (
           <div
             key={t.key}

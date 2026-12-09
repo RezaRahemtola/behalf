@@ -93,14 +93,8 @@
   --text-2xl--line-height: 34px;
   --text-3xl: 32px;
   --text-3xl--line-height: 40px;
-  --text-4xl: 32px;
-  --text-4xl--line-height: 40px;
   --radius-sm: 4px;
   --radius-md: 6px;
-  --radius-lg: 6px;
-  --radius-xl: 6px;
-  --radius-2xl: 8px;
-  --radius-card: 6px;
 }
 
 @layer base {
@@ -179,7 +173,7 @@
     border-radius: 2px;
   }
 
-  /* table in a box (Mercury/GitHub): 58px rows, 20px gutters */
+  /* table in a box: 58px rows, 20px gutters */
   table.t {
     width: 100%;
     border-collapse: collapse;
@@ -230,6 +224,19 @@
     box-shadow: 0 12px 32px rgba(30, 34, 60, 0.14);
   }
   dialog.modal::backdrop {
+    background: rgba(26, 27, 31, 0.32);
+  }
+  dialog.drawer {
+    margin: 0;
+    padding: 0;
+    width: min(280px, 85vw);
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    border-right: 1px solid var(--line);
+    background: var(--side);
+  }
+  dialog.drawer::backdrop {
     background: rgba(26, 27, 31, 0.32);
   }
   .toast-in {

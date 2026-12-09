@@ -1,29 +1,29 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
-import { useLiveReload } from '../activity'
+import { useActivity, useLiveReload } from '../activity'
 import { Bar, periodLabel } from '../components/Bar'
 import { SessionList } from '../components/SessionList'
 import { Address } from '../components/Copy'
 import { Dialog } from '../components/Dialog'
 import { Avatar } from '../components/Avatar'
-import { Field, GnotInput, TextInput, inputClass, selectClass } from '../components/forms'
-import { CanonicalRules, Headline, RuleList } from '../components/RuleSummary'
+import { Payee, payeeTitle, Realm } from '../components/Payee'
+import { Field, GnotInput, PeriodInput, TextInput, inputClass } from '../components/forms'
+import { CanonicalRules, Headline } from '../components/RuleSummary'
 import { Banner, busy, SignButton, TxStatus, useTx, type TxState } from '../components/Tx'
-import { Box, Button, Count, Empty, PageHeader, SectionHead, Skeleton, Strip, StatusText, Tag } from '../components/ui'
+import { Box, Button, ButtonLink, Count, Empty, Icon, PageHeader, SectionHead, Skeleton, Strip, StatusText, Tag } from '../components/ui'
 import { shortAddress } from '../lib/address'
-import { grantOf } from '../lib/activity'
+import { deniedReason, grantOf } from '../lib/activity'
 import { ap2Errors, fromIssueJson } from '../lib/ap2'
-import type { Grant, HoldEntry, SessionInfo } from '../lib/api'
+import type { Approval, Grant, HoldEntry, SessionInfo, StreamEvent } from '../lib/api'
 import { cn } from '../lib/cn'
 import { checkDelegate, newDelegateForm, reusedSessionProblem, type DelegateField, type DelegateForm } from '../lib/delegateForm'
-import { formatDate, formatDateTime, parseStored, payeeLabel, type Labels } from '../lib/grantForm'
+import { formatDate, formatDateTime, parseStored, payeeLabel, ruleLines, type Labels, labelsFor, knownName, formatShort, formatTime, inTime } from '../lib/grantForm'
 import { countNodes, grantStatus, holdLabel, loadTree, otherGrantsOfAgent, statusLabel, type GrantNode } from '../lib/grants'
 import { sessionLimitGnot } from '../lib/sizing'
-import { addSession, bindAP2, delegate, reclaim, revoke, withdraw } from '../lib/owner'
+import { addSession, bindAP2, decide, delegate, reclaim, revoke, withdraw } from '../lib/owner'
 import { clearPending, loadPending, savePending } from '../lib/pending'
 import { bridgeError, bridgeKey, commitBridge, stale, type BridgeKey } from '../lib/bridge'
 import { parsePubKey } from '../lib/pubkey'
-import type { Period } from '../lib/rules'
 import { toGnot, toGnot2, toUgnot } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
 import { useNow } from '../lib/useNow'
@@ -69,6 +69,7 @@ export function GrantDetail() {
         Grants
       </Link>
       <span aria-hidden>›</span>
+      <span>#{id}</span>
     </div>
   )
   if (!valid || res.data === null) {
@@ -106,7 +107,7 @@ export function GrantDetail() {
       </>
     )
   }
-  const labels: Labels = { me: address ?? '', agents: cfg?.agents }
+  const labels: Labels = labelsFor(address ?? '', cfg)
   return (
     <>
       {back}
@@ -136,28 +137,46 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
   // A bridge agent's key is drawn per grant: once gone, no key can serve
   // this grant's agent address again.
   const pending = loadPending(String(g.id))
-  const bridgeBound = !!cfg?.bridgeAgents?.some((a) => a.address === g.agent)
+  const hosted = cfg?.bridgeAgents?.find((a) => a.address === g.agent)
+  const bridgeBound = !!hosted
   const bridgeKeyGone = !pending?.bridgeAgent && bridgeBound
   const status = grantStatus(g)
   const isOwner = address === g.owner
   const session = sessions.find((s) => s.address === g.agent && !s.expired)
   const expiredSession = sessions.find((s) => s.address === g.agent && s.expired)
   const isRoot = g.parent === 0
+  const { events } = useActivity()
+  const signed = events.find((e) => (e.type === 'GrantOpened' || e.type === 'GrantDelegated') && grantOf(e) === String(g.id))?.time
+  const gnoweb = (p: string) => (cfg?.gnoweb && p.startsWith('gno.land/') ? cfg.gnoweb + p.slice('gno.land'.length) : undefined)
+  const extra = rules ? ruleLines(rules, g.approver, labels).filter((l) => ['Pull payments', 'Sub-grants', 'Starts', 'Payments'].includes(l.label) || (l.label === 'Per payment' && rules.min > 0n)) : []
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         className="mb-0"
         title={
-          <span className="flex flex-wrap items-center gap-2.5">
+          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             Grant #{g.id}
+            {hosted && <span className="font-normal text-muted">{hosted.label}</span>}
             {status !== 'active' && <Tag tone={status === 'revoked' ? 'red' : 'neutral'}>{statusLabel[status]}</Tag>}
             {g.ap2Mandate && <Tag>AP2</Tag>}
           </span>
         }
         meta={
           <>
+            {signed && (
+              <>
+                <span>Signed {formatDate(signed)}</span>
+                <span>·</span>
+              </>
+            )}
             <span>{g.expires > 0 ? (status === 'expired' ? 'Ended ' : 'Ends ') + formatDate(g.expires) : 'No end date'}</span>
+            {cfg && (
+              <>
+                <span>·</span>
+                <Realm path={cfg.escrow} />
+              </>
+            )}
             {!isRoot && (
               <>
                 <span>·</span>
@@ -171,6 +190,7 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
             )}
           </>
         }
+        actions={<Actions data={data} isOwner={isOwner} session={session} sessionsReady={sessionsReady} reload={reload} />}
       />
 
       {address && !isOwner && (
@@ -178,6 +198,8 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
           Owner is {shortAddress(g.owner)}. Anyone can reclaim an expired hold.
         </Banner>
       )}
+
+      <Asks grant={g} labels={labels} agentLabel={hosted?.label} />
 
       {isOwner && sessionsReady && g.keyType === 'session' && !session && status === 'active' &&
         (bridgeKeyGone ? (
@@ -191,73 +213,94 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
         <FinishBind grant={g} agent={pending.bridgeAgent} onDone={reload} />
       )}
 
-      {isRoot ? (
-        <Strip
-          items={[
-            { label: 'Free', value: <Hero value={g.free} /> },
-            { label: 'Deposit', value: toGnot2(g.deposit) },
-            { label: 'Paid', value: toGnot2(g.paid) },
-            { label: 'Held', value: g.held > 0 ? toGnot2(g.held) : '0' },
-          ]}
-        />
-      ) : (
-        <p className="text-muted">
-          Funded by grant{' '}
-          <Link to={'/grants/' + g.root} className="link">
-            #{g.root}
-          </Link>{' '}
-          · {toGnot(g.free)} GNOT free
-        </p>
-      )}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-x-14 gap-y-5 lg:grid-cols-[auto_minmax(0,26rem)]">
+        {isRoot ? (
+          <Strip
+            items={[
+              { label: 'Free', value: <Hero value={g.free} /> },
+              { label: 'Deposit', value: toGnot2(g.deposit) },
+              { label: 'Paid', value: toGnot2(g.paid) },
+              { label: 'Held', value: g.held > 0 ? toGnot2(g.held) : '0' },
+            ]}
+          />
+        ) : (
+          <p className="text-muted">
+            Funded by grant{' '}
+            <Link to={'/grants/' + g.root} className="link">
+              #{g.root}
+            </Link>{' '}
+            · {toGnot(g.free)} GNOT free
+          </p>
+        )}
+        {rules && (
+          <div className="flex flex-col gap-3.5 lg:pt-1">
+            <Bar label="Budget" used={BigInt(g.spent)} limit={rules.budget} />
+            {rules.periodBudget > 0n && <Bar label={periodLabel[rules.period]} used={BigInt(g.periodSpent)} limit={rules.periodBudget} />}
+          </div>
+        )}
+      </div>
 
-      <Actions data={data} isOwner={isOwner} session={session} sessionsReady={sessionsReady} reload={reload} />
-
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
-        <div className="flex min-w-0 flex-col gap-8">
-          {rules && (
-            <section className="flex flex-col gap-3.5">
-              <Bar label="Budget" used={BigInt(g.spent)} limit={rules.budget} />
-              {rules.periodBudget > 0n && <Bar label={periodLabel[rules.period]} used={BigInt(g.periodSpent)} limit={rules.periodBudget} />}
+      <div className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">
+        <div className="flex min-w-0 flex-col gap-10">
+          <Payments grant={g} holds={data.holds} labels={labels} onChange={reload} />
+          {data.tree.children.length > 0 && (
+            <section>
+              <SectionHead title="Sub-grants" aside={countNodes(data.tree)} />
+              <Tree nodes={data.tree.children} />
             </section>
           )}
-
-          <Holds holds={data.holds} labels={labels} onChange={reload} />
-
-          <section>
-            <SectionHead title="Sub-grants" />
-            {data.tree.children.length === 0 ? (
-              <p className="text-muted">{rules && rules.subMax > 0n ? 'None' : 'None allowed (limit 0)'}</p>
-            ) : (
-              <Tree nodes={data.tree.children} />
-            )}
-          </section>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-8">
+        <div className="flex min-w-0 flex-col gap-10">
           <section>
-            <SectionHead title="Rules" />
-            {rules && <Headline rules={rules} approver={g.approver} labels={labels} className="mb-2" />}
-            {rules ? <RuleList rules={rules} approver={g.approver} labels={labels} className="border-t border-line pt-1" /> : <p className="text-muted">Can’t parse these rules.</p>}
-            <div className="mt-2">
-              <CanonicalRules rules={g.rules} />
-            </div>
+            <details className="group">
+              <summary className="mb-2.5 flex cursor-pointer list-none items-baseline gap-2 [&::-webkit-details-marker]:hidden">
+                <h2 className="text-lg font-semibold">Rules</h2>
+                <span className="link ml-auto text-sm">Raw rules</span>
+              </summary>
+              <code className="mb-3 block rounded-md bg-sunk px-3 py-2 font-mono text-[12.5px] break-all">{g.rules}</code>
+            </details>
+            {rules ? <Headline rules={rules} approver={g.approver} labels={labels} href={gnoweb} /> : <p className="text-muted">Can’t parse these rules.</p>}
+            <dl className="mt-4 grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 border-t border-line pt-1">
+              {extra.map((l) => (
+                <Row key={l.label} label={l.label}>
+                  {l.value}
+                </Row>
+              ))}
+              <Row label="AP2">{g.ap2Mandate ? 'Required' : 'Not required'}</Row>
+              {g.approver !== address && (
+                <Row label="Approver">
+                  <Address value={g.approver} />
+                </Row>
+              )}
+            </dl>
           </section>
 
           <section>
-            <SectionHead title="Agent" />
-            <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 border-t border-line pt-1">
-              <Row label="Address">
-                <Address value={g.agent} />
-              </Row>
-              <Row label="Key">{g.keyType === 'session' ? 'Session key' : 'Own account'}</Row>
-              <Row label="Approver">{g.approver === address ? 'You' : <Address value={g.approver} />}</Row>
-            </dl>
-            {g.keyType === 'session' &&
-              (sessionsReady ? (
-                <SessionList sessions={sessions.filter((s) => s.address === g.agent)} onChange={reload} canRevoke={isOwner} />
+            <SectionHead title={g.keyType === 'session' ? 'Session key' : 'Agent'} />
+            {g.keyType === 'session' ? (
+              sessionsReady ? (
+                sessions.some((s) => s.address === g.agent) ? (
+                  <SessionList sessions={sessions.filter((s) => s.address === g.agent)} onChange={reload} canRevoke={isOwner} detail />
+                ) : (
+                  <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 border-t border-line pt-1">
+                    <Row label="Agent">
+                      <Address value={g.agent} />
+                    </Row>
+                    <Row label="Key">None on your account</Row>
+                  </dl>
+                )
               ) : (
                 <p className="text-muted">Loading keys…</p>
-              ))}
+              )
+            ) : (
+              <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 border-t border-line pt-1">
+                <Row label="Agent">
+                  <Address value={g.agent} />
+                  <span className="block text-13 text-muted">Own account</span>
+                </Row>
+              </dl>
+            )}
           </section>
         </div>
       </div>
@@ -314,86 +357,206 @@ function Tree({ nodes }: { nodes: GrantNode[] }) {
   )
 }
 
+// Asks is the approval flash: payments of this grant waiting for the
+// connected approver, with Reject here and Review on the approvals page.
+function Asks({ grant, labels, agentLabel }: { grant: Grant; labels: Labels; agentLabel?: string }) {
+  const { approvals, reloadApprovals } = useActivity()
+  const now = useNow(1000)
+  const tx = useTx()
+  const [task, setTask] = useState('')
+  const rules = parseStored(grant.rules)
+  const asks = (approvals ?? []).filter((a) => a.grant === String(grant.id) && a.deadline > now)
+  if (asks.length === 0) return null
+  return (
+    <div className="flex flex-col gap-2">
+      {asks.map((a) => (
+        <div key={a.task} className="flex flex-col gap-3 rounded-md border border-warn-line bg-warn-fill px-4 py-3 md:flex-row md:items-center" data-ask={a.task}>
+          <span className="hidden text-warn md:flex">
+            <Icon name="clock" />
+          </span>
+          <p className="min-w-0 flex-1">
+            {agentLabel ?? 'The agent'} wants to pay <b className="font-semibold">{toGnot2(a.amount)} GNOT</b> to {payeeLabel(a.payee, labels)}.
+            {rules && rules.approveAbove > 0n && <> Over your {toGnot(rules.approveAbove)} GNOT approval threshold.</>}
+          </p>
+          <div className="flex items-center gap-2">
+            <span className="mr-2 text-sm whitespace-nowrap text-warn">Expires {formatTime(a.deadline)} · {inTime(a.deadline, now)}</span>
+            <SignButton
+              variant="secondary"
+              state={task === a.task ? tx.state : { phase: 'idle' }}
+              disabled={busy(tx.state)}
+              onClick={async () => {
+                setTask(a.task)
+                const s = await tx.run((c) => decide(c, a.task, false))
+                if (s.phase === 'ok') reloadApprovals()
+              }}
+            >
+              Reject
+            </SignButton>
+            <ButtonLink to={'/approvals/' + a.task}>Review</ButtonLink>
+          </div>
+        </div>
+      ))}
+      {task && <TxStatus state={tx.state} success="Rejected" />}
+    </div>
+  )
+}
+
 const holdTone = { held: 'amber', captured: 'green', voided: 'neutral', reclaimed: 'neutral' } as const
 
-function Holds({ holds, labels, onChange }: { holds: HoldEntry[]; labels: Labels; onChange: () => void }) {
+// Line is one row of the payments table: a hold, a payment waiting for
+// approval, or one the escrow blocked.
+interface Line {
+  key: string
+  payee: string
+  amount: string
+  paymentId: string
+  height: number
+  at?: number
+  hold?: HoldEntry
+  kind: 'hold' | 'approval' | 'blocked'
+  reason?: string
+}
+
+function lines(grant: Grant, holds: HoldEntry[], approvals: Approval[], events: StreamEvent[]): Line[] {
+  const id = String(grant.id)
+  const asked = new Set(approvals.filter((a) => a.grant === id).map((a) => a.paymentId))
+  const out: Line[] = holds.map((h) => ({
+    key: h.key, payee: h.payee, amount: h.amount, paymentId: h.paymentId, height: h.height, at: h.hold?.at,
+    hold: h, kind: !h.hold && asked.has(h.paymentId) ? 'approval' : 'hold',
+  }))
+  const seen = new Set(holds.map((h) => h.grant + '/' + h.paymentId))
+  for (const a of approvals) {
+    if (a.grant !== id || seen.has(a.grant + '/' + a.paymentId)) continue
+    out.push({ key: 'ask:' + a.task, payee: a.payee, amount: String(a.amount), paymentId: a.paymentId, height: a.height, kind: 'approval' })
+  }
+  for (const e of events) {
+    if (e.type !== 'Denied' || grantOf(e) !== id) continue
+    out.push({ key: 'denied:' + e.id, payee: e.attrs.payee ?? '', amount: e.attrs.amount ?? '0', paymentId: e.attrs.paymentId ?? '', height: e.height, at: e.time, kind: 'blocked', reason: e.attrs.reason })
+  }
+  return out.sort((x, y) => y.height - x.height)
+}
+
+function Payments({ grant, holds, labels, onChange }: { grant: Grant; holds: HoldEntry[]; labels: Labels; onChange: () => void }) {
+  const { approvals, events } = useActivity()
   const tx = useTx()
   const [key, setKey] = useState('')
   const now = useNow()
+  const rows = lines(grant, holds, approvals ?? [], events)
+  const allowed = parseStored(grant.rules)?.payees ?? []
+  const blocked = rows.filter((r) => r.kind === 'blocked').length
+  const reclaimButton = (r: Line) => (
+    <SignButton
+      variant="secondary"
+      state={key === r.key ? tx.state : { phase: 'idle' }}
+      disabled={busy(tx.state)}
+      onClick={async () => {
+        setKey(r.key)
+        const s = await tx.run((c) => reclaim(c, r.key))
+        if (s.phase === 'ok') onChange()
+      }}
+    >
+      Reclaim
+    </SignButton>
+  )
+  const view = (r: Line) => {
+    const state = r.hold?.hold?.state
+    const overdue = state === 'held' && r.hold!.hold!.deadline <= now
+    const tag = r.kind === 'approval' ? <Tag tone="amber">Needs approval</Tag> : r.kind === 'blocked' ? <Tag tone="red">Blocked</Tag> : null
+    const status =
+      r.kind === 'blocked' ? (
+        <span className="text-danger">{deniedReason(r.reason ?? '').replace(/^Blocked · /, '')}</span>
+      ) : r.kind === 'approval' ? (
+        'Waiting for you'
+      ) : state ? (
+        <>
+          <StatusText tone={holdTone[state]} className="text-13">
+            {holdLabel[state]}
+          </StatusText>
+          {state === 'held' && <> · {overdue ? 'Overdue' : 'until ' + formatShort(r.hold!.hold!.deadline)}</>}
+        </>
+      ) : (
+        'Removed'
+      )
+    return { overdue, tag, status }
+  }
   return (
     <section>
-      <SectionHead title="Payments" aside={holds.length > 0 ? holds.length : undefined} />
-      {holds.length === 0 ? (
+      <SectionHead title="Payments" aside={rows.length > 0 ? `${rows.length}${blocked > 0 ? ` · ${blocked} blocked` : ''}` : undefined} />
+      {rows.length === 0 ? (
         <p className="text-muted">No payments</p>
       ) : (
-        <Box className="relative overflow-x-auto">
-          <table className="t min-w-[32rem]">
-            <thead>
-              <tr>
-                <th>Payee</th>
-                <th>Payment id</th>
-                <th>Status</th>
-                <th>
-                  <span className="sr-only">Action</span>
-                </th>
-                <th className="amt">Amount, GNOT</th>
-              </tr>
-            </thead>
-            <tbody>
-              {holds.map((h) => {
-                const state = h.hold?.state
-                const overdue = state === 'held' && h.hold!.deadline <= now
-                const name = payeeLabel(h.payee, labels)
-                const bare = h.payee.startsWith('g1') && name !== 'you'
-                return (
-                  <tr key={h.key}>
-                    <td>
-                      <div className="flex items-center gap-2.5" title={h.payee}>
-                        <Avatar name={bare ? undefined : name} address={h.payee} />
-                        <span className="flex min-w-0 flex-col leading-5">
-                          <span className="font-medium">{bare ? 'Unknown address' : name}</span>
-                          <span className="max-w-[16rem] truncate text-13 text-muted">{bare ? name : h.payee.replace(/^gno\.land\//, '')}</span>
+        <>
+          <Box className="relative hidden overflow-x-auto md:block">
+            <table className="t">
+              <thead>
+                <tr>
+                  <th>Payee</th>
+                  <th>Payment</th>
+                  <th>Block</th>
+                  <th className="amt">GNOT</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const v = view(r)
+                  return (
+                    <tr key={r.key}>
+                      <td>
+                        <Payee p={r.payee} labels={labels} allowed={allowed} tag={v.tag} />
+                      </td>
+                      <td>
+                        <span className="flex flex-col leading-5">
+                          {r.hold && r.kind === 'hold' ? (
+                            <Link to={'/holds/' + r.hold.key} className="link max-w-[12rem] truncate" title={r.paymentId}>
+                              {r.paymentId}
+                            </Link>
+                          ) : (
+                            <span className="max-w-[12rem] truncate" title={r.paymentId}>
+                              {r.paymentId || '—'}
+                            </span>
+                          )}
+                          <span className="text-13 text-muted">
+                            {v.status}
+                            {r.at ? ' · ' + formatShort(r.at) : ''}
+                          </span>
                         </span>
-                      </div>
-                    </td>
-                    <td className="max-w-[10rem] truncate" title={h.paymentId}>
-                      <Link to={'/holds/' + h.key} className="link">
-                        {h.paymentId}
+                        {v.overdue && <div className="mt-1.5">{reclaimButton(r)}</div>}
+                      </td>
+                      <td className="text-muted">{r.height > 0 ? r.height : '—'}</td>
+                      <td className={cn('amt', r.kind === 'blocked' && 'font-normal text-muted line-through')}>{toGnot2(r.amount)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </Box>
+          <ul className="border-t border-line md:hidden">
+            {rows.map((r) => {
+              const v = view(r)
+              return (
+                <li key={r.key} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-line py-3">
+                  <span className="row-span-2">
+                    <Avatar name={knownName(r.payee, labels)} address={r.payee} />
+                  </span>
+                  <span className="truncate font-medium">{payeeTitle(r.payee, labels, allowed)}</span>
+                  <span className={cn('text-right font-medium', r.kind === 'blocked' && 'font-normal text-muted line-through')}>{toGnot2(r.amount)}</span>
+                  <span className="truncate text-13 text-muted">
+                    {r.hold && r.kind === 'hold' ? (
+                      <Link to={'/holds/' + r.hold.key} className="link">
+                        {r.paymentId}
                       </Link>
-                    </td>
-                    <td>
-                      {state ? (
-                        <span className="flex flex-col items-start leading-5">
-                          <StatusText tone={holdTone[state]}>{holdLabel[state]}</StatusText>
-                          {state === 'held' && <span className="text-13 text-muted">{overdue ? 'Overdue' : 'until ' + formatDateTime(h.hold!.deadline)}</span>}
-                        </span>
-                      ) : (
-                        <span className="text-13 text-muted">Removed</span>
-                      )}
-                    </td>
-                    <td className="text-right">
-                      {overdue && (
-                        <SignButton
-                          variant="secondary"
-                          state={key === h.key ? tx.state : { phase: 'idle' }}
-                          disabled={busy(tx.state)}
-                          onClick={async () => {
-                            setKey(h.key)
-                            const s = await tx.run((c) => reclaim(c, h.key))
-                            if (s.phase === 'ok') onChange()
-                          }}
-                        >
-                          Reclaim
-                        </SignButton>
-                      )}
-                    </td>
-                    <td className="amt">{toGnot2(h.amount)}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </Box>
+                    ) : (
+                      r.paymentId
+                    )}{' '}
+                    · {v.status}
+                  </span>
+                  <span className="text-right">{v.tag}</span>
+                  {v.overdue && <div className="col-span-3 col-start-2 mt-1.5">{reclaimButton(r)}</div>}
+                </li>
+              )
+            })}
+          </ul>
+        </>
       )}
       {key && (
         <div className="mt-3">
@@ -563,25 +726,61 @@ function Actions({
   const onOk = (s: TxState) => {
     if (s.phase === 'ok') setDirty(true)
   }
-  const item = (k: Open, title: ReactNode, hint: string, enabled: boolean, danger = false) => (
-    <Button variant={danger ? 'danger' : 'secondary'} disabled={!enabled} onClick={() => setOpen(k)} title={hint}>
-      {title}
-    </Button>
+  const [menu, setMenu] = useState(false)
+  const canWithdraw = isOwner && g.free > 0
+  const canDelegate = isOwner && active && !!rules && rules.subMax > 0n
+  const canAP2 = isOwner && active && g.ap2Mandate === ''
+  const canRevoke = isOwner && !g.revoked && sessionsReady
+  // Why an owner can't use a main action, shown under the buttons.
+  const why = isOwner
+    ? [
+        g.parent === 0 && !canWithdraw && 'Nothing free to withdraw',
+        !canDelegate && (active ? 'Sub-grant limit is 0' : 'Sub-grants need an active grant'),
+      ].filter(Boolean)
+    : []
+  const menuItem = (k: Open, title: string, hint: string, enabled: boolean, danger = false) => (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={!enabled}
+      onClick={() => {
+        setMenu(false)
+        setOpen(k)
+      }}
+      className="flex w-full cursor-pointer flex-col items-start rounded-sm px-3 py-2 text-left hover:bg-sunk disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      <span className={cn('text-sm font-medium', danger && 'text-danger')}>{title}</span>
+      <span className="text-13 text-muted">{hint}</span>
+    </button>
   )
   return (
-    <div className="flex flex-wrap gap-2">
-      {g.parent === 0 &&
-        item(
-          'withdraw',
-          <>
+    <div className="flex flex-col gap-1.5 md:items-end">
+      <div className="flex flex-wrap gap-2">
+        {g.parent === 0 && (
+          <Button variant="secondary" disabled={!canWithdraw} onClick={() => setOpen('withdraw')}>
             Withdraw <Count>{toGnot2(g.free)}</Count>
-          </>,
-          `${toGnot(g.free)} GNOT free`,
-          isOwner && g.free > 0,
+          </Button>
         )}
-      {item('delegate', 'Sub-grant', rules && rules.subMax > 0n ? `Up to ${toGnot(rules.subMax)} GNOT` : 'Limit is 0', isOwner && active && !!rules && rules.subMax > 0n)}
-      {item('ap2', 'Require AP2', g.ap2Mandate ? 'Already bound' : 'Every payment needs a mandate', isOwner && active && g.ap2Mandate === '')}
-      {item('revoke', 'Revoke', g.revoked ? 'Already revoked' : 'Ends the grant. Unspent funds stay withdrawable.', isOwner && !g.revoked && sessionsReady, true)}
+        <Button variant="secondary" disabled={!canDelegate} onClick={() => setOpen('delegate')}>
+          Sub-grant
+        </Button>
+        <div
+          className="relative"
+          onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setMenu(false)}
+          onKeyDown={(e) => e.key === 'Escape' && setMenu(false)}
+        >
+          <Button variant="secondary" aria-label="More actions" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} className="w-[34px] px-0">
+            <Icon name="more" />
+          </Button>
+          {menu && (
+            <div role="menu" className="absolute right-0 z-20 mt-1 w-64 rounded-md border border-border bg-surface p-1 shadow-[0_8px_24px_rgba(30,34,60,0.12)]">
+              {menuItem('ap2', 'Require AP2', g.ap2Mandate ? 'Already required' : 'Every payment needs a mandate', canAP2)}
+              {menuItem('revoke', 'Revoke', g.revoked ? 'Already revoked' : 'Ends the grant. Unspent funds stay withdrawable.', canRevoke, true)}
+            </div>
+          )}
+        </div>
+      </div>
+      {why.length > 0 && <p className="text-13 text-muted">{why.join(' · ')}</p>}
 
       <Dialog open={open === 'withdraw'} onClose={close} title="Withdraw">
         <WithdrawForm grant={g} onOk={onOk} />
@@ -759,7 +958,7 @@ function AP2Form({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
 function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
   const { address, cfg, api } = useWallet()
   const owner = address ?? ''
-  const labels: Labels = { me: owner, agents: cfg?.agents }
+  const labels: Labels = labelsFor(owner, cfg)
   const [f, setF] = useState<DelegateForm>(() => newDelegateForm(grant, sessionLimitGnot(cfg)))
   const [show, setShow] = useState(false)
   const [bridge, setBridge] = useState<BridgeKey | null>(null)
@@ -932,18 +1131,7 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
           {(p) => <GnotInput {...p} value={f.maxPerCall} onChange={(ev) => set('maxPerCall', ev.target.value)} />}
         </Field>
         <Field label="Period cap" error={e('periodBudget')}>
-          {(p) => (
-            <div className="flex gap-2">
-              <div className="min-w-0 flex-1">
-                <GnotInput {...p} value={f.periodBudget} onChange={(ev) => set('periodBudget', ev.target.value)} />
-              </div>
-              <select aria-label="Period" value={f.period} onChange={(ev) => set('period', ev.target.value as Period)} className={selectClass}>
-                <option value="hour">/ hour</option>
-                <option value="day">/ day</option>
-                <option value="week">/ week</option>
-              </select>
-            </div>
-          )}
+          {(p) => <PeriodInput {...p} value={f.periodBudget} onChange={(ev) => set('periodBudget', ev.target.value)} period={f.period} onPeriod={(v) => set('period', v)} />}
         </Field>
         <Field label="Approval threshold" error={e('approveAbove')}>
           {(p) => <GnotInput {...p} value={f.approveAbove} onChange={(ev) => set('approveAbove', ev.target.value)} />}

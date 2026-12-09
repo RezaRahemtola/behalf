@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { isAddress } from './address'
-import { createSession, mCall, revokeSession, signerOf, type Msg } from './msgs'
+import { behalfScoped, createSession, mCall, revokeSession, signerOf, type Msg } from './msgs'
 import { parsePubKey, pubKeyFromAny } from './pubkey'
 import keys from './testdata/pubkeys.json'
 
@@ -103,5 +103,20 @@ describe('msgs golden', () => {
     it('rejects a bad namespace', () => {
       expect(() => createSession(NS, agent.any, now + 60, ['vm/exec:gno.land/r/x'], '1ugnot', { namespace: 'x', nowSeconds: now })).toThrow('namespace')
     })
+  })
+})
+
+describe('behalfScoped', () => {
+  const ns = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5'
+  const root = 'vm/exec:gno.land/r/' + ns
+  it('accepts only paths under the namespace', () => {
+    expect(behalfScoped([root], ns)).toBe(true)
+    expect(behalfScoped([root, root + '/agents/inference'], ns)).toBe(true)
+    expect(behalfScoped([], ns)).toBe(false)
+    expect(behalfScoped(['*'], ns)).toBe(false)
+    expect(behalfScoped(['vm/exec'], ns)).toBe(false)
+    expect(behalfScoped([root + 'x'], ns)).toBe(false)
+    expect(behalfScoped([root + '/../other'], ns)).toBe(false)
+    expect(behalfScoped([root, 'bank/send'], ns)).toBe(false)
   })
 })

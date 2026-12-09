@@ -1,6 +1,6 @@
 import type { StreamEvent } from './api'
 import { payeeLabel, type Labels } from './grantForm'
-import { toGnot } from './units'
+import { toGnot2 } from './units'
 
 // Plain-words views of escrow events for the activity feed and toasts.
 
@@ -37,7 +37,7 @@ export function deniedReason(reason: string): string {
   return 'Blocked · ' + (DENIED[reason] ?? reason.replaceAll('_', ' '))
 }
 
-const gnot = (a: string | undefined) => (a && /^\d+$/.test(a) ? toGnot(a) + ' GNOT' : '')
+const gnot = (a: string | undefined) => (a && /^\d+$/.test(a) ? toGnot2(a) + ' GNOT' : '')
 
 export function grantOf(e: StreamEvent): string {
   return e.attrs.grant ?? e.attrs.id ?? ''
@@ -155,15 +155,6 @@ export function ago(unix: number, nowSeconds: number): string {
   if (d < 3600) return Math.floor(d / 60) + ' min ago'
   if (d < 86400) return Math.floor(d / 3600) + ' h ago'
   return Math.floor(d / 86400) + ' d ago'
-}
-
-// countdown is the time left until deadline, or null once it passed.
-export function countdown(deadline: number, nowSeconds: number): string | null {
-  const d = deadline - nowSeconds
-  if (d <= 0) return null
-  if (d < 3600) return `${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')} left`
-  const h = Math.floor(d / 3600)
-  return `${h} h ${Math.floor((d % 3600) / 60)} min left`
 }
 
 // txHex is a tx hash as hex (the indexer reports base64).

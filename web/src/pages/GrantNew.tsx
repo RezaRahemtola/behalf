@@ -2,17 +2,19 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Address } from '../components/Copy'
 import { ConnectGate } from '../components/ConnectGate'
-import { Field, GnotInput, TextInput, inputClass, selectClass } from '../components/forms'
+import { Field, GnotInput, PeriodInput, TextInput, inputClass } from '../components/forms'
 import { PayeePicker } from '../components/PayeePicker'
 import { CanonicalRules, Headline, RuleList } from '../components/RuleSummary'
 import { Banner, busy, SignButton, TxStatus, useTx } from '../components/Tx'
-import { Box, Button, ButtonLink, PageHeader, Spinner, Tag } from '../components/ui'
+import { Avatar } from '../components/Avatar'
+import { Box, Button, ButtonLink, buttonClass, Icon, PageHeader, Spinner, Tag } from '../components/ui'
 import { WalletError } from '../lib/adena'
 import type { GasKey } from '../lib/api'
 import { cn } from '../lib/cn'
 import {
   checkGrant,
   formatDate,
+  labelsFor,
   newGrantForm,
   STEP_FIELDS,
   type AgentKind,
@@ -20,7 +22,6 @@ import {
   type Field as FieldName,
   type GrantForm,
   type Labels,
-  payeeLabel,
 } from '../lib/grantForm'
 import { shortAddress } from '../lib/address'
 import { findNewGrant, grantIds } from '../lib/grants'
@@ -29,13 +30,15 @@ import type { BridgeAgent } from '../lib/api'
 import { addSession, openGrant } from '../lib/owner'
 import { DEFAULT_PAYMENTS, sessionLimitGnot, storagePerPayment } from '../lib/sizing'
 import { clearPending, savePending } from '../lib/pending'
-import type { Period } from '../lib/rules'
-import { toGnot } from '../lib/units'
+import { toGnot, toGnot2 } from '../lib/units'
 import { useWallet } from '../wallet'
 
 const STEPS = ['Agent', 'Limits', 'Review'] as const
+const STEP_TITLES = ['Choose the agent', 'Set limits', 'Review'] as const
 
 export function GrantNew() {
+  const { address } = useWallet()
+  if (address) return <Wizard />
   return (
     <>
       <PageHeader title="New grant" />
@@ -48,7 +51,7 @@ export function GrantNew() {
 
 function Stepper({ step }: { step: number }) {
   return (
-    <ol className="-mt-4 mb-6 flex items-center gap-1.5 text-sm text-muted" aria-label="Steps">
+    <ol className="flex items-center gap-1.5 text-sm text-muted" aria-label="Steps">
       {STEPS.map((s, i) => (
         <li key={s} className="flex items-center gap-1.5" aria-current={i === step ? 'step' : undefined}>
           <span className={cn(i === step && 'font-medium text-fg', i < step && 'text-accent')}>{s}</span>
@@ -94,7 +97,7 @@ function Wizard() {
     setStep(0)
   }
   const checked = useMemo(() => checkGrant(form, me, undefined, key, bridgeTtl), [form, me, key, bridgeTtl])
-  const labels: Labels = { me, agents: cfg?.agents }
+  const labels: Labels = labelsFor(me, cfg)
 
   const set = <K extends keyof GrantForm>(k: K, v: GrantForm[K]) =>
     setForm((f) => {
@@ -145,73 +148,93 @@ function Wizard() {
     window.scrollTo?.({ top: 0 })
   }
 
-  return (
-    <div>
-      <Stepper step={step} />
+  const head = (
+    <>
+      <h1 className="text-2xl font-medium">{STEP_TITLES[step]}</h1>
       {switched && (
-        <div className="mb-6">
-          <Banner tone="warn" title={`Adena switched to ${shortAddress(address!)}`}>
-            <p>Switch back to {shortAddress(owner)}, or start over.</p>
-            <Button variant="secondary" className="mt-2" onClick={startOver}>
-              Start over as {shortAddress(address!)}
-            </Button>
-          </Banner>
-        </div>
-      )}
-      {step === 0 && <AgentStep form={form} set={set} err={err} checked={checked} owner={owner} />}
-      {step === 1 && (
-        <LimitsStep
-          form={form}
-          set={set}
-          err={err}
-          checked={checked}
-          labels={labels}
-          me={me}
-          depositLinked={depositLinked}
-          setDepositLinked={setDepositLinked}
-        />
-      )}
-      {step === 2 && (
-        <ReviewStep
-          checked={checked}
-          labels={labels}
-          owner={owner}
-          switched={switched}
-          bridge={key}
-          onRedraw={drawKey}
-          onSent={() => (sentRef.current = true)}
-          onBack={() => setStep(1)}
-        />
+        <Banner tone="warn" title={`Adena switched to ${shortAddress(address!)}`}>
+          <p>Switch back to {shortAddress(owner)}, or start over.</p>
+          <Button variant="secondary" className="mt-2" onClick={startOver}>
+            Start over as {shortAddress(address!)}
+          </Button>
+        </Banner>
       )}
       {bridgeErr && step >= 1 && (
-        <div className="mt-6">
-          <Banner tone="danger" title="Hosted agent unavailable">
-            {bridgeErr}
-          </Banner>
-        </div>
+        <Banner tone="danger" title="Hosted agent unavailable">
+          {bridgeErr}
+        </Banner>
       )}
-      {step < 2 && (
-        <div className="mt-8 flex items-center justify-between gap-3">
-          {step > 0 ? (
-            <Button variant="secondary" onClick={() => setStep(step - 1)}>
-              Back
-            </Button>
-          ) : (
-            <span />
-          )}
-          <div className="flex items-center gap-3">
-            {shown[step] && stepErrors(step).length > 0 && (
-              <span className="text-sm text-danger" role="alert">
-                Fix the highlighted fields.
-              </span>
-            )}
-            <Button onClick={() => void next()} disabled={switched || bridgeBusy}>
-              {bridgeBusy && <Spinner />}
-              {step === 0 ? 'Next' : 'Review'}
-            </Button>
-          </div>
-        </div>
+    </>
+  )
+  const nav = (
+    <div className="flex flex-col gap-2">
+      {shown[step] && stepErrors(step).length > 0 && (
+        <span className="text-sm text-danger" role="alert">
+          Fix the highlighted fields.
+        </span>
       )}
+      <div className="flex gap-2">
+        {step > 0 && (
+          <Button variant="secondary" size="lg" onClick={() => setStep(step - 1)}>
+            Back
+          </Button>
+        )}
+        <Button size="lg" className="flex-1" onClick={() => void next()} disabled={switched || bridgeBusy}>
+          {bridgeBusy && <Spinner />}
+          {step === 0 ? 'Next' : 'Review'}
+        </Button>
+      </div>
+    </div>
+  )
+  const hosted = key ? key.label : form.agentKind === 'bridge' ? cfg?.bridgeAgents?.find((a) => a.name === form.bridgeAgent)?.label : undefined
+  const agentAddr = checked.agent?.address
+
+  return (
+    <div className="fixed inset-0 z-40 overflow-y-auto bg-bg">
+      <div className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-bg px-3 py-2 md:px-6">
+        <Link to="/grants" aria-label="Close" className={buttonClass('quiet', 'md', 'w-[34px] px-0')}>
+          <Icon name="close" />
+        </Link>
+        <span className="font-semibold">New grant</span>
+        <Stepper step={step} />
+        {(hosted || agentAddr) && (
+          <span className="ml-auto hidden items-center gap-2 text-sm sm:flex">
+            <Avatar name={hosted} address={agentAddr} size={20} />
+            {hosted && <span className="font-medium">{hosted}</span>}
+            {agentAddr && <span className="text-muted">{shortAddress(agentAddr)}</span>}
+          </span>
+        )}
+      </div>
+      <div className="mx-auto grid w-full max-w-[1144px] grid-cols-[minmax(0,1fr)] gap-10 px-4 pt-6 pb-20 md:px-10 md:pt-8 lg:grid-cols-[minmax(0,740px)_300px] lg:justify-center lg:gap-16">
+        {step === 0 && <AgentStep form={form} set={set} err={err} checked={checked} owner={owner} head={head} nav={nav} />}
+        {step === 1 && (
+          <LimitsStep
+            form={form}
+            set={set}
+            err={err}
+            checked={checked}
+            labels={labels}
+            me={me}
+            depositLinked={depositLinked}
+            setDepositLinked={setDepositLinked}
+            head={head}
+            nav={nav}
+          />
+        )}
+        {step === 2 && (
+          <ReviewStep
+            checked={checked}
+            labels={labels}
+            owner={owner}
+            switched={switched}
+            bridge={key}
+            onRedraw={drawKey}
+            onSent={() => (sentRef.current = true)}
+            onBack={() => setStep(1)}
+            head={head}
+          />
+        )}
+      </div>
     </div>
   )
 }
@@ -251,13 +274,31 @@ function Choice({
   )
 }
 
-function AgentStep({ form, set, err, checked, owner }: { form: GrantForm; set: Setter; err: ErrFn; checked: CheckedGrant; owner: string }) {
+function AgentStep({
+  form,
+  set,
+  err,
+  checked,
+  owner,
+  head,
+  nav,
+}: {
+  form: GrantForm
+  set: Setter
+  err: ErrFn
+  checked: CheckedGrant
+  owner: string
+  head: ReactNode
+  nav: ReactNode
+}) {
   const { cfg } = useWallet()
   const bridgeAgents = cfg?.bridgeAgents ?? []
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <fieldset className="flex flex-col">
-        <legend className="mb-1 text-lg font-semibold">Agent</legend>
+    <>
+    <div className="flex min-w-0 flex-col gap-6">
+      {head}
+      <fieldset className="flex flex-col border-t border-line">
+        <legend className="sr-only">Agent</legend>
         <Choice
           value="bridge"
           current={form.agentKind}
@@ -279,7 +320,7 @@ function AgentStep({ form, set, err, checked, owner }: { form: GrantForm; set: S
         </Choice>
       </fieldset>
 
-      <Box className="flex flex-col gap-4 self-start p-4">
+      <div className="flex max-w-[480px] flex-col gap-4">
         {form.agentKind === 'session' && (
           <>
             <div data-field="agentKey">
@@ -352,8 +393,11 @@ function AgentStep({ form, set, err, checked, owner }: { form: GrantForm; set: S
             {err('agent') && <p className="text-13 text-danger">{err('agent')}</p>}
           </fieldset>
         )}
-      </Box>
+      </div>
+      <div className="max-w-[480px]">{nav}</div>
     </div>
+    <aside />
+    </>
   )
 }
 
@@ -366,10 +410,10 @@ function bridgeStatus(a: BridgeAgent, owner: string): string {
 
 function Section({ title, children, hint }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <section className="grid grid-cols-[minmax(0,1fr)] gap-3 border-b border-line pb-6 last:border-0 last:pb-0 md:grid-cols-[180px_minmax(0,1fr)] md:gap-8">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-line py-7 md:grid-cols-[200px_minmax(0,480px)] md:gap-10">
       <div>
-        <h3 className="text-lg font-semibold">{title}</h3>
-        {hint && <p className="mt-0.5 text-sm text-muted">{hint}</p>}
+        <h2 className="text-lg font-semibold">{title}</h2>
+        {hint && <p className="mt-1 text-sm text-muted">{hint}</p>}
       </div>
       <div className="flex min-w-0 flex-col gap-4">{children}</div>
     </section>
@@ -385,6 +429,8 @@ function LimitsStep({
   me,
   depositLinked,
   setDepositLinked,
+  head,
+  nav,
 }: {
   form: GrantForm
   set: Setter
@@ -394,16 +440,19 @@ function LimitsStep({
   me: string
   depositLinked: boolean
   setDepositLinked: (v: boolean) => void
+  head: ReactNode
+  nav: ReactNode
 }) {
   const { cfg } = useWallet()
   const agents = cfg?.agents ?? []
   const bridgeTtl = cfg?.bridgeAgents?.find((a) => a.name === form.bridgeAgent)?.maxTtlSeconds
   const [otherApprover, setOtherApprover] = useState(form.approver !== '')
-  const realmPayees = form.payees.filter((p) => p.startsWith('gno.land/r/'))
+  const gas = (form.agentKind === 'account' ? ['OpenGrant'] : ['OpenGrant', 'CreateSession']).reduce((s, k) => s + BigInt(cfg?.gas[k as GasKey]?.fee ?? 0), 0n)
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <div className="flex flex-col gap-6">
+    <>
+      <div className="flex min-w-0 flex-col">
+        <div className="mb-6 flex flex-col gap-4">{head}</div>
         <Section title="Budget" hint="Locked in escrow. Withdraw what’s unspent any time.">
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2">
             <div data-field="budget">
@@ -433,21 +482,7 @@ function LimitsStep({
             <div data-field="periodBudget">
               <Field label="Per period" error={err('periodBudget')}>
                 {(p) => (
-                  <div className="flex gap-2">
-                    <div className="min-w-0 flex-1">
-                      <GnotInput {...p} placeholder="No cap" value={form.periodBudget} onChange={(e) => set('periodBudget', e.target.value)} />
-                    </div>
-                    <select
-                      aria-label="Period"
-                      value={form.period}
-                      onChange={(e) => set('period', e.target.value as Period)}
-                      className={selectClass}
-                    >
-                      <option value="hour">/ hour</option>
-                      <option value="day">/ day</option>
-                      <option value="week">/ week</option>
-                    </select>
-                  </div>
+                  <PeriodInput {...p} placeholder="No cap" value={form.periodBudget} onChange={(e) => set('periodBudget', e.target.value)} period={form.period} onPeriod={(v) => set('period', v)} />
                 )}
               </Field>
             </div>
@@ -470,10 +505,17 @@ function LimitsStep({
                   onChange={(v) => set('payees', v)}
                   agents={agents}
                   error={err('payees')}
+                  charge={form.charge}
+                  onCharge={(v) => set('charge', v)}
                 />
               )}
             </Field>
           </div>
+          {err('charge') && (
+            <p className="text-13 text-danger" data-field="charge">
+              {err('charge')}
+            </p>
+          )}
         </Section>
 
         <Section title="Approval" hint="Above this, payments wait for the approver.">
@@ -540,9 +582,12 @@ function LimitsStep({
           </div>
         </Section>
 
-        <details className="rounded-md border border-border">
-          <summary className="cursor-pointer px-4 py-3 text-sm font-medium select-none">Advanced</summary>
-          <div className="grid gap-4 border-t border-line p-4 sm:grid-cols-2">
+        <details className="group border-t border-line py-6">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 font-medium select-none [&::-webkit-details-marker]:hidden">
+            <Icon name="chevron" className="size-3.5 text-muted transition-transform group-open:rotate-90" />
+            Advanced
+          </summary>
+          <div className="mt-5 grid max-w-[480px] gap-4 sm:grid-cols-2 md:ml-[240px]">
             <div data-field="min">
               <Field label="Min per payment" error={err('min')}>
                 {(p) => <GnotInput {...p} value={form.min} onChange={(e) => set('min', e.target.value)} />}
@@ -558,35 +603,24 @@ function LimitsStep({
                 {(p) => <TextInput {...p} type="date" value={form.notBefore} onChange={(e) => set('notBefore', e.target.value)} />}
               </Field>
             </div>
-            <fieldset className="flex flex-col gap-1.5" data-field="charge">
-              <legend className="mb-1.5 text-sm font-medium">Pull payments</legend>
-              {realmPayees.length === 0 ? (
-                <p className="text-13 text-muted">Add a realm payee first. It can then charge the grant directly.</p>
-              ) : (
-                realmPayees.map((p) => (
-                  <label key={p} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={form.charge.includes(p)}
-                      onChange={(e) => set('charge', e.target.checked ? [...form.charge, p] : form.charge.filter((c) => c !== p))}
-                    />
-                    {payeeLabel(p, labels)}
-                  </label>
-                ))
-              )}
-              {err('charge') && <p className="text-13 text-danger">{err('charge')}</p>}
-            </fieldset>
           </div>
         </details>
       </div>
 
-      <aside className="lg:sticky lg:top-6 lg:self-start">
-        <Box className="flex flex-col gap-3 p-4">
-          <h3 className="text-lg font-semibold">Summary</h3>
+      <aside className="lg:sticky lg:top-[88px] lg:self-start lg:pt-[58px]">
+        <div className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold">Summary</h2>
           {checked.rules ? (
             <>
               <Headline rules={checked.rules} approver={checked.approver} labels={labels} />
-              <RuleList rules={checked.rules} approver={checked.approver} labels={labels} className="border-t border-line pt-1 text-sm" />
+              <dl className="grid grid-cols-[1fr_auto] border-t border-line pt-1">
+                <dt className="py-[7px] text-muted">Deposit</dt>
+                <dd className="py-[7px] text-right">{toGnot2(checked.deposit)}</dd>
+                <dt className="py-[7px] text-muted">Gas</dt>
+                <dd className="py-[7px] text-right">≈ {toGnot2(gas)}</dd>
+                <dt className="border-t border-line py-[9px] text-lg font-semibold">Total</dt>
+                <dd className="border-t border-line py-[9px] text-right text-lg font-semibold">{toGnot2(checked.deposit + gas)} GNOT</dd>
+              </dl>
             </>
           ) : form.payees.length === 0 ? (
             <p className="text-sm text-muted" aria-live="polite">
@@ -599,9 +633,10 @@ function LimitsStep({
               ))}
             </ul>
           )}
-        </Box>
+          <div className="mt-3">{nav}</div>
+        </div>
       </aside>
-    </div>
+    </>
   )
 }
 
@@ -619,6 +654,7 @@ function ReviewStep({
   onRedraw,
   onSent,
   onBack,
+  head,
 }: {
   checked: CheckedGrant
   labels: Labels
@@ -628,6 +664,7 @@ function ReviewStep({
   onRedraw: () => Promise<boolean>
   onSent: () => void
   onBack: () => void
+  head: ReactNode
 }) {
   const { cfg, api } = useWallet()
   const tx = useTx(owner)
@@ -731,8 +768,9 @@ function ReviewStep({
   const needsSecond = landed && isSession && mode === 'split' && !bridge?.reuse
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <div className="flex flex-col gap-6">
+    <>
+      <div className="flex min-w-0 flex-col gap-6">
+        {head}
         <Headline rules={rules} approver={checked.approver} labels={labels} className="text-xl font-medium" />
         <RuleList rules={rules} approver={checked.approver} labels={labels} className="border-t border-line pt-1" />
         <dl className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
@@ -764,20 +802,20 @@ function ReviewStep({
         <CanonicalRules rules={checked.stored} />
       </div>
 
-      <aside className="flex flex-col gap-4 lg:sticky lg:top-20 lg:self-start">
+      <aside className="flex flex-col gap-4 lg:sticky lg:top-[88px] lg:self-start lg:pt-[58px]">
         <Box className="flex flex-col gap-3 p-4">
           <dl className="flex flex-col gap-2">
             <div className="flex justify-between">
               <dt className="text-muted">Deposit</dt>
-              <dd>{toGnot(checked.deposit)} GNOT</dd>
+              <dd>{toGnot2(checked.deposit)} GNOT</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-muted">Gas</dt>
-              <dd>{toGnot(fee)} GNOT</dd>
+              <dd>{toGnot2(fee)} GNOT</dd>
             </div>
             <div className="flex justify-between border-t border-line pt-2 text-lg font-semibold">
               <dt>Total</dt>
-              <dd>{toGnot(checked.deposit + fee)} GNOT</dd>
+              <dd>{toGnot2(checked.deposit + fee)} GNOT</dd>
             </div>
           </dl>
           {!sent && (
@@ -845,7 +883,7 @@ function ReviewStep({
         )}
         {landed && <Opened id={landed} expected={checked.stored} owner={owner} />}
       </aside>
-    </div>
+    </>
   )
 }
 

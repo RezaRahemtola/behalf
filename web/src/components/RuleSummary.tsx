@@ -1,4 +1,5 @@
-import { headline, ruleLines, type Labels } from '../lib/grantForm'
+import type { ReactNode } from 'react'
+import { headline, payeeLabel, ruleLines, type Labels } from '../lib/grantForm'
 import type { Rules } from '../lib/rules'
 import { cn } from '../lib/cn'
 
@@ -15,8 +16,38 @@ export function RuleList({ rules, approver, labels, className }: { rules: Rules;
   )
 }
 
-export function Headline({ rules, approver, labels, className }: { rules: Rules; approver: string; labels: Labels; className?: string }) {
-  return <p className={cn('text-balance', className)}>{headline(rules, approver, labels)}</p>
+// Headline is the rule sentence; with href, payee names that have one are links.
+export function Headline({
+  rules,
+  approver,
+  labels,
+  className,
+  href,
+}: {
+  rules: Rules
+  approver: string
+  labels: Labels
+  className?: string
+  href?: (payee: string) => string | undefined
+}) {
+  let parts: ReactNode[] = [headline(rules, approver, labels)]
+  for (const p of href ? rules.payees : []) {
+    const url = href!(p)
+    const name = payeeLabel(p, labels)
+    if (!url) continue
+    parts = parts.flatMap((x, i) => {
+      if (typeof x !== 'string' || !x.includes(name)) return [x]
+      const [before, ...rest] = x.split(name)
+      return [
+        before,
+        <a key={p + i} href={url} className="link" target="_blank" rel="noopener noreferrer">
+          {name}
+        </a>,
+        rest.join(name),
+      ]
+    })
+  }
+  return <p className={cn('text-pretty', className)}>{parts}</p>
 }
 
 export function CanonicalRules({ rules, label = 'Raw rules' }: { rules: string; label?: string }) {

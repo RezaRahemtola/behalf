@@ -46,7 +46,7 @@ export function Count({ children }: { children: ReactNode }) {
   return <span className="inline-flex h-5 items-center rounded-full bg-fill-2 px-1.5 text-[12.5px] font-medium">{children}</span>
 }
 
-// Box is the bordered list container (GitHub Actions); tables and lists sit
+// Box is the bordered list container; tables and lists sit
 // in it edge to edge.
 export function Box({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn('rounded-md border border-border bg-surface', className)} {...props} />
@@ -93,7 +93,7 @@ const textTones: Record<Tone, string> = {
   brand: 'text-accent',
 }
 
-// StatusText is a status as a coloured word (Safe: Waiting, Blocked, Success).
+// StatusText is a status as a coloured word (Waiting, Blocked, Success).
 export function StatusText({ tone = 'neutral', className, children }: { tone?: Tone; className?: string; children: ReactNode }) {
   return (
     <span role="status" className={cn('text-sm font-medium whitespace-nowrap', textTones[tone], className)}>
@@ -104,9 +104,9 @@ export function StatusText({ tone = 'neutral', className, children }: { tone?: T
 
 export function PageHeader({ title, meta, actions, className }: { title: ReactNode; meta?: ReactNode; actions?: ReactNode; className?: string }) {
   return (
-    <header className={cn('mb-6 flex flex-wrap items-start gap-x-4 gap-y-3', className)}>
+    <header className={cn('flex flex-wrap items-start gap-x-4 gap-y-3', className ?? 'mb-6')}>
       <div className="min-w-0">
-        <h1 className="text-2xl font-medium max-xl:sr-only">{title}</h1>
+        <h1 className="text-2xl font-medium">{title}</h1>
         {meta && <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-sm text-muted">{meta}</div>}
       </div>
       {actions && <div className="flex flex-wrap gap-2 md:ml-auto">{actions}</div>}
@@ -232,6 +232,32 @@ const icons = {
       <path d="M12 7.5V12l3 2" />
     </>
   ),
-  ext: <path d="M14 5h5v5M19 5l-8 8M17 14v5H5V7h5" />,
-  back: <path d="M15 6l-6 6 6 6" />,
+  user: (
+    <>
+      <circle cx="12" cy="8.5" r="3.5" />
+      <path d="M5 19.5c1.3-3.3 3.9-5 7-5s5.7 1.7 7 5" />
+    </>
+  ),
+  ok: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M8.5 12.5l2.3 2.3 4.7-5" />
+    </>
+  ),
+  blocked: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M6 6l12 12" />
+    </>
+  ),
+  web: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.5c2.8 3 2.8 14 0 17M12 3.5c-2.8 3-2.8 14 0 17" />
+    </>
+  ),
+  send: <path d="M5 12h14M13 6l6 6-6 6" />,
+  chevron: <path d="M9 6l6 6-6 6" />,
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="2.6" />,
+  x: <path d="M7 7l10 10M17 7L7 17" />,
 }

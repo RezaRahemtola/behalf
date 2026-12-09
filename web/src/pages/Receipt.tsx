@@ -1,14 +1,14 @@
 import { Link, useParams } from 'react-router'
 import { useActivity, useLiveReload } from '../activity'
-import { Address } from '../components/Copy'
 import { EventIcon } from '../components/EventIcon'
 import { Banner } from '../components/Tx'
 import { Box, Button, PageHeader, Skeleton, StatusText } from '../components/ui'
 import { ago, describe, txHex } from '../lib/activity'
 import type { Hold, StreamEvent } from '../lib/api'
-import { formatDateTime, payeeLabel, type Labels } from '../lib/grantForm'
+import { formatDateTime, formatShort, type Labels, labelsFor } from '../lib/grantForm'
 import { holdLabel } from '../lib/grants'
-import { toGnot } from '../lib/units'
+import { toGnot2 } from '../lib/units'
+import { Payee } from '../components/Payee'
 import { useLoad } from '../lib/useLoad'
 import { useNow } from '../lib/useNow'
 import { useWallet } from '../wallet'
@@ -16,12 +16,12 @@ import { useWallet } from '../wallet'
 const TOKEN = /^[A-Za-z0-9_.:-]{1,64}$/
 const stateTone = { held: 'amber', captured: 'green', voided: 'neutral', reclaimed: 'neutral' } as const
 
-function stateWords(state: Hold['state'], hold: Hold | null, payee: string): string {
+function stateWords(state: Hold['state'], hold: Hold | null): string {
   switch (state) {
     case 'held':
-      return hold ? `Held until ${formatDateTime(hold.deadline)}.` : 'Held.'
+      return hold ? `Held until ${formatShort(hold.deadline)}.` : 'Held.'
     case 'captured':
-      return `Paid to ${payee}.`
+      return ''
     case 'voided':
       return 'Voided by the payee. Back in the grant.'
     case 'reclaimed':
@@ -35,10 +35,10 @@ export function Receipt() {
   const valid = /^[1-9]\d{0,19}$/.test(root) && TOKEN.test(pid)
   const key = root + '/' + pid
   return (
-    <>
-      <PageHeader title="Payment" />
+    <div className="max-w-[40rem]">
+      <PageHeader title="Payment" meta={valid ? pid : undefined} />
       {valid ? <ReceiptBody hold={key} /> : <Banner tone="danger" title="Invalid payment id" />}
-    </>
+    </div>
   )
 }
 
@@ -51,7 +51,7 @@ function ReceiptBody({ hold: key }: { hold: string }) {
     return { hold, receipt }
   })
   useLiveReload((e) => e.attrs.hold === key, res.reload)
-  const labels: Labels = { me: address ?? '', agents: cfg?.agents }
+  const labels: Labels = labelsFor(address ?? '', cfg)
   const trail = events.filter((e) => e.attrs.hold === key).reverse()
   const [root, pid] = key.split('/') as [string, string]
   const gnoweb = cfg ? cfg.gnoweb + '/r/' + cfg.escrow.replace(/^gno\.land\/r\//, '') + ':hold/' + key + '/receipt' : ''
@@ -97,7 +97,6 @@ function ReceiptBody({ hold: key }: { hold: string }) {
       <Box className="flex flex-col gap-4 p-4">
         <div>
           <p className="font-medium">{trail.length > 0 ? 'Removed from chain state' : 'No record'}</p>
-          <p className="text-13 text-muted">{key}</p>
         </div>
         <p className="text-muted">
           {trail.length > 0 ? 'Settled and removed after the retention period. History:' : 'Removed after settlement, or never existed.'}
@@ -114,24 +113,16 @@ function ReceiptBody({ hold: key }: { hold: string }) {
   return (
     <Box className="flex flex-col gap-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-13 text-muted">{key}</p>
-          <p className="mt-1 text-3xl font-medium tracking-[-0.015em]">
-            {toGnot(amount)}
+        <div className="flex min-w-0 flex-col gap-3">
+          <p className="text-3xl font-medium tracking-[-0.015em]">
+            {toGnot2(amount)}
             <span className="ml-1 text-xl font-normal">GNOT</span>
           </p>
-          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-muted">
-            to{' '}
-            {payee.startsWith('g1') && payeeLabel(payee, labels) !== 'you' ? (
-              <Address value={payee} className="text-fg" />
-            ) : (
-              <span className="font-medium text-fg">{payeeLabel(payee, labels)}</span>
-            )}
-          </p>
+          <Payee p={payee} labels={labels} />
         </div>
         {state && <StatusText tone={stateTone[state] ?? 'neutral'}>{holdLabel[state] ?? state}</StatusText>}
       </div>
-      {state && stateWords(state, hold, payeeLabel(payee, labels)) && <p>{stateWords(state, hold, payeeLabel(payee, labels))}</p>}
+      {state && stateWords(state, hold) && <p>{stateWords(state, hold)}</p>}
       <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 border-t border-line pt-3">
         <dt className="text-muted">Grant</dt>
         <dd>

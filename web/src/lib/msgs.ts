@@ -48,6 +48,22 @@ export interface SessionScope {
 
 const SPEND_LIMIT = /^[1-9]\d*ugnot$/
 
+// inScope says whether allow path p stays under the namespace's realms:
+// the namespace root itself or a clean path below it.
+function inScope(p: string, namespace: string): boolean {
+  const root = 'vm/exec:gno.land/r/' + namespace
+  if (p === root) return true
+  if (!p.startsWith(root + '/')) return false
+  const rest = p.slice(root.length + 1)
+  return /^[a-z0-9_./-]+$/.test(rest) && !rest.split('/').some((seg) => seg === '' || seg === '..')
+}
+
+// behalfScoped says whether a session's allow paths all stay under the
+// namespace's realms. No paths means unrestricted on chain, so not scoped.
+export function behalfScoped(allowPaths: string[], namespace: string): boolean {
+  return allowPaths.length > 0 && allowPaths.every((p) => inScope(p, namespace))
+}
+
 // createSession only builds sessions confined to vm/exec under the
 // namespace's realms, with a positive ugnot spend limit and an expiry within
 // MAX_SESSION_SECONDS.
@@ -63,9 +79,7 @@ export function createSession(
   if (allowPaths.length === 0 || allowPaths.length > 8) throw new Error('a session needs 1 to 8 allow paths')
   const root = 'vm/exec:gno.land/r/' + scope.namespace
   for (const p of allowPaths) {
-    if (p !== root && !(p.startsWith(root + '/') && /^[a-z0-9_./-]+$/.test(p.slice(root.length + 1)) && !p.slice(root.length + 1).split('/').some((seg) => seg === '' || seg === '..'))) {
-      throw new Error('allow path outside ' + root + ': ' + p)
-    }
+    if (!inScope(p, scope.namespace)) throw new Error('allow path outside ' + root + ': ' + p)
   }
   if (!SPEND_LIMIT.test(spendLimit)) throw new Error('spend limit must be a positive ugnot amount: ' + spendLimit)
   const now = BigInt(scope.nowSeconds ?? Math.floor(Date.now() / 1000))

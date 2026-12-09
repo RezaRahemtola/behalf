@@ -23,7 +23,7 @@ export function Address({ value, className, full }: { value: string; className?:
       <button
         type="button"
         onClick={copy}
-        className="cursor-pointer rounded-sm p-0.5 text-faint hover:text-fg"
+        className="cursor-pointer rounded-sm p-0.5 text-muted hover:text-fg"
         aria-label={copied ? 'Copied' : 'Copy ' + value}
       >
         <Icon name={copied ? 'check' : 'copy'} className={cn('size-3.5', copied && 'text-ok')} />

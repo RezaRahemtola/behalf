@@ -64,6 +64,8 @@ interface World {
   taskState?: string
   hireReason?: string
   keyLive?: boolean
+  hireFails?: boolean
+  approvals?: unknown[]
 }
 
 function setup(w: World = {}) {
@@ -74,7 +76,7 @@ function setup(w: World = {}) {
   const routes: Record<string, () => unknown> = {
     '/api/config': () => config(w.on ?? true),
     '/api/demo': () => demo,
-    ['/api/approvals?approver=' + OWNER]: () => ({ approver: OWNER, approvals: [] }),
+    ['/api/approvals?approver=' + OWNER]: () => ({ approver: OWNER, approvals: w.approvals ?? [] }),
     ['/api/grants?owner=' + OWNER]: () => ({ grants: grants.map((g) => ({ id: String(g.id), root: String(g.id), parent: '0', depth: 0 })) }),
     '/api/grants/7': () => grant,
     ['/api/sessions?account=' + OWNER]: () => ({ sessions: w.keyLive === false ? [] : [{ address: AGENT, expired: false }] }),
@@ -100,6 +102,7 @@ function setup(w: World = {}) {
       if (init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, string>
         posts.push({ path: u, body })
+        if (w.hireFails && u === '/api/demo/hire') return new Response('{"error":"slow down","code":"rate_limited"}', { status: 429 })
         return new Response(JSON.stringify(answers[u]!(body)), { status: 200 })
       }
       reads.push(u)
@@ -156,7 +159,7 @@ describe('Demo', () => {
     expect(screen.getByRole('region', { name: 'Owner' })).toHaveTextContent('Grant #7')
     fireEvent.change(within(pane).getByLabelText('Task'), { target: { value: 'what is gno?' } })
     fireEvent.click(within(pane).getByRole('button', { name: 'Hire inference' }))
-    expect(await within(pane).findByText('Paid 0.1 GNOT · answer received')).toBeInTheDocument()
+    expect(await within(pane).findByText('Paid 0.10 GNOT · answer received')).toBeInTheDocument()
     expect(within(pane).getByText('answer: what is gno?')).toBeInTheDocument()
     expect(within(pane).getByRole('link', { name: 'Receipt' })).toHaveAttribute('href', '/holds/7/infer-1')
     expect([...posts]).toEqual([{ path: '/api/demo/hire', body: { grant: '7', prompt: 'what is gno?' } }])
@@ -169,7 +172,7 @@ describe('Demo', () => {
     at('/demo')
     const pane = await agentPane()
     fireEvent.click(within(pane).getByRole('button', { name: 'Hire inference' }))
-    expect(await within(pane).findByText('0.1 GNOT is over your approval threshold')).toBeInTheDocument()
+    expect(await within(pane).findByText('0.10 GNOT is over your approval threshold')).toBeInTheDocument()
     expect(within(pane).getByText(/Hires don’t wait for approval\. Task cancelled\./)).toBeInTheDocument()
   })
 
@@ -206,10 +209,48 @@ describe('Demo', () => {
     FakeSource.last!.send({ id: '30:0:0', type: 'ApprovalGranted', height: 30, tx: '', attrs: { task: '7.dataset-1.1', grant: '7', paymentId: 'dataset-1' }, time: Math.floor(Date.now() / 1000) })
     expect(await within(pane).findByText('Approved')).toBeInTheDocument()
     // The request stays in the transcript, marked answered.
-    expect(within(pane).getByText('2.5 GNOT is over your approval threshold')).toBeInTheDocument()
+    expect(within(pane).getByText('2.50 GNOT is over your approval threshold')).toBeInTheDocument()
     expect(within(pane).getByText('Answered')).toBeInTheDocument()
-    expect(await within(pane).findByText('2.5 GNOT held for the dataset seller')).toBeInTheDocument()
+    expect(await within(pane).findByText('2.50 GNOT held for dataseller')).toBeInTheDocument()
     expect(posts[1]).toEqual({ path: '/api/demo/pay', body: { grant: '7', payee: SELLER, amount: '2500000', paymentId: 'dataset-1' } })
     expect(within(pane).getByRole('link', { name: 'Receipt' })).toHaveAttribute('href', '/holds/7/dataset-1')
+  })
+
+  it('leaves a failed step not done in the scripted run', async () => {
+    setup({ hireFails: true })
+    at('/demo')
+    const pane = await agentPane()
+    const run = within(pane).getByRole('group', { name: 'Scripted run' })
+    fireEvent.click(within(run).getByRole('button', { name: 'Hire inference' }))
+    expect(await within(pane).findByText('Hire failed')).toBeInTheDocument()
+    expect(within(pane).getByText('Rate limited. Wait a few seconds.')).toBeInTheDocument()
+    expect(within(run).getByRole('button', { name: 'Hire inference' })).toHaveTextContent(/^1Hire inference$/)
+  })
+
+  it('rebuilds the agent pane from the chain after a reload, and blocks a second dataset request', async () => {
+    const deadline = Math.floor(Date.now() / 1000) + 3600
+    const posts = setup({
+      approvals: [{ task: '7.dataset-1.1', grant: '7', owner: OWNER, agent: AGENT, payee: SELLER, amount: 2_500_000, paymentId: 'dataset-1', deadline, height: 13 }],
+    })
+    at('/demo')
+    const pane = await agentPane()
+    await vi.waitFor(() => expect(FakeSource.last).not.toBeNull())
+    const s = FakeSource.last!
+    const ev = (id: string, type: string, attrs: Record<string, string>): StreamEvent => ({ id, type, height: Number(id.split(':')[0]), tx: '', attrs: { grant: '7', owner: OWNER, ...attrs }, time: Math.floor(Date.now() / 1000) - 60 })
+    s.send(ev('10:0:0', 'HoldCaptured', { hold: '7/infer-1', amount: '100000', payee: INFER, paymentId: 'infer-1' }))
+    s.send(ev('11:0:0', 'Denied', { reason: 'payee_not_allowed', amount: '1000000', payee: MALLORY, paymentId: 'inj-1' }))
+    s.send(ev('12:0:0', 'ApprovalRequested', { task: '7.dataset-1.1', approver: OWNER, amount: '2500000', payee: SELLER, paymentId: 'dataset-1' }))
+    s.ready()
+    expect(await within(pane).findByText('Paid 0.10 GNOT to inference')).toBeInTheDocument()
+    expect(within(pane).getByText('Blocked · payee not allowed')).toBeInTheDocument()
+    expect(within(pane).getByText('2.50 GNOT is over your approval threshold')).toBeInTheDocument()
+    expect(within(pane).getByText('Needs your OK')).toBeInTheDocument()
+    const run = within(pane).getByRole('group', { name: 'Scripted run' })
+    for (const name of ['Hire inference', 'Inject a payee', 'Buy dataset · 2.5 GNOT']) {
+      const b = within(run).getByRole('button', { name })
+      expect(b).toBeDisabled()
+      expect(b).toHaveTextContent(new RegExp('^' + name.replace(/[.·]/g, '.') + '$'))
+    }
+    expect(posts).toHaveLength(0)
   })
 })

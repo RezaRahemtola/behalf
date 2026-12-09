@@ -53,6 +53,7 @@ function setup(grants: Grant[], listFails = false) {
     '/api/grants/5': () => grant({ id: 5 }),
     ['/api/grants?owner=' + OWNER]: () => ({ grants: grants.map((g) => ({ id: String(g.id), root: String(g.root), parent: String(g.parent), depth: g.parent ? 1 : 0 })) }),
   }
+  for (const g of grants) routes['/api/grants/' + g.id] ??= () => g
   vi.stubGlobal(
     'fetch',
     vi.fn(async (u: string) => {
@@ -89,7 +90,8 @@ describe('GrantDetail', () => {
     const doContract = setup([grant()])
     at('/grants/3')
     expect(await screen.findByText('Active')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Revoke/ }))
     const dialog = screen.getByRole('dialog', { name: 'Revoke grant #3?' })
     expect(within(dialog).getByText(/0.3 GNOT held stays held/)).toBeInTheDocument()
     const box = within(dialog).getByRole('checkbox', { name: /Also revoke the agent’s session key/ })
@@ -110,7 +112,8 @@ describe('GrantDetail', () => {
     const doContract = setup([grant(), grant({ id: 5, root: 5 })])
     at('/grants/3')
     expect(await screen.findByText('Active')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Revoke/ }))
     const dialog = screen.getByRole('dialog', { name: 'Revoke grant #3?' })
     expect(await within(dialog).findByText(/This key also serves grant #5/)).toBeInTheDocument()
     expect(within(dialog).getByRole('checkbox', { name: /Also revoke/ })).not.toBeChecked()
@@ -124,7 +127,8 @@ describe('GrantDetail', () => {
     const doContract = setup([grant()], true)
     at('/grants/3')
     expect(await screen.findByText('Active')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Revoke/ }))
     const dialog = screen.getByRole('dialog', { name: 'Revoke grant #3?' })
     expect(await within(dialog).findByText('Couldn’t check this key’s other grants')).toBeInTheDocument()
     expect(within(dialog).queryByRole('checkbox')).toBeNull()
@@ -339,14 +343,17 @@ describe('Bridge sub-agent setup', () => {
 })
 
 describe('Grants', () => {
-  it('lists root grants with bars, money and status', async () => {
+  it('lists every grant with its caps, what is left and the escrow totals', async () => {
     setup([grant(), grant({ id: 4, parent: 3, root: 3 })])
     at('/grants')
-    expect(await screen.findByRole('link', { name: 'Grant #3' })).toBeInTheDocument()
-    expect(screen.getByText(/^1 active/)).toBeInTheDocument()
-    expect(screen.getByText('1 sub-grant')).toBeInTheDocument()
-    expect(screen.getByLabelText('Budget: 1.9 of 10 GNOT')).toBeInTheDocument()
-    expect(screen.getByLabelText('Today: 1.9 of 6 GNOT')).toBeInTheDocument()
+    const row = (await screen.findAllByRole('link', { name: '#3' }))[0]!.closest('tr')!
+    expect(within(row).getByText('6.00 / day')).toBeInTheDocument()
+    expect(within(row).getByText('10.00')).toBeInTheDocument()
+    expect(within(row).getByText('8.10')).toBeInTheDocument()
+    const sub = screen.getByRole('link', { name: '#4' }).closest('tr')!
+    expect(sub).toHaveTextContent('Sub-grant of #3')
+    expect(screen.getByText('2 open')).toBeInTheDocument()
+    expect(screen.getByText('In escrow').nextSibling?.textContent).toBe('8.40 GNOT')
   })
 
   it('shows the empty state', async () => {

@@ -1,7 +1,7 @@
+import { labelsFor } from '../lib/grantForm'
 import { Link } from 'react-router'
 import { useActivity } from '../activity'
 import { ConnectGate } from '../components/ConnectGate'
-import { EventIcon } from '../components/EventIcon'
 import { Box, BoxHead, ButtonLink, Empty, PageHeader, Skeleton, StatusText } from '../components/ui'
 import { ago, approvalsOf, describeWith, grantOf, groupByGrant, type Approvals, type RequestOutcome } from '../lib/activity'
 import type { StreamEvent } from '../lib/api'
@@ -36,12 +36,12 @@ export function LiveStatus() {
 
 // Timeline is the account's feed grouped by grant; with grant, only that
 // grant's events.
-export function Timeline({ grant }: { grant?: string } = {}) {
+export function Timeline({ grant, compact }: { grant?: string; compact?: boolean } = {}) {
   const { events: all, loaded, status } = useActivity()
   const events = grant === undefined ? all : all.filter((e) => grantOf(e) === grant)
   const { address, cfg } = useWallet()
   const now = useNow(10000)
-  const labels: Labels = { me: address!, agents: cfg?.agents }
+  const labels: Labels = labelsFor(address!, cfg)
   const approvals = approvalsOf(events)
   if (!loaded && events.length === 0) {
     if (status === 'reconnecting') {
@@ -74,6 +74,15 @@ export function Timeline({ grant }: { grant?: string } = {}) {
   if (events.length === 0) {
     return (
       <Empty action={<ButtonLink to="/grants/new">New grant</ButtonLink>}>No events yet.</Empty>
+    )
+  }
+  if (compact) {
+    return (
+      <ol className="divide-y divide-line">
+        {events.map((e) => (
+          <EventRow key={e.id} e={e} labels={labels} approvals={approvals} now={now} compact />
+        ))}
+      </ol>
     )
   }
   return (
@@ -111,23 +120,38 @@ const outcomeWord: Record<RequestOutcome, { word: string; tone: 'amber' | 'green
   withdrawn: { word: 'Withdrawn', tone: 'neutral' },
 }
 
-function EventRow({ e, labels, approvals, now }: { e: StreamEvent; labels: Labels; approvals: Approvals; now: number }) {
+// status is the coloured word at a row's right edge.
+function status(e: StreamEvent, approvals: Approvals): { word: string; tone: 'amber' | 'green' | 'red' | 'neutral' } {
+  if (e.type === 'ApprovalRequested' && e.attrs.task) return outcomeWord[approvals.outcome(e.attrs.task)]
+  if (e.type === 'Denied') return { word: 'Blocked', tone: 'red' }
+  if (e.type === 'ApprovalRejected') return { word: 'Rejected', tone: 'red' }
+  if (e.type === 'ApprovalExpired') return { word: 'Expired', tone: 'neutral' }
+  if (e.type === 'ApprovalCancelled') return { word: 'Withdrawn', tone: 'neutral' }
+  return { word: 'Success', tone: 'green' }
+}
+
+// EventRow is a chain-feed row: block, event, detail and age, status at the right.
+function EventRow({ e, labels, approvals, now, compact }: { e: StreamEvent; labels: Labels; approvals: Approvals; now: number; compact?: boolean }) {
   const d = describeWith(e, labels, approvals)
-  const outcome = e.type === 'ApprovalRequested' && e.attrs.task ? approvals.outcome(e.attrs.task) : null
+  const st = status(e, approvals)
   const body = (
     <>
-      <EventIcon kind={d.kind} tone={d.tone} />
-      <div className="min-w-0 flex-1">
-        <p className="font-medium">{d.title}</p>
-        {d.detail && <p className="truncate text-13 text-muted">{d.detail}</p>}
+      <span className="text-13 text-muted" title={'Block ' + e.height}>
+        {e.height}
+      </span>
+      <div className="min-w-0">
+        <p>{d.title}</p>
+        {d.detail && <p className="text-13 [overflow-wrap:anywhere] text-muted">{d.detail}</p>}
       </div>
-      {outcome && <StatusText tone={outcomeWord[outcome].tone}>{outcomeWord[outcome].word}</StatusText>}
-      <span className="w-20 shrink-0 text-right text-13 text-muted" title={'Block ' + e.height}>
-        {e.time ? ago(e.time, now) : 'block ' + e.height}
+      <span className="flex flex-col items-end gap-0.5">
+        <StatusText tone={st.tone} className="text-13">
+          {st.word}
+        </StatusText>
+        <span className="text-13 whitespace-nowrap text-muted">{e.time ? ago(e.time, now) : ''}</span>
       </span>
     </>
   )
-  const row = 'flex items-center gap-3 px-4 py-3'
+  const row = cn('grid grid-cols-[52px_minmax(0,1fr)_auto] items-start gap-x-3', compact ? 'py-2.5' : 'px-4 py-3')
   return (
     <li className={cn(!!e.time && now - e.time < 30 && 'event-in')}>
       {d.link ? (

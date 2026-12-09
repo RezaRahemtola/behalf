@@ -93,7 +93,7 @@ describe('Approvals', () => {
     at('/approvals')
     const c = await card()
     expect(within(c).getByText('2.50')).toBeInTheDocument()
-    expect(within(c).getByText(/^\d+:\d\d left$/)).toBeInTheDocument()
+    expect(within(c).getByText(/^expires in \d+ min$/)).toBeInTheDocument()
     const nav = screen.getAllByRole('navigation', { name: 'Main' })[0]!
     expect(await within(nav).findByLabelText('1 pending')).toBeInTheDocument()
     fireEvent.click(within(c).getByRole('button', { name: 'Approve payment' }))
@@ -134,11 +134,14 @@ describe('Approvals', () => {
     expect(doContract).not.toHaveBeenCalled()
   })
 
-  it('shows the grant owner on a request card', async () => {
+  it('drops owner and approver rows when both are you, and names the payee as allowed', async () => {
     setup({ task: taskJSON('TASK_STATE_INPUT_REQUIRED'), listed: true, approver: OWNER, after: taskJSON('TASK_STATE_COMPLETED') })
     at('/approvals')
     const c = await card()
-    expect(within(c).getByText('Owner').nextSibling?.textContent).toBe('You')
+    expect(within(c).queryByText('Owner')).toBeNull()
+    expect(within(c).queryByText('Approver')).toBeNull()
+    expect(within(c).getByText('Allowed payee')).toBeInTheDocument()
+    expect(within(c).getByText('Expires').nextSibling?.textContent).toMatch(/^\d\d:\d\d · in \d+ min$/)
   })
 
   it('shows a decided deep-linked request with its outcome and no buttons', async () => {

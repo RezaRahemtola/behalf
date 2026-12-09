@@ -1,15 +1,17 @@
 import { Link } from 'react-router'
-import { useLiveReload } from '../activity'
+import { useActivity, useLiveReload } from '../activity'
 import { Avatar } from '../components/Avatar'
-import { Bar, periodLabel } from '../components/Bar'
 import { ConnectGate } from '../components/ConnectGate'
-import { Address } from '../components/Copy'
 import { Banner } from '../components/Tx'
-import { Box, Button, ButtonLink, Empty, Icon, PageHeader, Skeleton, Tag } from '../components/ui'
-import { formatDate, parseStored } from '../lib/grantForm'
-import { grantStatus, loadRoots, statusLabel, type RootGrant } from '../lib/grants'
-import { toGnot, toGnot2 } from '../lib/units'
+import { Box, Button, ButtonLink, Empty, Icon, PageHeader, Skeleton, Strip, Tag } from '../components/ui'
+import { shortAddress } from '../lib/address'
+import type { Api, Approval, Grant, SessionInfo } from '../lib/api'
+import { cn } from '../lib/cn'
+import { formatDate, parseStored, payeeLabel, type Labels, labelsFor } from '../lib/grantForm'
+import { grantStatus, statusLabel } from '../lib/grants'
+import { toGnot2 } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
+import { useNow } from '../lib/useNow'
 import { useWallet } from '../wallet'
 
 export function Grants() {
@@ -29,35 +31,45 @@ const newGrant = (
   </ButtonLink>
 )
 
-// summary is the page meta: active count, then what was paid and is held.
-function summary(roots: RootGrant[]): string {
-  const active = roots.filter((r) => grantStatus(r.grant) === 'active')
-  const paid = roots.reduce((s, r) => s + BigInt(r.grant.paid), 0n)
-  const held = roots.reduce((s, r) => s + BigInt(r.grant.held), 0n)
-  return [`${active.length} active`, paid > 0n && `${toGnot(paid)} GNOT paid`, held > 0n && `${toGnot(held)} GNOT held`].filter(Boolean).join(' · ')
+interface Listed {
+  grants: Grant[] // newest first, sub-grants included
+  sessions: SessionInfo[] | null // null when the read failed: no key tags then
 }
 
-function GrantList({ owner }: { owner: string }) {
-  const { api } = useWallet()
-  const res = useLoad(owner, () => loadRoots(api, owner))
-  useLiveReload(() => true, res.reload)
-  const roots = res.data ?? []
-  const header = <PageHeader title="Grants" meta={roots.length > 0 ? summary(roots) : undefined} actions={newGrant} />
+// loadGrants reads every grant of owner and, for the key tags, its sessions.
+async function loadGrants(api: Api, owner: string): Promise<Listed> {
+  const { grants } = await api.grants(owner)
+  const [read, sessions] = await Promise.all([
+    Promise.all(grants.map((r) => api.grant(r.id))),
+    api.sessions(owner).then((r) => r.sessions, () => null),
+  ])
+  return { grants: read.filter((g): g is Grant => g !== null).sort((a, b) => b.id - a.id), sessions }
+}
 
+const sum = (xs: number[]) => xs.reduce((s, x) => s + BigInt(x), 0n)
+
+function GrantList({ owner }: { owner: string }) {
+  const { api, cfg } = useWallet()
+  const { approvals } = useActivity()
+  const now = useNow(5000)
+  const res = useLoad(owner, () => loadGrants(api, owner))
+  useLiveReload(() => true, res.reload)
+  const labels: Labels = labelsFor(owner, cfg)
+  const grants = res.data?.grants ?? []
+  const waiting = (approvals ?? []).filter((a) => a.deadline > now)
+  const roots = grants.filter((g) => g.parent === 0)
+  const open = grants.filter((g) => grantStatus(g) === 'active').length
+
+  const header = <PageHeader title="Grants" actions={newGrant} />
   if (res.loading) {
     return (
       <>
         {header}
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading grants">
-          {[0, 1].map((i) => (
-            <Box key={i} className="flex flex-col gap-4 p-4">
-              <Skeleton className="h-5 w-32" />
-              <Skeleton className="h-2 w-full" />
-              <Skeleton className="h-2 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </Box>
+        <Box className="flex flex-col gap-4 p-4" aria-busy="true" aria-label="Loading grants">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-9 w-full" />
           ))}
-        </div>
+        </Box>
       </>
     )
   }
@@ -73,7 +85,7 @@ function GrantList({ owner }: { owner: string }) {
       </>
     )
   }
-  if (roots.length === 0) {
+  if (grants.length === 0) {
     return (
       <>
         {header}
@@ -81,70 +93,145 @@ function GrantList({ owner }: { owner: string }) {
       </>
     )
   }
+  const ended = grants.length - open
   return (
     <>
       {header}
-      <ul className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2">
-        {roots.map((r) => (
-          <li key={r.grant.id}>
-            <GrantCard root={r} />
-          </li>
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+        <Strip
+          items={[
+            { label: 'In escrow', value: `${toGnot2(sum(roots.map((g) => g.free + g.held)))} GNOT` },
+            { label: 'Paid', value: `${toGnot2(sum(roots.map((g) => g.paid)))} GNOT` },
+            ...(waiting.length > 0 ? [{ label: 'Waiting for you', value: `${toGnot2(sum(waiting.map((a) => a.amount)))} GNOT` }] : []),
+          ]}
+        />
+        <p className="text-sm text-muted">
+          {open} open{ended > 0 && ` · ${ended} ended`}
+        </p>
+      </div>
+      <Box className="hidden md:block">
+        <table className="t">
+          <thead>
+            <tr>
+              <th>Grant</th>
+              <th>Agent</th>
+              <th>Pays</th>
+              <th>Ends</th>
+              <th className="amt">Period cap</th>
+              <th className="amt">Budget</th>
+              <th className="amt">Left, GNOT</th>
+            </tr>
+          </thead>
+          <tbody>
+            {grants.map((g) => (
+              <GrantRow key={g.id} g={g} labels={labels} waiting={waiting} sessions={res.data!.sessions} />
+            ))}
+          </tbody>
+        </table>
+      </Box>
+      <ul className="border-t border-line md:hidden">
+        {grants.map((g) => (
+          <GrantItem key={g.id} g={g} labels={labels} waiting={waiting} sessions={res.data!.sessions} />
         ))}
       </ul>
     </>
   )
 }
 
-function Money({ label, value }: { label: string; value: number }) {
+interface RowProps {
+  g: Grant
+  labels: Labels
+  waiting: Approval[]
+  sessions: SessionInfo[] | null
+}
+
+// facts is what one grant row shows, shared by the table and the phone list.
+function facts({ g, labels, waiting, sessions }: RowProps, agentLabel?: string) {
+  const rules = parseStored(g.rules)
+  const status = grantStatus(g)
+  const asks = waiting.filter((a) => a.grant === String(g.id)).length
+  const keyExpired =
+    status === 'active' && g.keyType === 'session' && sessions !== null && !sessions.some((s) => s.address === g.agent && !s.expired)
+  const tag =
+    status !== 'active' ? (
+      <Tag tone={status === 'revoked' ? 'red' : 'neutral'}>{statusLabel[status]}</Tag>
+    ) : asks > 0 ? (
+      <Tag tone="amber">{asks} needs approval</Tag>
+    ) : keyExpired ? (
+      <Tag tone="amber">Key expired</Tag>
+    ) : null
+  const kind = g.parent !== 0 ? null : agentLabel ? 'Hosted agent' : g.keyType === 'session' ? 'Session key' : 'Own account'
+  const payees = rules?.payees ?? []
+  const pays = payees.length > 2 ? `${payees.length} payees` : payees.map((p) => payeeLabel(p, labels)).join(', ')
+  const left = rules ? rules.budget - BigInt(g.spent) : 0n
+  return { rules, status, tag, kind, pays, left: left > 0n ? left : 0n }
+}
+
+function GrantRow(p: RowProps) {
+  const { cfg } = useWallet()
+  const { g } = p
+  const agentLabel = cfg?.bridgeAgents?.find((a) => a.address === g.agent)?.label
+  const f = facts(p, agentLabel)
+  const faded = f.status !== 'active'
   return (
-    <div className="flex flex-col">
-      <dt className="text-13 text-muted">{label}</dt>
-      <dd className="font-medium">{value > 0 ? toGnot2(value) : '0'}</dd>
-    </div>
+    <tr className={cn(faded && 'text-muted')}>
+      <td className="w-[72px]">
+        <Link to={'/grants/' + g.id} className="link">
+          #{g.id}
+        </Link>
+      </td>
+      <td>
+        <div className="flex items-center gap-2.5">
+          <Avatar name={agentLabel} address={g.agent} />
+          <div className="flex min-w-0 flex-col leading-5">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className={cn(!faded && 'font-medium text-fg')}>{agentLabel ?? shortAddress(g.agent)}</span>
+              {f.tag}
+            </span>
+            <small className="text-13 text-muted">
+              {agentLabel && <>{shortAddress(g.agent)} · </>}
+              {f.kind ?? (
+                <>
+                  Sub-grant of{' '}
+                  <Link to={'/grants/' + g.parent} className="link">
+                    #{g.parent}
+                  </Link>
+                </>
+              )}
+            </small>
+          </div>
+        </div>
+      </td>
+      <td>{f.pays}</td>
+      <td className="whitespace-nowrap text-muted">{g.expires > 0 ? formatDate(g.expires) : '—'}</td>
+      <td className="amt font-normal text-muted">{f.rules && f.rules.periodBudget > 0n ? `${toGnot2(f.rules.periodBudget)} / ${f.rules.period}` : '—'}</td>
+      <td className="amt font-normal text-muted">{f.rules ? toGnot2(f.rules.budget) : '—'}</td>
+      <td className={cn('amt', !faded && 'text-fg')}>{toGnot2(f.left)}</td>
+    </tr>
   )
 }
 
-export function GrantCard({ root }: { root: RootGrant }) {
-  const g = root.grant
-  const rules = parseStored(g.rules)
-  const status = grantStatus(g)
+function GrantItem(p: RowProps) {
   const { cfg } = useWallet()
-  const agent = cfg?.bridgeAgents?.find((a) => a.address === g.agent)?.label
+  const { g } = p
+  const agentLabel = cfg?.bridgeAgents?.find((a) => a.address === g.agent)?.label
+  const f = facts(p, agentLabel)
   return (
-    <Box className="relative flex h-full flex-col gap-4 p-4">
-      <div className="flex items-center gap-2.5">
-        <Avatar name={agent} address={g.agent} />
-        <div className="flex min-w-0 flex-1 flex-col leading-5">
-          <span className="flex flex-wrap items-center gap-2">
-            <Link to={'/grants/' + g.id} className="link font-medium after:absolute after:inset-0 after:rounded-md">
-              Grant #{g.id}
-            </Link>
-            {status !== 'active' && <Tag tone={status === 'revoked' ? 'red' : 'neutral'}>{statusLabel[status]}</Tag>}
-            {g.ap2Mandate && <Tag>AP2</Tag>}
-          </span>
-          <span className="relative z-[1] text-13 text-muted">
-            <Address value={g.agent} />
-          </span>
-        </div>
-        <span className="self-start text-13 whitespace-nowrap text-muted">
-          {g.expires > 0 ? (status === 'expired' ? 'Ended ' : 'Ends ') + formatDate(g.expires) : 'No end date'}
-        </span>
-      </div>
-      {rules && (
-        <div className="flex flex-col gap-3">
-          <Bar label="Budget" used={BigInt(g.spent)} limit={rules.budget} />
-          {rules.periodBudget > 0n && <Bar label={periodLabel[rules.period]} used={BigInt(g.periodSpent)} limit={rules.periodBudget} />}
-        </div>
-      )}
-      <dl className="grid grid-cols-4 gap-2 border-t border-line pt-3" aria-label="GNOT">
-        <Money label="Deposit" value={g.deposit} />
-        <Money label="Paid" value={g.paid} />
-        <Money label="Held" value={g.held} />
-        <Money label="Free" value={g.free} />
-      </dl>
-      {root.descendants > 0 && (
-        <p className="mt-auto text-13 text-muted">{root.descendants === 1 ? '1 sub-grant' : `${root.descendants} sub-grants`}</p>
-      )}
-    </Box>
+    <li className="relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-line py-3">
+      <span className="row-span-2">
+        <Avatar name={agentLabel} address={g.agent} />
+      </span>
+      <span className="flex min-w-0 flex-wrap items-center gap-2">
+        <Link to={'/grants/' + g.id} className="truncate font-medium after:absolute after:inset-0">
+          {agentLabel ?? shortAddress(g.agent)}
+        </Link>
+        {f.tag}
+      </span>
+      <span className="text-right font-medium">{toGnot2(f.left)}</span>
+      <span className="truncate text-13 text-muted">
+        <span className="text-accent">#{g.id}</span> · {f.pays}
+      </span>
+      <span className="text-right text-13 text-muted">left</span>
+    </li>
   )
 }

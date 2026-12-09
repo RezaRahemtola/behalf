@@ -4,13 +4,12 @@ import { useActivity } from '../activity'
 import { ConnectGate } from '../components/ConnectGate'
 import { Address } from '../components/Copy'
 import { Banner, busy, SignButton, TxStatus, useTx } from '../components/Tx'
-import { Avatar } from '../components/Avatar'
-import { Box, Button, Empty, PageHeader, Skeleton, StatusText } from '../components/ui'
+import { Box, Button, Empty, PageHeader, SectionHead, Skeleton, StatusText } from '../components/ui'
 import { shortAddress } from '../lib/address'
-import { countdown } from '../lib/activity'
 import type { Api, Approval, TaskStatus } from '../lib/api'
 import { cn } from '../lib/cn'
-import { formatDateTime, payeeLabel, type Labels } from '../lib/grantForm'
+import { formatDateTime, formatTime, inTime, type Labels, labelsFor } from '../lib/grantForm'
+import { Payee } from '../components/Payee'
 import { decide } from '../lib/owner'
 import { toGnot2 } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
@@ -19,12 +18,12 @@ import { useWallet } from '../wallet'
 
 export function Approvals() {
   return (
-    <>
+    <div className="max-w-[44rem]">
       <PageHeader title="Approvals" meta="Payments over a grant’s approval threshold." />
       <ConnectGate what="approvals">
         <Inbox />
       </ConnectGate>
-    </>
+    </div>
   )
 }
 
@@ -88,14 +87,17 @@ export function Inbox({ grant }: { grant?: string } = {}) {
     .filter((a) => !done.has(a.task) && (grant === undefined || a.grant === grant))
     .map((a) => ({ ...a, approver: address! }))
   const linked = task && !pending.some((a) => a.task === task) && !done.has(task) ? task : null
+  const heads = grant === undefined
   return (
     <div className="flex flex-col gap-4">
+      {heads && (pending.length > 0 || linked) && <SectionHead title="Waiting for you" className="mb-0" />}
       {linked && <LinkedRequest task={linked} onDecided={onDecided} />}
-      {decided.map((d) => (
-        <RequestCard key={d.req.task} req={d.req} initial={d.outcome} focused={d.req.task === task} onDecided={onDecided} />
-      ))}
       {pending.map((a) => (
         <RequestCard key={a.task} req={a} initial="pending" focused={a.task === task} onDecided={onDecided} />
+      ))}
+      {heads && decided.length > 0 && <SectionHead title="Decided" aside="This session" className="mt-4 mb-0" />}
+      {decided.map((d) => (
+        <RequestCard key={d.req.task} req={d.req} initial={d.outcome} focused={d.req.task === task} onDecided={onDecided} />
       ))}
       {pending.length === 0 && decided.length === 0 && !linked && (
         <Empty>
@@ -173,7 +175,7 @@ const outcomeWord: Record<Exclude<Outcome, 'pending'>, { word: string; tone: 'gr
   gone: { word: 'Removed', tone: 'neutral' },
 }
 
-export function RequestCard({
+function RequestCard({
   req,
   initial,
   focused,
@@ -194,15 +196,14 @@ export function RequestCard({
     if (focused) ref.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
   }, [focused])
 
-  const labels: Labels = { me: address ?? '', agents: cfg?.agents }
-  const left = countdown(req.deadline, now)
+  const labels: Labels = labelsFor(address ?? '', cfg)
+  const left = inTime(req.deadline, now)
   const shown: Outcome = outcome === 'pending' && !left ? 'expired' : outcome
   const unknownApprover = !req.approver
   const wrongAccount = !unknownApprover && address !== req.approver
   const blocked = unknownApprover || wrongAccount
   const who = (a: string) => (a === address ? 'You' : <Address value={a} />)
-  const payee = payeeLabel(req.payee, labels)
-  const named = !(req.payee.startsWith('g1') && payee !== 'you')
+  const hosted = cfg?.bridgeAgents?.find((a) => a.address === req.agent)?.label
 
   const run = async (approve: boolean) => {
     setChoice(approve ? 'approve' : 'reject')
@@ -224,15 +225,9 @@ export function RequestCard({
     <div ref={ref}>
       <Box className={cn('flex flex-col gap-4 p-4', focused && 'border-accent shadow-[0_0_0_3px_var(--brand-ring)]')} data-task={req.task}>
         <div className="flex items-center gap-2.5">
-          <Avatar name={named ? payee : undefined} address={req.payee} />
-          <div className="min-w-0 flex-1 leading-5">
-            <p className="font-medium">{named ? payee : 'Unknown address'}</p>
-            <p className="text-13 text-muted">
-              {named ? <span title={req.payee}>{req.payee}</span> : <Address value={req.payee} />}
-            </p>
-          </div>
-          <p className="text-xl font-semibold whitespace-nowrap">
-            {toGnot2(req.amount)} <span className="text-sm font-normal">GNOT</span>
+          <Payee p={req.payee} labels={labels} allowed={[req.payee]} className="flex-1" />
+          <p className="text-2xl font-medium whitespace-nowrap">
+            {toGnot2(req.amount)} <span className="text-base font-normal">GNOT</span>
           </p>
         </div>
 
@@ -249,7 +244,7 @@ export function RequestCard({
           <span>·</span>
           {shown === 'pending' ? (
             <span role="status" className={req.deadline - now < 120 ? 'text-danger' : 'text-warn'}>
-              {left}
+              expires {left}
             </span>
           ) : (
             <StatusText tone={outcomeWord[shown].tone} className="text-13">
@@ -259,19 +254,17 @@ export function RequestCard({
         </p>
 
         <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 border-t border-line pt-3 text-sm">
-          {req.owner && (
+          {req.owner && req.owner !== address && (
             <>
               <dt className="text-muted">Owner</dt>
               <dd>{who(req.owner)}</dd>
             </>
           )}
-          <dt className="text-muted">Agent</dt>
-          <dd className="min-w-0">
-            <Address value={req.agent} />
-          </dd>
-          <dt className="text-muted">Deadline</dt>
-          <dd>{formatDateTime(req.deadline)}</dd>
-          {req.approver && (
+          <dt className="text-muted">Requested by</dt>
+          <dd className="min-w-0">{hosted ?? <Address value={req.agent} />}</dd>
+          <dt className="text-muted">{shown === 'pending' ? 'Expires' : 'Deadline'}</dt>
+          <dd>{shown === 'pending' ? `${formatTime(req.deadline)} · ${left}` : formatDateTime(req.deadline)}</dd>
+          {req.approver && req.approver !== address && (
             <>
               <dt className="text-muted">Approver</dt>
               <dd>{who(req.approver)}</dd>

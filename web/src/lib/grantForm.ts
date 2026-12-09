@@ -1,5 +1,6 @@
 import { isAddress, shortAddress } from './address'
 import { policyMessage } from './errors'
+import type { AppConfig } from './api'
 import { bridgeExpiry, type BridgeKey } from './bridge'
 import { MAX_SESSION_SECONDS } from './msgs'
 import { parsePubKey, type AnyKey } from './pubkey'
@@ -226,11 +227,44 @@ export const STEP_FIELDS: Field[][] = [
 export interface Labels {
   me: string
   agents?: Array<{ name: string; realm: string }>
+  names?: Record<string, string> // address -> a name the bridge config gives it
+}
+
+// labelsFor builds the payee labels of the connected account: realm agents
+// by name, and the demo's dataset seller.
+export function labelsFor(me: string, cfg: AppConfig | null | undefined): Labels {
+  const names: Record<string, string> = {}
+  if (cfg?.demo?.payee) names[cfg.demo.payee] = 'dataseller'
+  return { me, agents: cfg?.agents, names }
+}
+
+// knownName is a payee's name when one is known, else undefined.
+export function knownName(p: string, l: Labels): string | undefined {
+  return l.agents?.find((x) => x.realm === p)?.name ?? l.names?.[p] ?? (p.startsWith('gno.land/r/') ? payeeLabel(p, l) : undefined)
+}
+
+// realmShort is a realm path as people read it: the namespace is the
+// Behalf deployment, the version suffix and the agents/ grouping are noise.
+// gno.land/r/<ns>/agents/inference/v0 -> r/behalf/inference,
+// gno.land/r/<ns>/behalf/v0 -> r/behalf/escrow.
+export function realmShort(path: string, namespace?: string): string {
+  const root = namespace ? 'gno.land/r/' + namespace + '/' : null
+  if (!root || !path.startsWith(root)) return path.replace(/^gno\.land\//, '')
+  let segs = path.slice(root.length).split('/').filter((s) => s !== '' && !/^v\d+$/.test(s))
+  if (segs[0] === 'agents') segs = segs.slice(1)
+  if (segs.length === 1 && segs[0] === 'behalf') segs = ['escrow']
+  return 'r/behalf/' + segs.join('/')
+}
+
+// realmUrl is a realm's gnoweb page, or undefined without a gnoweb.
+export function realmUrl(path: string, gnoweb?: string): string | undefined {
+  return gnoweb && path.startsWith('gno.land/') ? gnoweb + path.slice('gno.land'.length) : undefined
 }
 
 export function payeeLabel(p: string, l: Labels): string {
   const a = l.agents?.find((x) => x.realm === p)
   if (a) return a.name
+  if (l.names?.[p]) return l.names[p]
   if (p === l.me) return 'you'
   if (p.startsWith('gno.land/r/')) {
     const segs = p.split('/').filter((s) => !/^v\d+$/.test(s))
@@ -244,7 +278,26 @@ export function formatDate(unix: number | bigint): string {
 }
 
 export function formatDateTime(unix: number | bigint): string {
-  return new Date(Number(unix) * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return new Date(Number(unix) * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+}
+
+// formatTime is the 24-hour time of day ("19:07").
+export function formatTime(unix: number | bigint): string {
+  return new Date(Number(unix) * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+}
+
+// formatShort is "Dec 9, 19:07": a date and time in a table or feed.
+export function formatShort(unix: number | bigint): string {
+  return new Date(Number(unix) * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + formatTime(unix)
+}
+
+// inTime is the time until deadline in words ("in 59 min"), or null once passed.
+export function inTime(deadline: number, nowSeconds: number): string | null {
+  const d = deadline - nowSeconds
+  if (d <= 0) return null
+  if (d < 60) return `in ${d} s`
+  if (d < 3600) return `in ${Math.floor(d / 60)} min`
+  return `in ${Math.floor(d / 3600)} h ${Math.floor((d % 3600) / 60)} min`
 }
 
 const g = (v: bigint) => toGnot(v)

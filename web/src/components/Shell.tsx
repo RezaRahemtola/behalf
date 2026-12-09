@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { useEffect, useRef, useState } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router'
 import { useActivity, useLiveReload } from '../activity'
 import { cn } from '../lib/cn'
 import { useLoad } from '../lib/useLoad'
@@ -40,8 +40,8 @@ function Nav() {
   const { api, address } = useWallet()
   const now = useNow(5000)
   const pending = approvals?.filter((a) => a.deadline > now).length ?? 0
-  const grants = useLoad(address, async () => (await api.grants(address!)).grants.filter((g) => g.depth === 0).length)
-  useLiveReload((e) => e.type === 'GrantOpened', grants.reload)
+  const grants = useLoad(address, async () => (await api.grants(address!)).grants.length)
+  useLiveReload((e) => e.type === 'GrantOpened' || e.type === 'GrantDelegated', grants.reload)
   return (
     <nav aria-label="Main" className="flex flex-col gap-0.5">
       {nav.map((n) => (
@@ -75,23 +75,15 @@ function Nav() {
 // Status is the sidebar footer: the chain, the newest block seen and the feed.
 function Status() {
   const { cfg } = useWallet()
-  const { events, status } = useActivity()
+  const { events } = useActivity()
   const block = events.reduce((m, e) => Math.max(m, e.height), 0)
   if (!cfg) return null
   return (
     <div className="mt-auto px-2 pt-4 text-[12.5px] leading-[18px] text-muted">
       <div className="flex justify-between gap-2">
         <span>{cfg.chainId}</span>
-        {block > 0 && (
-          <span>
-            Block{' '}
-            <Link to="/activity" className="link">
-              {block}
-            </Link>
-          </span>
-        )}
+        {block > 0 && <span>Block {block}</span>}
       </div>
-      {status !== 'off' && <div role="status">{status === 'live' ? 'Live' : status === 'connecting' ? 'Connecting…' : 'Reconnecting…'}</div>}
     </div>
   )
 }
@@ -116,11 +108,17 @@ export function Shell() {
   // The demo page shows the live feed itself; toasts would cover it.
   const wide = pathname === '/demo'
   const [open, setOpen] = useState(false)
+  const drawer = useRef<HTMLDialogElement>(null)
   useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    const d = drawer.current
+    if (!d) return
+    if (open && !d.open) {
+      if (typeof d.showModal === 'function') d.showModal()
+      else d.setAttribute('open', '')
+    } else if (!open && d.open) {
+      if (typeof d.close === 'function') d.close()
+      else d.removeAttribute('open')
+    }
   }, [open])
   return (
     <div className="min-h-dvh xl:grid xl:grid-cols-[232px_minmax(0,1fr)]">
@@ -133,26 +131,27 @@ export function Shell() {
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Menu"
+          aria-haspopup="dialog"
           aria-expanded={open}
-          aria-controls="drawer"
           className="inline-flex size-[34px] cursor-pointer items-center justify-center rounded-md text-muted hover:bg-fill hover:text-fg"
         >
           <Icon name="menu" />
         </button>
         <span className="truncate text-lg font-semibold">{title(pathname)}</span>
       </header>
-      {open && (
-        <div className="fixed inset-0 z-30 xl:hidden">
-          <button type="button" aria-label="Close menu" className="absolute inset-0 cursor-default bg-[rgba(26,27,31,0.32)]" onClick={() => setOpen(false)} />
-          <aside
-            id="drawer"
-            className="absolute inset-y-0 left-0 w-[min(280px,85vw)] border-r border-line"
-            onClick={(e) => (e.target as Element).closest('a') && setOpen(false)}
-          >
-            <Sidebar className="h-full overflow-y-auto" />
-          </aside>
-        </div>
-      )}
+      {/* Native modal: focus moves in, is trapped, and returns to Menu on close. */}
+      <dialog
+        ref={drawer}
+        aria-label="Menu"
+        className="drawer xl:hidden"
+        onClose={() => setOpen(false)}
+        onClick={(e) => {
+          // A click on the backdrop lands on the dialog itself.
+          if (e.target === e.currentTarget || (e.target as Element).closest('a')) setOpen(false)
+        }}
+      >
+        {open && <Sidebar className="h-full overflow-y-auto" />}
+      </dialog>
 
       <main className={cn('mx-auto w-full min-w-0 px-4 pt-4 pb-16 md:px-8 md:pt-7', wide ? 'max-w-[110rem] md:pt-6' : 'max-w-[1128px]')}>
         <Outlet />
