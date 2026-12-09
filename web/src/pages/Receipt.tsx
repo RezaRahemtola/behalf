@@ -116,7 +116,7 @@ function ReceiptBody({ hold: key }: { hold: string }) {
         <div className="flex min-w-0 flex-col gap-3">
           <p className="text-3xl font-medium tracking-[-0.015em]">
             {toGnot2(amount)}
-            <span className="ml-1 text-xl font-normal">GNOT</span>
+            <span className="ml-1.5 text-xl font-normal text-muted">GNOT</span>
           </p>
           <Payee p={payee} labels={labels} />
         </div>

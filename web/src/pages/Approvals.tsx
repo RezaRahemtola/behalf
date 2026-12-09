@@ -227,7 +227,7 @@ function RequestCard({
         <div className="flex items-center gap-2.5">
           <Payee p={req.payee} labels={labels} allowed={[req.payee]} className="flex-1" />
           <p className="text-2xl font-medium whitespace-nowrap">
-            {toGnot2(req.amount)} <span className="text-base font-normal">GNOT</span>
+            {toGnot2(req.amount)} <span className="text-base font-normal text-muted">GNOT</span>
           </p>
         </div>
 

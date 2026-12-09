@@ -317,14 +317,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-// Hero is the one large figure: whole GNOT, superscript cents, plain unit.
+// Hero is the one large figure, its unit smaller on the same baseline.
 function Hero({ value }: { value: number }) {
-  const [whole, frac] = toGnot2(value).split('.')
   return (
-    <span className="text-3xl font-medium tracking-[-0.015em]">
-      {whole}
-      {frac && <span className="cents">.{frac}</span>}
-      <span className="ml-1 text-xl font-normal tracking-normal">GNOT</span>
+    <span className="text-3xl font-medium tracking-[-0.015em] whitespace-nowrap">
+      {toGnot2(value)}
+      <span className="ml-1.5 text-xl font-normal tracking-normal text-muted">GNOT</span>
     </span>
   )
 }

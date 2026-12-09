@@ -251,7 +251,7 @@ export function realmShort(path: string, namespace?: string): string {
   const root = namespace ? 'gno.land/r/' + namespace + '/' : null
   if (!root || !path.startsWith(root)) return path.replace(/^gno\.land\//, '')
   let segs = path.slice(root.length).split('/').filter((s) => s !== '' && !/^v\d+$/.test(s))
-  if (segs[0] === 'agents') segs = segs.slice(1)
+  if (segs[0] === 'agents' && segs.length > 1) segs = segs.slice(1)
   if (segs.length === 1 && segs[0] === 'behalf') segs = ['escrow']
   return 'r/behalf/' + segs.join('/')
 }

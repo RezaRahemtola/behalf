@@ -19,8 +19,8 @@ export default function App() {
     <WalletProvider>
       <ActivityProvider>
         <Routes>
+          <Route index element={<Landing />} />
           <Route element={<Shell />}>
-            <Route index element={<Landing />} />
             <Route path="grants" element={<Grants />} />
             <Route path="grants/new" element={<GrantNew />} />
             <Route path="grants/:id" element={<GrantDetail />} />

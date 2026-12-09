@@ -248,13 +248,6 @@
   .live-dot {
     animation: live-pulse 2s ease-in-out infinite;
   }
-  /* superscript cents of the hero figure */
-  .cents {
-    font-size: 0.56em;
-    vertical-align: 0.62em;
-    margin-left: 1px;
-    letter-spacing: 0;
-  }
 }
 
 @keyframes toast-in {
