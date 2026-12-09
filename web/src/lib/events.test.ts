@@ -92,11 +92,11 @@ const ev = (id: string, type: string, attrs: Record<string, string>): StreamEven
 describe('activity words', () => {
   const l = { me: OWNER, agents: [{ name: 'inference', realm: 'gno.land/r/x/agents/inference/v0' }] }
   it('says why a payment was blocked', () => {
-    expect(deniedReason('payee_not_allowed')).toBe('Blocked: payee not on your list')
-    expect(deniedReason('budget_exceeded')).toBe('Blocked: over budget')
-    expect(deniedReason('something_new')).toBe('Blocked: something new')
+    expect(deniedReason('payee_not_allowed')).toBe('Blocked · payee not allowed')
+    expect(deniedReason('budget_exceeded')).toBe('Blocked · over budget')
+    expect(deniedReason('something_new')).toBe('Blocked · something new')
     const d = describeEvent(ev('1:0:0', 'Denied', { grant: '3', reason: 'payee_not_allowed', amount: '1000000', payee: OWNER, paymentId: 'inj-1' }), l)
-    expect(d).toMatchObject({ kind: 'blocked', tone: 'danger', title: 'Blocked: payee not on your list', detail: '1 GNOT to you · Payment inj-1', grant: '3' })
+    expect(d).toMatchObject({ kind: 'blocked', tone: 'danger', title: 'Blocked · payee not allowed', detail: '1 GNOT to you · Payment inj-1', grant: '3' })
   })
 
   it('describes payments, approvals and grants', () => {
@@ -106,7 +106,7 @@ describe('activity words', () => {
     })
     expect(describeEvent(ev('1:0:0', 'ApprovalRequested', { task: '3.big.1', grant: '5', amount: '2500000', payee: OWNER }), l)).toMatchObject({
       kind: 'ask',
-      title: 'Approval needed: 2.5 GNOT to you',
+      title: 'Approval request · 2.5 GNOT to you',
       link: '/approvals/3.big.1',
       grant: '5',
     })
@@ -123,8 +123,8 @@ describe('activity words', () => {
 
   it('counts down and formats times', () => {
     expect(countdown(1000, 1000)).toBeNull()
-    expect(countdown(1045, 1000)).toBe('45 s left')
-    expect(countdown(1000 + 272, 1000)).toBe('4 min 32 s left')
+    expect(countdown(1045, 1000)).toBe('0:45 left')
+    expect(countdown(1000 + 272, 1000)).toBe('4:32 left')
     expect(countdown(1000 + 7260, 1000)).toBe('2 h 1 min left')
     expect(ago(100, 105)).toBe('just now')
     expect(ago(100, 400)).toBe('5 min ago')

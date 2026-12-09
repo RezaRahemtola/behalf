@@ -1,12 +1,12 @@
 {{define "content"}}
 <section class="card" id="notify" data-target="{{.Target}}" data-gnotif-server="{{.GnotifServer}}" data-gnotif-network="{{.GnotifNet}}" data-vapid="{{.VAPID}}">
   <h1>Approval notifications</h1>
-  <p class="lead">Get a notification on this device when one of your agents asks you to approve a payment. Tapping it opens the request, with Approve and Reject buttons.</p>
+  <p class="lead">Get a push on this device when a payment needs your approval. Tap it to approve or reject.</p>
   <form id="form" novalidate>
     <label for="address">Your gno.land address</label>
     <input id="address" name="address" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false"
       placeholder="g1…" pattern="g1[02-9ac-hj-np-z]{38}" required>
-    <p class="hint">The owner or approver address of your grants. You are notified for requests where it is either.</p>
+    <p class="hint">Owner or approver address. You get requests for either.</p>
     <div class="actions">
       <button type="submit" class="btn btn-approve" id="enable">Turn on notifications</button>
       <button type="button" class="btn btn-quiet" id="disable">Turn off</button>
@@ -17,11 +17,11 @@
     <li id="ch-backup"><strong>Bridge push (backup)</strong> <span class="state">checking…</span></li>
   </ul>
   <p class="msg" id="msg" role="status" aria-live="polite"></p>
-  <noscript><p class="note">Notifications need JavaScript: this page registers a service worker and asks for permission.</p></noscript>
+  <noscript><p class="note">Needs JavaScript (service worker and permission prompt).</p></noscript>
   <details>
     <summary>How it works</summary>
-    <p>Two channels deliver the same alert. The main one is <a href="https://gnotif.xyz" rel="noopener noreferrer">gnotif</a>, which watches the Behalf realm on chain. The backup is this bridge's own push, used when gnotif is down or has not been set up for the realm. When both arrive, the second replaces the first.</p>
-    <p>Anyone can subscribe to any address. Notifications only contain public chain data: the amount, the payee and the grant.</p>
+    <p>Two channels send the same alert. <a href="https://gnotif.xyz" rel="noopener noreferrer">gnotif</a> watches the Behalf realm on chain. This bridge's push is the backup. If both arrive, the second replaces the first.</p>
+    <p>Anyone can subscribe to any address. Alerts carry public data only (amount, payee, grant).</p>
     <p>Realm: <code>{{.Target}}</code></p>
   </details>
 </section>

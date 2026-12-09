@@ -1,23 +1,21 @@
 import { cn } from '../lib/cn'
-import { toGnot } from '../lib/units'
+import type { Period } from '../lib/rules'
+import { toGnot, toGnot2 } from '../lib/units'
 
-// Bar is a labelled <progress>: used vs limit in ugnot.
-export function Bar({ label, used, limit, className }: { label: string; used: bigint; limit: bigint; className?: string }) {
-  const pct = limit > 0n ? Number((used * 1000n) / limit) / 10 : 0
-  const tone = pct >= 90 ? 'text-danger' : pct >= 70 ? 'text-warn' : 'text-accent'
+export const periodLabel: Record<Period, string> = { hour: 'This hour', day: 'Today', week: 'This week' }
+
+// Bar is a budget line: "0.10 of 5 GNOT spent" over a bar filled by what is spent (ugnot).
+export function Bar({ label, used, limit, verb = 'spent', className }: { label: string; used: bigint; limit: bigint; verb?: string; className?: string }) {
   return (
-    <div className={cn('flex flex-col gap-1.5', className)}>
-      <div className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="text-muted">{label}</span>
-        <span className="tabular-nums">
-          <span className="font-medium text-fg">{toGnot(used)}</span>
-          <span className="text-muted"> / {toGnot(limit)} GNOT</span>
-        </span>
-      </div>
+    <div className={cn('grid grid-cols-[1fr_auto] gap-y-1.5', className)}>
+      <span>{label}</span>
+      <span className="text-sm text-muted">
+        <span className="font-medium text-fg">{used > 0n ? toGnot2(used) : '0'}</span> of {toGnot(limit)} GNOT {verb}
+      </span>
       <progress
-        className={cn('bar', tone)}
+        className="bar col-span-2"
         max={limit > 0n ? 1000 : 1}
-        value={limit > 0n ? Number((used > limit ? limit : used) * 1000n / limit) : 0}
+        value={limit > 0n ? Number(((used > limit ? limit : used) * 1000n) / limit) : 0}
         aria-label={`${label}: ${toGnot(used)} of ${toGnot(limit)} GNOT`}
       />
     </div>

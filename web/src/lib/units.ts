@@ -39,3 +39,10 @@ export function toGnot(ugnot: bigint | number | string): string {
 export function coins(ugnot: bigint): string {
   return ugnot.toString() + 'ugnot'
 }
+
+// toGnot2 is toGnot with at least 2 decimals, for amounts in tables and stat rows.
+export function toGnot2(ugnot: bigint | number | string): string {
+  const s = toGnot(ugnot)
+  const [whole, frac = ''] = s.split('.')
+  return whole + '.' + frac.padEnd(2, '0')
+}

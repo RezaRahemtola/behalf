@@ -6,7 +6,7 @@ import { Field, GnotInput, TextInput, inputClass, selectClass } from '../compone
 import { PayeePicker } from '../components/PayeePicker'
 import { CanonicalRules, Headline, RuleList } from '../components/RuleSummary'
 import { Banner, busy, SignButton, TxStatus, useTx } from '../components/Tx'
-import { Badge, Button, Card, PageHeader, Spinner } from '../components/ui'
+import { Box, Button, ButtonLink, PageHeader, Spinner, Tag } from '../components/ui'
 import { WalletError } from '../lib/adena'
 import type { GasKey } from '../lib/api'
 import { cn } from '../lib/cn'
@@ -38,7 +38,7 @@ const STEPS = ['Agent', 'Limits', 'Review'] as const
 export function GrantNew() {
   return (
     <>
-      <PageHeader title="New grant" subtitle="Give your agent a warrant, not a wallet: a budget and rules it can’t break." />
+      <PageHeader title="New grant" />
       <ConnectGate what="grants">
         <Wizard />
       </ConnectGate>
@@ -48,21 +48,11 @@ export function GrantNew() {
 
 function Stepper({ step }: { step: number }) {
   return (
-    <ol className="mb-8 flex items-center gap-2 text-sm" aria-label="Steps">
+    <ol className="-mt-4 mb-6 flex items-center gap-1.5 text-sm text-muted" aria-label="Steps">
       {STEPS.map((s, i) => (
-        <li key={s} className="flex flex-1 items-center gap-2" aria-current={i === step ? 'step' : undefined}>
-          <span
-            className={cn(
-              'grid size-7 shrink-0 place-items-center rounded-full border text-xs font-semibold',
-              i < step && 'border-accent bg-accent text-accent-fg',
-              i === step && 'border-accent text-accent',
-              i > step && 'border-border text-muted',
-            )}
-          >
-            {i < step ? '✓' : i + 1}
-          </span>
-          <span className={cn('font-medium', i === step ? 'text-fg' : 'text-muted')}>{s}</span>
-          {i < STEPS.length - 1 && <span className="h-px flex-1 bg-border" aria-hidden />}
+        <li key={s} className="flex items-center gap-1.5" aria-current={i === step ? 'step' : undefined}>
+          <span className={cn(i === step && 'font-medium text-fg', i < step && 'text-accent')}>{s}</span>
+          {i < STEPS.length - 1 && <span aria-hidden>›</span>}
         </li>
       ))}
     </ol>
@@ -160,11 +150,8 @@ function Wizard() {
       <Stepper step={step} />
       {switched && (
         <div className="mb-6">
-          <Banner tone="warn" title={`Adena switched to ${shortAddress(address!)}.`}>
-            <p>
-              This grant is being set up for {shortAddress(owner)}. Switch Adena back to that account to continue, or start over as{' '}
-              {shortAddress(address!)}.
-            </p>
+          <Banner tone="warn" title={`Adena switched to ${shortAddress(address!)}`}>
+            <p>Switch back to {shortAddress(owner)}, or start over.</p>
             <Button variant="secondary" className="mt-2" onClick={startOver}>
               Start over as {shortAddress(address!)}
             </Button>
@@ -198,7 +185,7 @@ function Wizard() {
       )}
       {bridgeErr && step >= 1 && (
         <div className="mt-6">
-          <Banner tone="danger" title="The bridge agent can’t take this grant.">
+          <Banner tone="danger" title="Hosted agent unavailable">
             {bridgeErr}
           </Banner>
         </div>
@@ -220,7 +207,7 @@ function Wizard() {
             )}
             <Button onClick={() => void next()} disabled={switched || bridgeBusy}>
               {bridgeBusy && <Spinner />}
-              {step === 0 ? 'Next: limits' : 'Review'}
+              {step === 0 ? 'Next' : 'Review'}
             </Button>
           </div>
         </div>
@@ -251,26 +238,12 @@ function Choice({
 }) {
   const on = value === current
   return (
-    <label
-      className={cn(
-        'flex cursor-pointer gap-3 rounded-card border p-4 transition',
-        on ? 'border-accent bg-accent/5' : 'border-border bg-surface hover:border-muted',
-        disabled && 'cursor-not-allowed opacity-55 hover:border-border',
-      )}
-    >
-      <input
-        type="radio"
-        name="agentKind"
-        value={value}
-        checked={on}
-        disabled={disabled}
-        onChange={() => onPick(value)}
-        className="mt-1 accent-[var(--accent)]"
-      />
-      <span className="flex flex-col gap-1">
+    <label className={cn('flex cursor-pointer gap-3 border-b border-line py-3 last:border-0', disabled && 'cursor-not-allowed opacity-55')}>
+      <input type="radio" name="agentKind" value={value} checked={on} disabled={disabled} onChange={() => onPick(value)} className="mt-1" />
+      <span className="flex flex-col">
         <span className="flex items-center gap-2 font-medium">
           {title}
-          {badge && <Badge>{badge}</Badge>}
+          {badge && <Tag>{badge}</Tag>}
         </span>
         <span className="text-sm text-muted">{children}</span>
       </span>
@@ -282,9 +255,9 @@ function AgentStep({ form, set, err, checked, owner }: { form: GrantForm; set: S
   const { cfg } = useWallet()
   const bridgeAgents = cfg?.bridgeAgents ?? []
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-3 text-lg font-semibold">Who is the agent?</legend>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <fieldset className="flex flex-col">
+        <legend className="mb-1 text-lg font-semibold">Agent</legend>
         <Choice
           value="bridge"
           current={form.agentKind}
@@ -292,25 +265,25 @@ function AgentStep({ form, set, err, checked, owner }: { form: GrantForm; set: S
             set('agentKind', v)
             if (form.bridgeAgent === '' && bridgeAgents.length > 0) set('bridgeAgent', bridgeAgents[0]!.name)
           }}
-          title="Bridge agent"
+          title="Hosted agent"
           disabled={bridgeAgents.length === 0}
-          badge={bridgeAgents.length === 0 ? 'None here' : undefined}
+          badge={bridgeAgents.length === 0 ? 'None available' : undefined}
         >
-          An agent this Behalf bridge runs. It gets a fresh key that only you authorize, and works for you until you revoke it.
+          Runs on this bridge. Gets a fresh key that you sign for.
         </Choice>
-        <Choice value="session" current={form.agentKind} onPick={(v) => set('agentKind', v)} title="My own agent">
-          Paste your agent’s public key. Behalf turns it into a session key on your account, limited to Behalf realms and a spend allowance you set.
+        <Choice value="session" current={form.agentKind} onPick={(v) => set('agentKind', v)} title="Session key">
+          Paste its public key. It becomes a session key on your account, Behalf realms only.
         </Choice>
-        <Choice value="account" current={form.agentKind} onPick={(v) => set('agentKind', v)} title="Agent with its own account">
-          The agent already has a Gno account (g1…) and pays its own network fees.
+        <Choice value="account" current={form.agentKind} onPick={(v) => set('agentKind', v)} title="Own account">
+          Has its own g1 address. Pays its own gas.
         </Choice>
       </fieldset>
 
-      <Card className="flex flex-col gap-4 self-start">
+      <Box className="flex flex-col gap-4 self-start p-4">
         {form.agentKind === 'session' && (
           <>
             <div data-field="agentKey">
-              <Field label="Agent public key" hint="gpub1… or base64. Only the public half: the agent keeps its secret." error={err('agentKey')}>
+              <Field label="Agent public key" hint="gpub1… or base64. Public key only." error={err('agentKey')}>
                 {(p) => (
                   <textarea
                     {...p}
@@ -319,7 +292,7 @@ function AgentStep({ form, set, err, checked, owner }: { form: GrantForm; set: S
                     value={form.agentKey}
                     onChange={(e) => set('agentKey', e.target.value)}
                     placeholder="gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pq…"
-                    className={inputClass + ' resize-none font-mono text-xs'}
+                    className={inputClass + ' resize-none font-mono text-13'}
                   />
                 )}
               </Field>
@@ -332,8 +305,8 @@ function AgentStep({ form, set, err, checked, owner }: { form: GrantForm; set: S
             )}
             <div data-field="sessionLimit">
               <Field
-                label="Key spend allowance"
-                hint={`What the key may spend from your balance itself: network fees, storage deposits (about ${storagePerPayment(cfg)} GNOT per payment) and anything it sends directly. Sized for about ${DEFAULT_PAYMENTS} payments. Grant payments come from the deposit.`}
+                label="Key allowance"
+                hint={`Gas + storage from your balance. ≈${storagePerPayment(cfg)} GNOT per payment, sized for ≈${DEFAULT_PAYMENTS}.`}
                 error={err('sessionLimit')}
               >
                 {(p) => <GnotInput {...p} value={form.sessionLimit} onChange={(e) => set('sessionLimit', e.target.value)} />}
@@ -368,41 +341,37 @@ function AgentStep({ form, set, err, checked, owner }: { form: GrantForm; set: S
                   name="bridgeAgent"
                   checked={form.bridgeAgent === a.name}
                   onChange={() => set('bridgeAgent', a.name)}
-                  className="mt-1 accent-[var(--accent)]"
+                  className="mt-1"
                 />
                 <span className="flex flex-col">
                   <span className="font-medium">{a.label}</span>
-                  <span className="text-xs text-muted">{bridgeStatus(a, owner)}</span>
+                  <span className="text-13 text-muted">{bridgeStatus(a, owner)}</span>
                 </span>
               </label>
             ))}
-            {err('agent') && <p className="text-xs text-danger">{err('agent')}</p>}
-            <p className="text-xs text-muted">
-              Its key is a session key on your account, limited to Behalf realms and an allowance for network fees and storage. Grant payments come from the
-              deposit.
-            </p>
+            {err('agent') && <p className="text-13 text-danger">{err('agent')}</p>}
           </fieldset>
         )}
-      </Card>
+      </Box>
     </div>
   )
 }
 
 function bridgeStatus(a: BridgeAgent, owner: string): string {
   const until = a.expiresAt ? ' until ' + formatDate(a.expiresAt) : ''
-  if (!a.bound || (a.expiresAt && a.expiresAt * 1000 <= Date.now())) return 'Free: it gets a fresh key for this grant.'
-  if (a.master === owner) return 'Already works for you' + until + ': this grant reuses its key.'
-  return `Works for ${shortAddress(a.master ?? '')}${until}, unless they revoked its key.`
+  if (!a.bound || (a.expiresAt && a.expiresAt * 1000 <= Date.now())) return 'Available'
+  if (a.master === owner) return 'Yours' + until + ' · key reused'
+  return `In use by ${shortAddress(a.master ?? '')}${until}`
 }
 
 function Section({ title, children, hint }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-4 border-b border-border pb-6 last:border-0 last:pb-0">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-3 border-b border-line pb-6 last:border-0 last:pb-0 md:grid-cols-[180px_minmax(0,1fr)] md:gap-8">
       <div>
-        <h3 className="font-semibold">{title}</h3>
-        {hint && <p className="text-sm text-muted">{hint}</p>}
+        <h3 className="text-lg font-semibold">{title}</h3>
+        {hint && <p className="mt-0.5 text-sm text-muted">{hint}</p>}
       </div>
-      {children}
+      <div className="flex min-w-0 flex-col gap-4">{children}</div>
     </section>
   )
 }
@@ -433,17 +402,17 @@ function LimitsStep({
   const realmPayees = form.payees.filter((p) => p.startsWith('gno.land/r/'))
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <Card className="flex flex-col gap-6">
-        <Section title="Money" hint="The deposit is locked in escrow. Whatever the agent doesn’t spend, you can withdraw.">
-          <div className="grid gap-4 sm:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="flex flex-col gap-6">
+        <Section title="Budget" hint="Locked in escrow. Withdraw what’s unspent any time.">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2">
             <div data-field="budget">
-              <Field label="Total budget" error={err('budget')}>
+              <Field label="Spend up to" error={err('budget')}>
                 {(p) => <GnotInput {...p} value={form.budget} onChange={(e) => set('budget', e.target.value)} />}
               </Field>
             </div>
             <div data-field="deposit">
-              <Field label="Deposit" hint={depositLinked ? 'Same as the budget.' : 'At least the budget.'} error={err('deposit')}>
+              <Field label="Deposit" hint={depositLinked ? undefined : 'At least the budget.'} error={err('deposit')}>
                 {(p) => (
                   <GnotInput
                     {...p}
@@ -459,14 +428,14 @@ function LimitsStep({
           </div>
         </Section>
 
-        <Section title="Spending limits">
-          <div className="grid gap-4 sm:grid-cols-2">
+        <Section title="Caps">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2">
             <div data-field="periodBudget">
-              <Field label="Cap per period" hint="Leave empty for no periodic cap." error={err('periodBudget')}>
+              <Field label="Per period" error={err('periodBudget')}>
                 {(p) => (
                   <div className="flex gap-2">
                     <div className="min-w-0 flex-1">
-                      <GnotInput {...p} value={form.periodBudget} onChange={(e) => set('periodBudget', e.target.value)} />
+                      <GnotInput {...p} placeholder="No cap" value={form.periodBudget} onChange={(e) => set('periodBudget', e.target.value)} />
                     </div>
                     <select
                       aria-label="Period"
@@ -483,16 +452,16 @@ function LimitsStep({
               </Field>
             </div>
             <div data-field="maxPerCall">
-              <Field label="Max per payment" hint="Leave empty for no per-payment cap." error={err('maxPerCall')}>
-                {(p) => <GnotInput {...p} value={form.maxPerCall} onChange={(e) => set('maxPerCall', e.target.value)} />}
+              <Field label="Per payment" error={err('maxPerCall')}>
+                {(p) => <GnotInput {...p} placeholder="No cap" value={form.maxPerCall} onChange={(e) => set('maxPerCall', e.target.value)} />}
               </Field>
             </div>
           </div>
         </Section>
 
-        <Section title="Who it can pay" hint="Payments to anyone else are refused on chain, whatever the agent is told.">
+        <Section title="Payees" hint="Anyone else is blocked on chain.">
           <div data-field="payees">
-            <Field label="Payees" error={err('payees')}>
+            <Field label={<span className="sr-only">Payees</span>} error={err('payees')}>
               {(p) => (
                 <PayeePicker
                   id={p.id}
@@ -507,11 +476,11 @@ function LimitsStep({
           </div>
         </Section>
 
-        <Section title="Approval" hint="Payments above the threshold wait for a one-click approval.">
-          <div className="grid gap-4 sm:grid-cols-2">
+        <Section title="Approval" hint="Above this, payments wait for the approver.">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2">
             <div data-field="approveAbove">
-              <Field label="Ask for approval above" hint="Leave empty to never ask." error={err('approveAbove')}>
-                {(p) => <GnotInput {...p} value={form.approveAbove} onChange={(e) => set('approveAbove', e.target.value)} />}
+              <Field label="Approval threshold" error={err('approveAbove')}>
+                {(p) => <GnotInput {...p} placeholder="Never" value={form.approveAbove} onChange={(e) => set('approveAbove', e.target.value)} />}
               </Field>
             </div>
             <fieldset className="flex flex-col gap-1.5" data-field="approver">
@@ -525,12 +494,11 @@ function LimitsStep({
                     setOtherApprover(false)
                     set('approver', '')
                   }}
-                  className="accent-[var(--accent)]"
                 />
-                Me <span className="font-mono text-xs text-muted">{shortAddress(me)}</span>
+                Me <span className="text-13 text-muted">{shortAddress(me)}</span>
               </label>
               <label className="flex items-center gap-2 text-sm">
-                <input type="radio" name="approver" checked={otherApprover} onChange={() => setOtherApprover(true)} className="accent-[var(--accent)]" />
+                <input type="radio" name="approver" checked={otherApprover} onChange={() => setOtherApprover(true)} />
                 Someone else
               </label>
               {otherApprover && (
@@ -544,39 +512,37 @@ function LimitsStep({
                   className="font-mono"
                 />
               )}
-              {err('approver') && <p className="text-xs text-danger">{err('approver')}</p>}
+              {err('approver') && <p className="text-13 text-danger">{err('approver')}</p>}
             </fieldset>
           </div>
         </Section>
 
-        <Section title="Duration and sub-agents">
-          <div className="grid gap-4 sm:grid-cols-2">
+        <Section title="End date and sub-grants">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2">
             <div data-field="expiry">
               {form.agentKind === 'bridge' ? (
                 <div className="flex flex-col gap-1.5 text-sm">
                   <span className="font-medium">Ends</span>
-                  <p className="text-muted">
-                    With the agent’s key: bridge agents work for at most {Math.round((bridgeTtl ?? 86400) / 3600)} hours, then the grant ends too.
-                  </p>
-                  {err('expiry') && <p className="text-xs text-danger">{err('expiry')}</p>}
+                  <p className="text-muted">In {Math.round((bridgeTtl ?? 86400) / 3600)} h, when the hosted agent’s key expires.</p>
+                  {err('expiry') && <p className="text-13 text-danger">{err('expiry')}</p>}
                 </div>
               ) : (
-                <Field label="Ends on" hint="The grant and the agent’s key stop working after this day." error={err('expiry')}>
+                <Field label="Ends on" hint="Grant and key expire at end of day." error={err('expiry')}>
                   {(p) => <TextInput {...p} type="date" value={form.expiry} onChange={(e) => set('expiry', e.target.value)} />}
                 </Field>
               )}
             </div>
             <div data-field="subMax">
-              <Field label="Sub-delegation cap" hint="How much the agent may pass on to other agents. 0 = none." error={err('subMax')}>
+              <Field label="Sub-grant limit" hint="0 = none" error={err('subMax')}>
                 {(p) => <GnotInput {...p} value={form.subMax} onChange={(e) => set('subMax', e.target.value)} />}
               </Field>
             </div>
           </div>
         </Section>
 
-        <details className="rounded-lg border border-border">
+        <details className="rounded-md border border-border">
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium select-none">Advanced</summary>
-          <div className="grid gap-4 border-t border-border p-4 sm:grid-cols-2">
+          <div className="grid gap-4 border-t border-line p-4 sm:grid-cols-2">
             <div data-field="min">
               <Field label="Min per payment" error={err('min')}>
                 {(p) => <GnotInput {...p} value={form.min} onChange={(e) => set('min', e.target.value)} />}
@@ -588,14 +554,14 @@ function LimitsStep({
               </Field>
             </div>
             <div data-field="notBefore">
-              <Field label="Starts on" hint="Leave empty to start now." error={err('notBefore')}>
+              <Field label="Starts on" hint="Empty = now" error={err('notBefore')}>
                 {(p) => <TextInput {...p} type="date" value={form.notBefore} onChange={(e) => set('notBefore', e.target.value)} />}
               </Field>
             </div>
             <fieldset className="flex flex-col gap-1.5" data-field="charge">
-              <legend className="mb-1.5 text-sm font-medium">May pull payments</legend>
+              <legend className="mb-1.5 text-sm font-medium">Pull payments</legend>
               {realmPayees.length === 0 ? (
-                <p className="text-xs text-muted">Add a realm payee to let it charge the grant directly (subscriptions).</p>
+                <p className="text-13 text-muted">Add a realm payee first. It can then charge the grant directly.</p>
               ) : (
                 realmPayees.map((p) => (
                   <label key={p} className="flex items-center gap-2 text-sm">
@@ -603,29 +569,28 @@ function LimitsStep({
                       type="checkbox"
                       checked={form.charge.includes(p)}
                       onChange={(e) => set('charge', e.target.checked ? [...form.charge, p] : form.charge.filter((c) => c !== p))}
-                      className="accent-[var(--accent)]"
                     />
                     {payeeLabel(p, labels)}
                   </label>
                 ))
               )}
-              {err('charge') && <p className="text-xs text-danger">{err('charge')}</p>}
+              {err('charge') && <p className="text-13 text-danger">{err('charge')}</p>}
             </fieldset>
           </div>
         </details>
-      </Card>
+      </div>
 
-      <aside className="lg:sticky lg:top-20 lg:self-start">
-        <Card className="flex flex-col gap-3">
-          <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">In plain English</h3>
+      <aside className="lg:sticky lg:top-6 lg:self-start">
+        <Box className="flex flex-col gap-3 p-4">
+          <h3 className="text-lg font-semibold">Summary</h3>
           {checked.rules ? (
             <>
-              <Headline rules={checked.rules} approver={checked.approver} labels={labels} className="text-base font-medium" />
-              <RuleList rules={checked.rules} approver={checked.approver} labels={labels} />
+              <Headline rules={checked.rules} approver={checked.approver} labels={labels} />
+              <RuleList rules={checked.rules} approver={checked.approver} labels={labels} className="border-t border-line pt-1 text-sm" />
             </>
           ) : form.payees.length === 0 ? (
             <p className="text-sm text-muted" aria-live="polite">
-              Add at least one payee to see the summary.
+              Add a payee to see the summary.
             </p>
           ) : (
             <ul className="flex flex-col gap-1 text-sm text-danger" aria-live="polite">
@@ -634,7 +599,7 @@ function LimitsStep({
               ))}
             </ul>
           )}
-        </Card>
+        </Box>
       </aside>
     </div>
   )
@@ -766,101 +731,100 @@ function ReviewStep({
   const needsSecond = landed && isSession && mode === 'split' && !bridge?.reuse
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <Card className="flex flex-col gap-6">
-        <div>
-          <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">Your agent</h3>
-          <Headline rules={rules} approver={checked.approver} labels={labels} className="mt-2 text-xl font-semibold tracking-tight" />
-        </div>
-        <RuleList rules={rules} approver={checked.approver} labels={labels} />
-        <dl className="grid gap-3 text-sm sm:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="flex flex-col gap-6">
+        <Headline rules={rules} approver={checked.approver} labels={labels} className="text-xl font-medium" />
+        <RuleList rules={rules} approver={checked.approver} labels={labels} className="border-t border-line pt-1" />
+        <dl className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
           <div>
-            <dt className="text-muted">Agent</dt>
+            <dt className="text-sm text-muted">Agent</dt>
             <dd className="mt-0.5 flex items-center gap-2">
               <Address value={agent.address} />
-              <Badge>{isSession ? 'session key' : 'account'}</Badge>
+              <Tag>{isSession ? 'Session key' : 'Own account'}</Tag>
             </dd>
           </div>
           <div>
-            <dt className="text-muted">Approver</dt>
+            <dt className="text-sm text-muted">Approver</dt>
             <dd className="mt-0.5">{checked.approver === owner ? 'You' : <Address value={checked.approver} />}</dd>
           </div>
         </dl>
         {bridge && (
           <Banner tone="info" title={`${bridge.label}’s key`}>
             {bridge.reuse
-              ? `This grant reuses the key ${bridge.label} already holds for you (until ${formatDate(bridge.expiresAt)}). Nothing else is signed for it.`
-              : `This transaction also registers the key the bridge drew for ${bridge.label} as a session key on your account: it can call Behalf realms (gno.land/r/${shortAddress(cfg?.namespace ?? '')}/…) until ${formatDate(checked.expires)} and spend up to ${toGnot(checked.sessionLimit)} GNOT of your balance. That covers fees + storage, not payments (those come from the grant). The secret half never leaves the bridge; revoke the key any time on the Sessions page.`}
+              ? `Reuses ${bridge.label}’s key, valid until ${formatDate(bridge.expiresAt)}. Nothing else to sign.`
+              : `Also registers ${bridge.label}’s key on your account. Behalf realms only · until ${formatDate(checked.expires)} · ${toGnot(checked.sessionLimit)} GNOT key allowance for gas + storage. Payments come from the deposit. Revoke any time under Keys.`}
           </Banner>
         )}
         {isSession && !bridge && (
-          <Banner tone="info" title="The agent’s session key">
-            A key on your account that can call Behalf realms (gno.land/r/{shortAddress(cfg?.namespace ?? '')}/…, including its agents) until{' '}
-            {formatDate(checked.expires)}. It may spend up to {toGnot(checked.sessionLimit)} GNOT of your balance itself: network fees, storage
-            deposits (about {storagePerPayment(cfg)} GNOT per payment) and anything it sends directly. Grant payments come from the deposit, not
-            from this. You can revoke it any time.
+          <Banner tone="info" title="Session key">
+            Behalf realms only · until {formatDate(checked.expires)} · {toGnot(checked.sessionLimit)} GNOT key allowance (gas + storage, ≈
+            {storagePerPayment(cfg)} GNOT per payment). Payments come from the deposit. Revocable any time.
           </Banner>
         )}
         <CanonicalRules rules={checked.stored} />
-      </Card>
+      </div>
 
       <aside className="flex flex-col gap-4 lg:sticky lg:top-20 lg:self-start">
-        <Card className="flex flex-col gap-3">
-          <dl className="flex flex-col gap-2 text-sm">
+        <Box className="flex flex-col gap-3 p-4">
+          <dl className="flex flex-col gap-2">
             <div className="flex justify-between">
-              <dt className="text-muted">Deposit (escrow)</dt>
-              <dd className="font-medium tabular-nums">{toGnot(checked.deposit)} GNOT</dd>
+              <dt className="text-muted">Deposit</dt>
+              <dd>{toGnot(checked.deposit)} GNOT</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-muted">Network fee</dt>
-              <dd className="tabular-nums">{toGnot(fee)} GNOT</dd>
+              <dt className="text-muted">Gas</dt>
+              <dd>{toGnot(fee)} GNOT</dd>
             </div>
-            <div className="flex justify-between border-t border-border pt-2">
-              <dt className="font-medium">You send</dt>
-              <dd className="font-semibold tabular-nums">{toGnot(checked.deposit + fee)} GNOT</dd>
+            <div className="flex justify-between border-t border-line pt-2 text-lg font-semibold">
+              <dt>Total</dt>
+              <dd>{toGnot(checked.deposit + fee)} GNOT</dd>
             </div>
           </dl>
           {!sent && (
             <>
-              <SignButton state={tx.state} onClick={sign} className="w-full" disabled={landing === 'checking' || switched}>
+              <SignButton state={tx.state} onClick={sign} size="lg" className="w-full" disabled={landing === 'checking' || switched}>
                 Sign in Adena
               </SignButton>
-              <Button variant="ghost" onClick={onBack} disabled={busy(tx.state) || landing === 'checking'}>
-                Edit limits
+              <Button variant="secondary" onClick={onBack} disabled={busy(tx.state) || landing === 'checking'}>
+                Back
               </Button>
             </>
           )}
-          {snapError && <Banner tone="danger" title="Can’t reach the Behalf bridge.">Nothing was sent. Try again in a moment.</Banner>}
+          {snapError && <Banner tone="danger" title="Bridge unreachable">Nothing sent. Retry in a moment.</Banner>}
           {unverified || landing === 'checking' ? null : (
-            <TxStatus state={tx.state} success={tx.state.phase === 'ok' && tx.state.id ? `Grant #${tx.state.id} is open.` : undefined} />
+            <TxStatus state={tx.state} success={tx.state.phase === 'ok' && tx.state.id ? `Grant #${tx.state.id} is open` : undefined} />
           )}
           {landing === 'checking' && (
-            <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Checking whether the grant was opened…</span>} />
+            <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Checking for the grant…</span>} />
           )}
           {unverified && !landed && landing !== 'lost' && (
             <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Sent, confirming…</span>}>
-              The transaction went out. Waiting for the grant to appear on chain; don’t sign again.
+              Don’t sign again.
             </Banner>
           )}
-          {unverified && landed && <Banner tone="ok" title={`Grant #${landed} is open.`} />}
+          {unverified && landed && <Banner tone="ok" title={`Grant #${landed} is open`} />}
           {landing === 'lost' && !landed && (
-            <Banner tone="warn" title="Sent, not confirmed yet.">
-              It will appear in <Link to="/grants" className="underline">your grants</Link> once the chain confirms it. Don’t sign again.
+            <Banner tone="warn" title="Sent, not confirmed yet">
+              It appears in{' '}
+              <Link to="/grants" className="link">
+                Grants
+              </Link>{' '}
+              once confirmed. Don’t sign again.
             </Banner>
           )}
           {landing === 'redrawn' && (
-            <Banner tone="info" title="The agent got a fresh key.">
-              The one drawn earlier was over 10 minutes old, so the bridge drew a new one. Check the agent address and sign again.
+            <Banner tone="info" title="New agent key">
+              The earlier key was over 10 min old. Check the address, then sign.
             </Banner>
           )}
           {landing === 'noSplit' && (
-            <Banner tone="danger" title="Adena couldn’t sign the grant and the agent’s key together.">
-              A bridge agent needs both in one transaction, so nothing was sent. Try again, or update Adena.
+            <Banner tone="danger" title="Adena can’t sign grant + key in one tx">
+              Hosted agents need both in one tx. Nothing sent. Retry, or update Adena.
             </Banner>
           )}
           {landing === 'offerSplit' && (
-            <Banner tone="warn" title="Adena couldn’t sign both steps at once.">
-              <p>Open the grant first, then give the agent its key in a second signature.</p>
+            <Banner tone="warn" title="Sign in two steps">
+              <p>Adena can’t sign both at once. Open the grant, then add the key.</p>
               <Button
                 variant="secondary"
                 className="mt-2"
@@ -874,7 +838,7 @@ function ReviewStep({
               </Button>
             </Banner>
           )}
-        </Card>
+        </Box>
         {needsSecond && <FinishSetupStep id={landed} checked={checked} owner={owner} switched={switched} onDone={() => void bindAgent()} />}
         {bridge && !bridge.reuse && bind.phase !== 'idle' && (
           <BindStatus label={bridge.label} state={bind} retry={() => void bindAgent()} />
@@ -887,11 +851,11 @@ function ReviewStep({
 
 function BindStatus({ label, state, retry }: { label: string; state: { phase: string; msg?: string }; retry: () => void }) {
   if (state.phase === 'binding') {
-    return <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Handing the key to {label}…</span>} />
+    return <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Sending the key to {label}…</span>} />
   }
-  if (state.phase === 'bound') return <Banner tone="ok" title={`${label} is live with its new key.`} />
+  if (state.phase === 'bound') return <Banner tone="ok" title={`${label} is ready.`} />
   return (
-    <Banner tone="warn" title={`${label} hasn’t taken its key yet.`}>
+    <Banner tone="warn" title={`${label} hasn’t picked up its key.`}>
       <p>{state.msg}</p>
       <Button variant="secondary" className="mt-2" onClick={retry}>
         Try again
@@ -916,9 +880,9 @@ function FinishSetupStep({
   const second = useTx(owner)
   const agent = checked.agent!
   return (
-    <Card className="flex flex-col gap-3">
-      <h3 className="font-semibold">Finish setup</h3>
-      <p className="text-sm text-muted">Give the agent its session key so it can act on grant #{id}.</p>
+    <Box className="flex flex-col gap-3 p-4">
+      <h3 className="text-lg font-semibold">Finish setup</h3>
+      <p className="text-sm text-muted">Add the agent’s session key to activate grant #{id}.</p>
       {second.state.phase !== 'ok' && (
         <SignButton
           disabled={switched}
@@ -934,8 +898,8 @@ function FinishSetupStep({
           Create session key in Adena
         </SignButton>
       )}
-      <TxStatus state={second.state} success="The agent’s key is live." />
-    </Card>
+      <TxStatus state={second.state} success="Session key active" />
+    </Box>
   )
 }
 
@@ -991,34 +955,34 @@ function Opened({ id, expected, owner }: { id: string; expected: string; owner: 
 
   const same = stored !== null && stored === expected
   return (
-    <Card className="flex flex-col gap-3">
+    <Box className="flex flex-col gap-3 p-4">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold">Grant #{id}</h3>
-        {stored !== null && <Badge tone={same ? 'ok' : 'danger'}>{same ? 'Rules match' : 'Rules differ'}</Badge>}
+        <h3 className="text-lg font-semibold">Grant #{id}</h3>
+        {stored !== null && <Tag tone={same ? 'green' : 'red'}>{same ? 'Rules match' : 'Rules differ'}</Tag>}
       </div>
-      <div className="flex flex-col gap-2 text-xs">
+      <div className="flex flex-col gap-2 text-13">
         <p className="text-muted">You reviewed</p>
-        <code className="rounded-lg bg-bg p-2 font-mono break-all">{expected}</code>
+        <code className="rounded-md bg-sunk p-2 font-mono text-xs break-all">{expected}</code>
         <p className="text-muted">Stored on chain</p>
-        <code className="rounded-lg bg-bg p-2 font-mono break-all">{stored ?? '…'}</code>
+        <code className="rounded-md bg-sunk p-2 font-mono text-xs break-all">{stored ?? '…'}</code>
       </div>
       <p className="flex items-center gap-2 text-sm text-muted" aria-live="polite">
         {listed === 'wait' && (
           <>
-            <Spinner /> Adding it to your grants…
+            <Spinner /> Waiting for the grants list…
           </>
         )}
         {listed === 'yes' && <span className="text-ok">Listed in your grants.</span>}
-        {listed === 'slow' && 'The list is catching up; it will appear shortly.'}
+        {listed === 'slow' && 'Grants list is behind. It will appear shortly.'}
       </p>
       <div className="flex gap-2">
-        <Link to={'/grants/' + id} className="flex-1 rounded-lg bg-accent px-4 py-2 text-center text-sm font-semibold text-accent-fg hover:brightness-110">
+        <ButtonLink to={'/grants/' + id} className="flex-1">
           View grant
-        </Link>
-        <Link to="/grants" className="rounded-lg border border-border px-4 py-2 text-sm hover:border-muted">
+        </ButtonLink>
+        <ButtonLink to="/grants" variant="secondary">
           All grants
-        </Link>
+        </ButtonLink>
       </div>
-    </Card>
+    </Box>
   )
 }

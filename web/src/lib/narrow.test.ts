@@ -65,14 +65,14 @@ describe('checkDelegate', () => {
 
   it('reports narrowing and child errors on their fields', () => {
     const at = (over: object) => checkDelegate({ ...base(), ...over }, parent, 1_800_000_000).errors
-    expect(at({ budget: '2' }).budget).toMatch(/above what this grant may pass on/)
-    expect(at({ maxPerCall: '' }).maxPerCall).toMatch(/must be set/)
-    expect(at({ maxPerCall: '6' }).maxPerCall).toMatch(/no higher/)
+    expect(at({ budget: '2' }).budget).toMatch(/exceeds this grant’s sub-grant limit/)
+    expect(at({ maxPerCall: '' }).maxPerCall).toMatch(/Set a max per payment/)
+    expect(at({ maxPerCall: '6' }).maxPerCall).toMatch(/at most this grant’s/)
     expect(at({ child: addr('agent') }).child).toMatch(/must differ/)
     expect(at({ child: addr('approver') }).child).toMatch(/must differ/)
     expect(at({ payees: [] }).payees).toMatch(/at least one payee/)
-    expect(at({ subMax: '0.6' }).subMax).toMatch(/can’t exceed the total budget/)
-    expect(checkDelegate(base(), grant(`budget=10;payees=${addr1}`), 1).errors.rules).toMatch(/doesn’t allow sub-delegation/)
+    expect(at({ subMax: '0.6' }).subMax).toMatch(/Sub-grant limit can’t exceed the budget/)
+    expect(checkDelegate(base(), grant(`budget=10;payees=${addr1}`), 1).errors.rules).toMatch(/sub-grant limit is 0/)
   })
 
   it('takes a session key, whose session ends with the sub-grant within 90 days', () => {
@@ -109,11 +109,11 @@ describe('checkDelegate', () => {
     expect(reusedSessionProblem(s, pkg, 100)).toBeNull()
     expect(reusedSessionProblem({ ...s, allowPaths: ['*'] }, pkg, 50)).toBeNull()
     expect(reusedSessionProblem({ ...s, allowPaths: ['vm/exec:' + pkg] }, pkg, 50)).toBeNull()
-    expect(reusedSessionProblem({ ...s, allowPaths: ['vm/exec:gno.land/r/' + ns + '/agents'] }, pkg, 50)).toMatch(/can’t call Behalf/)
-    expect(reusedSessionProblem({ ...s, allowPaths: ['vm/exec:gno.land/r/' + ns.slice(0, -1)] }, pkg, 50)).toMatch(/can’t call Behalf/)
-    expect(reusedSessionProblem({ ...s, allowPaths: ['bank/send'] }, pkg, 50)).toMatch(/can’t call Behalf/)
-    expect(reusedSessionProblem(s, pkg, 101)).toMatch(/before the sub-grant does/)
-    expect(reusedSessionProblem(s, pkg, 0)).toMatch(/before the sub-grant does/)
+    expect(reusedSessionProblem({ ...s, allowPaths: ['vm/exec:gno.land/r/' + ns + '/agents'] }, pkg, 50)).toMatch(/can’t call Behalf realms/)
+    expect(reusedSessionProblem({ ...s, allowPaths: ['vm/exec:gno.land/r/' + ns.slice(0, -1)] }, pkg, 50)).toMatch(/can’t call Behalf realms/)
+    expect(reusedSessionProblem({ ...s, allowPaths: ['bank/send'] }, pkg, 50)).toMatch(/can’t call Behalf realms/)
+    expect(reusedSessionProblem(s, pkg, 101)).toMatch(/before the sub-grant\./)
+    expect(reusedSessionProblem(s, pkg, 0)).toMatch(/before the sub-grant\./)
   })
 })
 
@@ -121,14 +121,14 @@ describe('errors', () => {
   it('maps realm panics and keeps the raw log', () => {
     const e = new WalletError('failed', 'x', { log: 'VM call panic: behalf: deposit below budget\nstack…' })
     expect(explain(e)).toEqual({ title: 'The deposit must cover the whole budget.', detail: 'VM call panic: behalf: deposit below budget\nstack…' })
-    expect(realmMessage('behalf: policy: approve_above: must be < max')).toMatch(/approval threshold/)
+    expect(realmMessage('behalf: policy: approve_above: must be < max')).toMatch(/Approval threshold/)
     expect(realmMessage('behalf: something new')).toBeNull()
     expect(explain(new WalletError('failed', 'x', { log: 'out of gas' })).title).toBe('The transaction failed on chain.')
-    expect(explain(new WalletError('rejected', 'x')).title).toBe('You declined the request in Adena.')
+    expect(explain(new WalletError('rejected', 'x')).title).toBe('Declined in Adena.')
     expect(explain(new WalletError('wrong_account', 'Switch Adena account to g1abc')).title).toBe('Switch Adena account to g1abc')
     expect(policyMessage('policy: payees: invalid payee g1x')).toBe('“g1x” is not a g1 address or a gno.land/r/ realm.')
     expect(reasonMessage('bad_state')).toMatch(/deadline hasn’t passed/)
-    expect(reasonMessage('unverified: boom')).toMatch(/could not be confirmed/)
+    expect(reasonMessage('unverified: boom')).toMatch(/not confirmed yet/)
   })
 })
 

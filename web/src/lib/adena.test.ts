@@ -116,7 +116,7 @@ describe('wallet', () => {
       .sign([mCall(OWNER, PKG, 'Approve', [])], { signer: OWNER, gasKey: 'Approve' })
       .catch((e: unknown) => e)
     expect(err).toBeInstanceOf(WalletError)
-    expect(err).toMatchObject({ kind: 'wrong_account', message: 'Switch Adena account to ' + OWNER })
+    expect(err).toMatchObject({ kind: 'wrong_account', message: 'Switch Adena to g1jg8mtu…sqf5' })
     expect(f.a.DoContract).not.toHaveBeenCalled()
   })
 

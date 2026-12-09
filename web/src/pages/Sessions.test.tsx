@@ -64,19 +64,18 @@ describe('Sessions', () => {
         <App />
       </MemoryRouter>,
     )
-    expect(await screen.findByText('You have 15 of 16 session keys.')).toBeInTheDocument()
+    expect(await screen.findByText('15 of 16 session keys used')).toBeInTheDocument()
     const items = screen.getAllByRole('listitem')
     expect(items[0]).toHaveTextContent('g1filler91')
     expect(items[1]).toHaveTextContent('g1filler90')
     const mine = items.find((li) => li.textContent?.includes('Behalf demo agent'))!
-    expect(mine).toHaveTextContent('Run by this bridge')
-    expect(await within(mine).findByText(/Acts for/)).toHaveTextContent('Acts for grant #7.')
+    expect(await within(mine).findByText(/^Grants/)).toHaveTextContent('Grants #7')
     expect(within(mine).getByRole('alert')).toHaveTextContent('Over 80% used')
     fireEvent.click(within(mine).getByRole('button', { name: 'Revoke key' }))
-    expect(within(mine).getByText(/Grant #7 stops working with it\. Behalf demo agent becomes free/)).toBeInTheDocument()
+    expect(within(mine).getByText(/Stops grant #7\. Behalf demo agent becomes available\./)).toBeInTheDocument()
     fireEvent.click(within(mine).getByRole('button', { name: 'Revoke in Adena' }))
     await waitFor(() => expect(screen.queryByText('Behalf demo agent')).toBeNull())
-    expect(screen.getByText('14 of 16')).toBeInTheDocument()
+    expect(screen.getByText(/14 of 16 used/)).toBeInTheDocument()
     const [tx] = DoContract.mock.calls[0] as unknown as [{ messages: unknown[] }]
     expect(tx.messages).toEqual([{ type: '/auth.m_revoke_session', value: { creator: OWNER, session_key: PK } }])
   })

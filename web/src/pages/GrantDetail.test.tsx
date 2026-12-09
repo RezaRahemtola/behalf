@@ -88,15 +88,15 @@ describe('GrantDetail', () => {
   it('revokes the grant and the agent session key in one tx', async () => {
     const doContract = setup([grant()])
     at('/grants/3')
-    expect(await screen.findByText('Live')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Revoke.*Stop the agent/ }))
+    expect(await screen.findByText('Active')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
     const dialog = screen.getByRole('dialog', { name: 'Revoke grant #3?' })
-    expect(within(dialog).getByText(/0.3 GNOT already held/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/0.3 GNOT held stays held/)).toBeInTheDocument()
     const box = within(dialog).getByRole('checkbox', { name: /Also revoke the agent’s session key/ })
     await vi.waitFor(() => expect(box).toBeChecked())
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke grant' }))
-    expect(await within(dialog).findByText('Revoked, confirmed on chain.')).toBeInTheDocument()
+    expect(await within(dialog).findByText(/^Grant revoked/)).toBeInTheDocument()
     const [tx] = doContract.mock.calls[0] as unknown as [Record<string, unknown>]
     expect(tx.messages).toEqual([
       { type: '/vm.m_call', value: { caller: OWNER, send: '', pkg_path: ESCROW, func: 'RevokeGrant', args: ['3'] } },
@@ -109,13 +109,13 @@ describe('GrantDetail', () => {
   it('leaves the session key alone by default when another grant uses it', async () => {
     const doContract = setup([grant(), grant({ id: 5, root: 5 })])
     at('/grants/3')
-    expect(await screen.findByText('Live')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Revoke.*Stop the agent/ }))
+    expect(await screen.findByText('Active')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
     const dialog = screen.getByRole('dialog', { name: 'Revoke grant #3?' })
-    expect(await within(dialog).findByText(/also acts for your grant #5/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/This key also serves grant #5/)).toBeInTheDocument()
     expect(within(dialog).getByRole('checkbox', { name: /Also revoke/ })).not.toBeChecked()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke grant' }))
-    expect(await within(dialog).findByText('Revoked, confirmed on chain.')).toBeInTheDocument()
+    expect(await within(dialog).findByText(/^Grant revoked/)).toBeInTheDocument()
     const [tx] = doContract.mock.calls[0] as unknown as [{ messages: unknown[] }]
     expect(tx.messages).toEqual([{ type: '/vm.m_call', value: { caller: OWNER, send: '', pkg_path: ESCROW, func: 'RevokeGrant', args: ['3'] } }])
   })
@@ -123,10 +123,10 @@ describe('GrantDetail', () => {
   it('asks for an explicit choice when the shared-key check fails', async () => {
     const doContract = setup([grant()], true)
     at('/grants/3')
-    expect(await screen.findByText('Live')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Revoke.*Stop the agent/ }))
+    expect(await screen.findByText('Active')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
     const dialog = screen.getByRole('dialog', { name: 'Revoke grant #3?' })
-    expect(await within(dialog).findByText('Couldn’t check whether this key also serves your other grants.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Couldn’t check this key’s other grants')).toBeInTheDocument()
     expect(within(dialog).queryByRole('checkbox')).toBeNull()
     const sign = within(dialog).getByRole('button', { name: 'Revoke grant' })
     expect(sign).toBeDisabled()
@@ -134,7 +134,7 @@ describe('GrantDetail', () => {
     expect(sign).toBeEnabled()
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Revoke the key too' }))
     fireEvent.click(sign)
-    expect(await within(dialog).findByText('Revoked, confirmed on chain.')).toBeInTheDocument()
+    expect(await within(dialog).findByText(/^Grant revoked/)).toBeInTheDocument()
     const [tx] = doContract.mock.calls[0] as unknown as [{ messages: Array<{ type: string }> }]
     expect(tx.messages.map((m) => m.type)).toEqual(['/vm.m_call', '/auth.m_revoke_session'])
   })
@@ -142,10 +142,10 @@ describe('GrantDetail', () => {
   it('caps a withdrawal at the free funds and explains held funds', async () => {
     const doContract = setup([grant()])
     at('/grants/3')
-    await screen.findByText('Live')
+    await screen.findByText('Active')
     fireEvent.click(screen.getByRole('button', { name: /^Withdraw/ }))
-    const dialog = screen.getByRole('dialog', { name: 'Withdraw funds' })
-    expect(within(dialog).getByText(/returns to free funds only after/)).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Withdraw' })
+    expect(within(dialog).getByText(/Becomes free only if voided or reclaimed/)).toBeInTheDocument()
     fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '9' } })
     expect(within(dialog).getByText('At most 8.1 GNOT is free.')).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Withdraw in Adena' })).toBeDisabled()
@@ -206,9 +206,9 @@ function subWorld(o: { sessions?: Array<Record<string, unknown>>; bridge?: Recor
 
 async function openDelegate() {
   at('/grants/3')
-  await screen.findByText('Live')
-  fireEvent.click(screen.getByRole('button', { name: /^Create a sub-grant/ }))
-  const dialog = screen.getByRole('dialog', { name: 'Create a sub-grant' })
+  await screen.findByText('Active')
+  fireEvent.click(screen.getByRole('button', { name: 'Sub-grant' }))
+  const dialog = screen.getByRole('dialog', { name: 'Sub-grant' })
   fireEvent.change(within(dialog).getByLabelText('Budget'), { target: { value: '0.5' } })
   return dialog
 }
@@ -222,10 +222,10 @@ describe('Sub-grant dialog', () => {
   it('delegates to a session key and creates the key in the same tx', async () => {
     const { doContract } = subWorld({})
     const dialog = await openDelegate()
-    fireEvent.click(within(dialog).getByRole('radio', { name: /Agent with a session key/ }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Session key/ }))
     fireEvent.change(within(dialog).getByLabelText('Sub-agent public key'), { target: { value: CHILD.gpub } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
-    expect(await within(dialog).findByText('Sub-grant #9 created.')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sign in Adena' }))
+    expect(await within(dialog).findByText(/^Sub-grant #9 created/)).toBeInTheDocument()
     const msgs = txMsgs(doContract)
     expect(msgs.map((m) => m.type)).toEqual(['/vm.m_call', '/auth.m_create_session'])
     expect(msgs[0]!.value).toMatchObject({ func: 'DelegateGrant', args: ['3', CHILD.address, 'session', `budget=500000;max=5000000;payees=${PAYEE};period=day`] })
@@ -236,10 +236,10 @@ describe('Sub-grant dialog', () => {
     const w = subWorld({})
     const { doContract } = subWorld({ sessions: [w.live] })
     const dialog = await openDelegate()
-    fireEvent.click(within(dialog).getByRole('radio', { name: /Agent with a session key/ }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Session key/ }))
     fireEvent.change(within(dialog).getByLabelText('Sub-agent public key'), { target: { value: CHILD.gpub } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
-    expect(await within(dialog).findByText('Sub-grant #9 created.')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sign in Adena' }))
+    expect(await within(dialog).findByText(/^Sub-grant #9 created/)).toBeInTheDocument()
     expect(txMsgs(doContract).map((m) => m.value.func ?? m.type)).toEqual(['DelegateGrant'])
   })
 
@@ -247,7 +247,7 @@ describe('Sub-grant dialog', () => {
     const w = subWorld({})
     for (const [s, msg] of [
       [{ ...w.live, allowPaths: ['vm/exec:gno.land/r/someone'] }, /can’t call Behalf/],
-      [{ ...w.live, expiresAt: END - 1 }, /ends .* before the sub-grant does/],
+      [{ ...w.live, expiresAt: END - 1 }, /ends .* before the sub-grant\./],
     ] as const) {
       const { doContract } = subWorld({ sessions: [s] })
       const r = render(
@@ -255,13 +255,13 @@ describe('Sub-grant dialog', () => {
           <App />
         </MemoryRouter>,
       )
-      await screen.findByText('Live')
-      fireEvent.click(screen.getByRole('button', { name: /^Create a sub-grant/ }))
-      const dialog = screen.getByRole('dialog', { name: 'Create a sub-grant' })
+      await screen.findByText('Active')
+      fireEvent.click(screen.getByRole('button', { name: 'Sub-grant' }))
+      const dialog = screen.getByRole('dialog', { name: 'Sub-grant' })
       fireEvent.change(within(dialog).getByLabelText('Budget'), { target: { value: '0.5' } })
-      fireEvent.click(within(dialog).getByRole('radio', { name: /Agent with a session key/ }))
+      fireEvent.click(within(dialog).getByRole('radio', { name: /^Session key/ }))
       fireEvent.change(within(dialog).getByLabelText('Sub-agent public key'), { target: { value: CHILD.gpub } })
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Sign in Adena' }))
       expect(await within(dialog).findByText(msg)).toBeInTheDocument()
       expect(doContract).not.toHaveBeenCalled()
       r.unmount()
@@ -271,9 +271,9 @@ describe('Sub-grant dialog', () => {
   it('delegates to a bridge agent on a fresh key, then hands it the key', async () => {
     const { doContract, posts } = subWorld({ bridge: { name: 'app-agent', label: 'Behalf demo agent', bound: false, maxTtlSeconds: 86400 } })
     const dialog = await openDelegate()
-    fireEvent.click(within(dialog).getByRole('radio', { name: /^Bridge agent/ }))
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
-    expect(await within(dialog).findByText('The bridge agent is live with its key.')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Hosted agent/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sign in Adena' }))
+    expect(await within(dialog).findByText('Hosted agent ready')).toBeInTheDocument()
     const msgs = txMsgs(doContract)
     expect(msgs.map((m) => m.type)).toEqual(['/vm.m_call', '/auth.m_create_session'])
     expect(msgs[0]!.value).toMatchObject({ args: ['3', CHILD.address, 'session', expect.any(String)] })
@@ -286,12 +286,12 @@ describe('Sub-grant dialog', () => {
     const live = { address: CHILD.address, pubKey: CHILD_ANY, expiresAt: END, expired: false, spendLimit: '14064000ugnot', spendUsed: '0ugnot', allowPaths: ['vm/exec:gno.land/r/' + OWNER], bridgeManaged: true }
     const { doContract, posts } = subWorld({ sessions: [live], bridge: { name: 'app-agent', label: 'Behalf demo agent', bound: true, address: CHILD.address, master: OWNER, maxTtlSeconds: 86400 } })
     const dialog = await openDelegate()
-    fireEvent.click(within(dialog).getByRole('radio', { name: /^Bridge agent/ }))
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create in Adena' }))
-    expect(await within(dialog).findByText('Sub-grant #9 created.')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Hosted agent/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sign in Adena' }))
+    expect(await within(dialog).findByText(/^Sub-grant #9 created/)).toBeInTheDocument()
     expect(txMsgs(doContract).map((m) => m.value.func ?? m.type)).toEqual(['DelegateGrant'])
     expect(posts).toEqual([])
-    expect(within(dialog).getByText(/Reuses the key Behalf demo agent already holds/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Reuses Behalf demo agent’s key/)).toBeInTheDocument()
   })
 })
 
@@ -329,10 +329,10 @@ describe('Bridge sub-agent setup', () => {
       On: () => {},
     } as unknown as AdenaApi
     at('/grants/9')
-    const hand = await screen.findByRole('button', { name: 'Hand the key to the bridge agent' })
+    const hand = await screen.findByRole('button', { name: 'Send key to agent' })
     fireEvent.click(hand)
     expect(await screen.findByText('agent busy')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Hand the key to the bridge agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send key to agent' }))
     await vi.waitFor(() => expect(localStorage.getItem('behalf.pendingSession.9')).toBeNull())
     expect(commits).toBe(2)
   })
@@ -343,16 +343,16 @@ describe('Grants', () => {
     setup([grant(), grant({ id: 4, parent: 3, root: 3 })])
     at('/grants')
     expect(await screen.findByRole('link', { name: 'Grant #3' })).toBeInTheDocument()
-    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.getByText(/^1 active/)).toBeInTheDocument()
     expect(screen.getByText('1 sub-grant')).toBeInTheDocument()
-    expect(screen.getByLabelText('Budget spent: 1.9 of 10 GNOT')).toBeInTheDocument()
-    expect(screen.getByLabelText('This day: 1.9 of 6 GNOT')).toBeInTheDocument()
+    expect(screen.getByLabelText('Budget: 1.9 of 10 GNOT')).toBeInTheDocument()
+    expect(screen.getByLabelText('Today: 1.9 of 6 GNOT')).toBeInTheDocument()
   })
 
   it('shows the empty state', async () => {
     setup([])
     at('/grants')
-    expect(await screen.findByText('No grants yet')).toBeInTheDocument()
+    expect(await screen.findByText('No grants')).toBeInTheDocument()
   })
 
   it('finishes a bridge agent’s setup with the bridge’s terms read-only and says live only once bound', async () => {
@@ -389,11 +389,11 @@ describe('Grants', () => {
     } as unknown as AdenaApi
     at('/grants/3')
     const card = (await screen.findByRole('heading', { name: 'Finish setup' })).closest('div')!
-    expect(within(card).queryByLabelText('Key spend allowance')).toBeNull()
+    expect(within(card).queryByLabelText('Key allowance')).toBeNull()
     expect(within(card).getByText('14.064 GNOT')).toBeInTheDocument()
     fireEvent.click(within(card).getByRole('button', { name: 'Create session key in Adena' }))
-    expect(await within(card).findByText('The bridge no longer holds this key — get a fresh one.')).toBeInTheDocument()
-    expect(within(card).queryByText('The bridge agent is live with its key.')).toBeNull()
+    expect(await within(card).findByText('The bridge lost this key. Draw a new one.')).toBeInTheDocument()
+    expect(within(card).queryByText('Hosted agent ready')).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Try again' }))
     await vi.waitFor(() => expect(commits).toBe(2))
     expect(DoContract).toHaveBeenCalledTimes(1)
@@ -409,7 +409,7 @@ describe('Grants', () => {
       return routes(u, init)
     })
     at('/grants/3')
-    expect(await screen.findByText('The bridge agent’s key for this grant is gone.')).toBeInTheDocument()
+    expect(await screen.findByText('Hosted agent’s key is gone')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Finish setup' })).toBeNull()
   })
 })

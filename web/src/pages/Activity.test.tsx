@@ -88,10 +88,10 @@ describe('Activity', () => {
     s.send(ev('12:0:1', 'Denied', { grant: '3', owner: OWNER, reason: 'payee_not_allowed', amount: '1000000', payee: PAYEE, paymentId: 'inj-1' }))
     s.send(ev('13:0:0', 'Withdrawn', { id: '7', amount: '500000' }))
     s.ready()
-    expect(await screen.findByText('Blocked: payee not on your list')).toBeInTheDocument()
+    expect(await screen.findByText('Blocked · payee not allowed')).toBeInTheDocument()
     const groups = screen.getAllByRole('link', { name: /^Grant #\d+$/ }).map((a) => a.textContent)
     expect(groups).toEqual(['Grant #7', 'Grant #3'])
-    expect(screen.getByText('Live')).toBeInTheDocument()
+    expect(within(screen.getByRole('main')).getByText('Live')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
 
     s.send(ev('20:0:0', 'HoldCaptured', { hold: '3/pay-1', grant: '3', owner: OWNER, amount: '1500000', payee: PAYEE, paymentId: 'pay-1' }, Math.floor(Date.now() / 1000)))
@@ -110,10 +110,10 @@ describe('Activity', () => {
     s.send(req('11:0:0', '3.later.2'))
     s.send(ev('12:0:0', 'ApprovalGranted', { task: '3.big.1', grant: '3', paymentId: 'big' }))
     s.ready()
-    const rows = await screen.findAllByText(/^Approval needed: 2.5 GNOT/)
+    const rows = await screen.findAllByText(/^Approval request · 2.5 GNOT/)
     expect(rows).toHaveLength(2)
-    expect(within(rows[0]!.closest('a')!).getByText('waiting')).toBeInTheDocument()
-    expect(within(rows[1]!.closest('a')!).getByText('approved')).toBeInTheDocument()
+    expect(within(rows[0]!.closest('a')!).getByText('Waiting')).toBeInTheDocument()
+    expect(within(rows[1]!.closest('a')!).getByText('Approved')).toBeInTheDocument()
     expect(screen.getByText('Payment approved').nextSibling?.textContent).toMatch(/^2.5 GNOT to g1.* · Payment big$/)
   })
 
@@ -125,9 +125,9 @@ describe('Activity', () => {
     await vi.waitFor(() => expect(FakeSource.last).not.toBeNull())
     const s = FakeSource.last!
     s.ready()
-    expect(await screen.findByText('No approvals waiting')).toBeInTheDocument()
+    expect(await screen.findByText(/Nothing waiting\./)).toBeInTheDocument()
     s.send(ev('12:0:0', 'ApprovalRequested', { task: '3.big.1', grant: '3', owner: OWNER, approver: OWNER, amount: '2500000', payee: PAYEE, paymentId: 'big' }))
-    expect(await screen.findByRole('button', { name: 'Approve' }, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Approve payment' }, { timeout: 5000 })).toBeInTheDocument()
     expect(reads).toBe(3)
   })
 
@@ -136,7 +136,7 @@ describe('Activity', () => {
     at('/activity')
     await vi.waitFor(() => expect(FakeSource.last).not.toBeNull())
     FakeSource.last!.ready()
-    expect(await screen.findByText('Nothing yet')).toBeInTheDocument()
+    expect(await screen.findByText('No events yet.')).toBeInTheDocument()
   })
 })
 
@@ -147,7 +147,7 @@ describe('Receipt', () => {
       '/api/holds/3/pay-1/receipt': { payment_id: '3/pay-1', reference: 'pay-1', status: 'captured', amount: 1_500_000, payee: PAYEE, grant: 5, iat: 1_800_000_000, psp_confirmation_id: '' },
     })
     at('/holds/3/pay-1')
-    expect(await screen.findByText('Paid: the payee captured it.')).toBeInTheDocument()
+    expect(await screen.findByText(/^Paid to g1/)).toBeInTheDocument()
     expect(screen.getByText('order-7')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Raw JSON' })).toHaveAttribute('href', '/api/holds/3/pay-1/receipt')
     expect(screen.getByRole('link', { name: 'View on gnoweb' })).toHaveAttribute('href', 'http://127.0.0.1:8888/r/' + OWNER + '/behalf/v0:hold/3/pay-1/receipt')
@@ -156,7 +156,7 @@ describe('Receipt', () => {
   it('says a payment without a record was cleaned up or never existed', async () => {
     setup({ '/api/holds/3/old': null, '/api/holds/3/old/receipt': null })
     at('/holds/3/old')
-    expect(await screen.findByText('No record on chain')).toBeInTheDocument()
-    expect(screen.getByText('No record on chain: settled and cleaned up, or never existed.')).toBeInTheDocument()
+    expect(await screen.findByText('No record')).toBeInTheDocument()
+    expect(screen.getByText('Removed after settlement, or never existed.')).toBeInTheDocument()
   })
 })

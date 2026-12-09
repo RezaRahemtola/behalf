@@ -102,7 +102,7 @@ export function WalletProvider({
       setAddress((await wallet.connect()).address)
       setLocked(false)
     } catch (e) {
-      setConnectError(e instanceof WalletError ? e.message : 'Could not connect')
+      setConnectError(e instanceof WalletError ? e.message : 'Couldn’t connect to Adena')
     } finally {
       setConnecting(false)
     }

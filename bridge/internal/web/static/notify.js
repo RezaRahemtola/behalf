@@ -138,7 +138,7 @@ form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const address = input.value.trim();
   if (!ADDRESS.test(address)) {
-    say("Enter a gno.land address: g1 followed by 38 characters.");
+    say("Enter a g1 address (g1 + 38 characters).");
     input.focus();
     return;
   }

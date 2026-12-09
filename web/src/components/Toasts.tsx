@@ -3,6 +3,7 @@ import { useActivity } from '../activity'
 import { describe } from '../lib/activity'
 import { useWallet } from '../wallet'
 import { EventIcon } from './EventIcon'
+import { Icon } from './ui'
 
 // Toasts shows live escrow events as they land.
 export function Toasts() {
@@ -17,14 +18,14 @@ export function Toasts() {
           <div
             key={t.key}
             role="status"
-            className="toast-in pointer-events-auto flex items-start gap-3 rounded-xl border border-border bg-surface/95 p-3 shadow-lg shadow-black/20 backdrop-blur"
+            className="toast-in pointer-events-auto flex items-start gap-3 rounded-md border border-border bg-surface p-3 shadow-[0_8px_24px_rgba(30,34,60,0.12)]"
           >
             <EventIcon kind={d.kind} tone={d.tone} />
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">{d.title}</p>
-              {(d.detail || d.grant) && <p className="truncate text-xs text-muted">{[d.grant && 'Grant #' + d.grant, d.detail].filter(Boolean).join(' · ')}</p>}
+              {(d.detail || d.grant) && <p className="truncate text-13 text-muted">{[d.grant && 'Grant #' + d.grant, d.detail].filter(Boolean).join(' · ')}</p>}
               {d.link && (
-                <Link to={d.link} onClick={() => dismiss(t.key)} className="mt-1 inline-block text-xs font-medium text-accent hover:underline">
+                <Link to={d.link} onClick={() => dismiss(t.key)} className="link mt-1 inline-block text-13 font-medium">
                   {t.event.type === 'ApprovalRequested' ? 'Review' : 'View'}
                 </Link>
               )}
@@ -32,12 +33,10 @@ export function Toasts() {
             <button
               type="button"
               onClick={() => dismiss(t.key)}
-              className="cursor-pointer rounded p-1 text-muted hover:bg-surface-2 hover:text-fg"
+              className="cursor-pointer rounded-sm p-1 text-muted hover:bg-fill hover:text-fg"
               aria-label="Dismiss"
             >
-              <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
-                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-              </svg>
+              <Icon name="close" className="size-3.5" />
             </button>
           </div>
         )

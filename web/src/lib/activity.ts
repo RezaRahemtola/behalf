@@ -20,8 +20,8 @@ export interface Described {
 // DENIED says why the escrow refused a payment, per r/behalf and p/policy
 // reason strings.
 const DENIED: Record<string, string> = {
-  payee_not_allowed: 'payee not on your list',
-  amount_out_of_range: 'amount outside the per-payment limits',
+  payee_not_allowed: 'payee not allowed',
+  amount_out_of_range: 'amount outside per-payment limits',
   budget_exceeded: 'over budget',
   recurrence_exceeded: 'too many payments this period',
   outside_execution_date: 'outside the grant’s dates',
@@ -29,12 +29,12 @@ const DENIED: Record<string, string> = {
   expired: 'grant expired',
   unauthorized: 'not signed by the grant’s agent',
   already_settled: 'payment id already used',
-  exceeds_parent: 'over the parent grant’s limits',
+  exceeds_parent: 'exceeds parent grant',
   mandate_in_use: 'AP2 mandate busy with another payment',
 }
 
 export function deniedReason(reason: string): string {
-  return 'Blocked: ' + (DENIED[reason] ?? reason.replaceAll('_', ' '))
+  return 'Blocked · ' + (DENIED[reason] ?? reason.replaceAll('_', ' '))
 }
 
 const gnot = (a: string | undefined) => (a && /^\d+$/.test(a) ? toGnot(a) + ' GNOT' : '')
@@ -57,23 +57,23 @@ export function describe(e: StreamEvent, l: Labels): Described {
     case 'GrantDelegated':
       return d('delegate', 'accent', `Sub-grant #${grant} created`, a.parent ? 'Under grant #' + a.parent : '', '/grants/' + grant)
     case 'Revoked':
-      return d('revoke', 'neutral', `Grant #${grant} revoked`, 'Its agent can no longer spend from it.', '/grants/' + grant)
+      return d('revoke', 'neutral', `Grant #${grant} revoked`, '', '/grants/' + grant)
     case 'Withdrawn':
       return d('withdraw', 'neutral', `Withdrew ${gnot(a.amount)}`, `From grant #${grant}`, '/grants/' + grant)
     case 'AP2Bound':
-      return d('ap2', 'accent', 'AP2 mandate bound', `Grant #${grant} now pays only against it`, '/grants/' + grant)
+      return d('ap2', 'accent', 'AP2 mandate bound', 'Payments now need an AP2 mandate', '/grants/' + grant)
     case 'HoldAuthorized':
       return d('hold', 'warn', `${gnot(a.amount)} held`, [payee && 'For ' + payee, pid].filter(Boolean).join(' · '), receipt)
     case 'HoldCaptured':
       return d('paid', 'ok', `Paid ${pay}`, pid, receipt)
     case 'HoldVoided':
-      return d('release', 'neutral', `${gnot(a.amount)} released`, [payee && 'Payee ' + payee + ' voided it', pid].filter(Boolean).join(' · '), receipt)
+      return d('release', 'neutral', `${gnot(a.amount)} voided`, [payee && 'By ' + payee, pid].filter(Boolean).join(' · '), receipt)
     case 'HoldReclaimed':
-      return d('release', 'neutral', `${gnot(a.amount)} reclaimed`, ['Not captured before its deadline', pid].filter(Boolean).join(' · '), receipt)
+      return d('release', 'neutral', `${gnot(a.amount)} reclaimed`, ['Deadline passed, not captured', pid].filter(Boolean).join(' · '), receipt)
     case 'Denied':
       return d('blocked', 'danger', deniedReason(a.reason ?? ''), [pay, pid].filter(Boolean).join(' · '), '/grants/' + grant)
     case 'ApprovalRequested':
-      return d('ask', 'warn', `Approval needed: ${pay}`, pid, a.task ? '/approvals/' + a.task : undefined)
+      return d('ask', 'warn', `Approval request · ${pay}`, pid, a.task ? '/approvals/' + a.task : undefined)
     case 'ApprovalGranted':
       return d('approved', 'ok', 'Payment approved', pid)
     case 'ApprovalRejected':
@@ -81,7 +81,7 @@ export function describe(e: StreamEvent, l: Labels): Described {
     case 'ApprovalExpired':
       return d('expired', 'neutral', 'Approval request expired', pid)
     case 'ApprovalCancelled':
-      return d('expired', 'neutral', 'Approval request withdrawn by the agent', pid)
+      return d('expired', 'neutral', 'Approval request withdrawn', pid)
   }
   return d('grant', 'neutral', e.type, '')
 }
@@ -161,8 +161,7 @@ export function ago(unix: number, nowSeconds: number): string {
 export function countdown(deadline: number, nowSeconds: number): string | null {
   const d = deadline - nowSeconds
   if (d <= 0) return null
-  if (d < 60) return d + ' s left'
-  if (d < 3600) return `${Math.floor(d / 60)} min ${String(d % 60).padStart(2, '0')} s left`
+  if (d < 3600) return `${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')} left`
   const h = Math.floor(d / 3600)
   return `${h} h ${Math.floor((d % 3600) / 60)} min left`
 }

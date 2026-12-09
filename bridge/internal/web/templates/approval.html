@@ -2,7 +2,7 @@
 <section class="card state-{{.State}}">
   <p class="badge badge-{{.State}}">{{.Label}}</p>
   {{- if .Task}}
-  <h1>{{if eq .State "pending"}}Approve this payment?{{else}}Payment request{{end}}</h1>
+  <h1>{{if eq .State "pending"}}Approve this payment?{{else}}Approval request{{end}}</h1>
   <p class="amount">{{.AmountGNOT}} <span>GNOT</span></p>
   <p class="sub">to <code>{{.Payee}}</code></p>
   <dl>
@@ -12,27 +12,27 @@
     <dt>Approver</dt><dd><code>{{.Approver}}</code></dd>
     <dt>Deadline</dt><dd>{{.DeadlineUTC}} <span class="muted">({{.DeadlineRel}})</span></dd>
     <dt>Payment id</dt><dd><code>{{.PaymentID}}</code></dd>
-    <dt>Amount</dt><dd>{{.AmountUgnot}} ugnot</dd>
+    <dt>Amount (ugnot)</dt><dd>{{.AmountUgnot}}</dd>
     <dt>Task</dt><dd><code>{{.Task}}</code></dd>
   </dl>
   {{- if .ApproveURL}}
   {{- if .AppURL}}
   <div class="actions">
-    <a class="btn btn-approve" href="{{.AppURL}}">Approve in Behalf app</a>
+    <a class="btn btn-approve" href="{{.AppURL}}">Open in Behalf</a>
   </div>
-  <p class="hint">Opens this request in the Behalf app, where you approve or reject it with Adena as the approver.</p>
+  <p class="hint">Approve or reject with Adena, as the approver.</p>
   <p class="or">or sign on gnoweb</p>
   {{- end}}
   <div class="actions">
     <a class="btn {{if .AppURL}}btn-quiet{{else}}btn-approve{{end}}" href="{{.ApproveURL}}" rel="noopener noreferrer">Approve</a>
     <a class="btn btn-reject" href="{{.RejectURL}}" rel="noopener noreferrer">Reject</a>
   </div>
-  <p class="hint">{{if .AppURL}}These{{else}}Each button{{end}} open{{if not .AppURL}}s{{end}} gnoweb with the transaction filled in. Sign it as the approver, with that account's own key (a session key is refused).</p>
+  <p class="hint">Opens gnoweb with the tx prefilled. Sign as the approver with its account key. Session keys are refused.</p>
   <details>
-    <summary>Use the command line instead</summary>
+    <summary>gnokey command</summary>
     <pre>gnokey maketx call -pkgpath {{.Escrow}} -func Approve -args {{.Task}} \
   -gas-fee 1000000ugnot -gas-wanted 50000000 -broadcast -chainid &lt;chain&gt; -remote &lt;rpc&gt; &lt;approver key&gt;</pre>
-    <p class="hint">Use <code>-func Reject</code> to refuse.</p>
+    <p class="hint"><code>-func Reject</code> to reject.</p>
   </details>
   {{- else}}
   <p class="note">{{.Note}}</p>

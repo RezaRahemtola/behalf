@@ -154,7 +154,7 @@ func TestApprovalPageApproveReject(t *testing.T) {
 	code, body := p.get(t, path)
 	esc := url.QueryEscape(id)
 	for _, want := range []string{
-		"Waiting for approval", "1.5 <span>GNOT</span>", a.payee, a.approver.Caller().String(), a.agent,
+		"Needs approval", "1.5 <span>GNOT</span>", a.payee, a.approver.Caller().String(), a.agent,
 		`href="` + gnoweb + `/r/` + ns + `/behalf/v0$help&amp;func=Approve&amp;taskID=` + esc + `"`,
 		`href="` + gnoweb + `/r/` + ns + `/behalf/v0$help&amp;func=Reject&amp;taskID=` + esc + `"`,
 	} {
@@ -200,7 +200,7 @@ func TestApprovalPageExpired(t *testing.T) {
 	a := approvalGrant(t, ctx, e)
 	id := a.request(t, ctx, e, time.Now().Add(10*time.Second))
 	path := "/a/" + a.gid + "/" + id
-	if _, body := p.get(t, path); !strings.Contains(body, "Waiting for approval") {
+	if _, body := p.get(t, path); !strings.Contains(body, "Needs approval") {
 		t.Fatalf("not pending at first\n%s", body)
 	}
 	time.Sleep(11 * time.Second)
@@ -333,7 +333,7 @@ func TestBackupPushOnApprovalRequested(t *testing.T) {
 	if g := otherB.received(); len(g) != 0 {
 		t.Fatalf("unrelated subscriber got %v", g)
 	}
-	if code, body := p.get(t, link); code != 200 || !strings.Contains(body, "Waiting for approval") || !signable(body) {
+	if code, body := p.get(t, link); code != 200 || !strings.Contains(body, "Needs approval") || !signable(body) {
 		t.Fatalf("linked page %d\n%s", code, body)
 	}
 }
@@ -409,7 +409,7 @@ func TestGnotifLinkOpensApprovalPage(t *testing.T) {
 	if got[byParam["owner"]] != link || got[byParam["approver"]] != link {
 		t.Fatalf("gnotif links %v, want %s", got, link)
 	}
-	if code, body := p.get(t, link); code != 200 || !strings.Contains(body, "Waiting for approval") || !signable(body) {
+	if code, body := p.get(t, link); code != 200 || !strings.Contains(body, "Needs approval") || !signable(body) {
 		t.Fatalf("gnotif link page %d\n%s", code, body)
 	}
 	if code, body := p.get(t, "/notify"); code != 200 || !strings.Contains(body, `data-gnotif-server="`+gn+`"`) {

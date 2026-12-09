@@ -76,25 +76,32 @@ export function useTx(signer?: string) {
 type Tone = 'ok' | 'danger' | 'warn' | 'info'
 
 const toneClass: Record<Tone, string> = {
-  ok: 'border-ok/40 bg-ok/10',
-  danger: 'border-danger/40 bg-danger/10',
-  warn: 'border-warn/40 bg-warn/10',
-  info: 'border-border bg-surface-2',
+  ok: 'border-ok-line bg-ok-fill',
+  danger: 'border-danger-line bg-danger-fill',
+  warn: 'border-warn-line bg-warn-fill',
+  info: 'border-border bg-sunk',
 }
+
+const titleClass: Record<Tone, string> = { ok: 'text-ok', danger: 'text-danger', warn: 'text-warn', info: 'text-fg' }
 
 export function Banner({ tone, title, children, detail }: { tone: Tone; title: ReactNode; children?: ReactNode; detail?: string }) {
   return (
-    <div role={tone === 'danger' || tone === 'warn' ? 'alert' : 'status'} className={cn('rounded-xl border px-4 py-3 text-sm', toneClass[tone])}>
-      <p className="font-medium">{title}</p>
-      {children && <div className="mt-1 text-muted">{children}</div>}
+    <div role={tone === 'danger' || tone === 'warn' ? 'alert' : 'status'} className={cn('rounded-md border px-4 py-3 text-sm', toneClass[tone])}>
+      <p className={cn('font-medium', titleClass[tone])}>{title}</p>
+      {children && <div className="mt-0.5 text-fg">{children}</div>}
       {detail && (
-        <details className="mt-2 text-xs text-muted">
+        <details className="mt-2 text-13 text-muted">
           <summary className="cursor-pointer select-none">Details</summary>
-          <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-bg p-2 font-mono break-all whitespace-pre-wrap">{detail}</pre>
+          <pre className="mt-2 max-h-48 overflow-auto rounded-md border border-line bg-surface p-2 font-mono text-xs break-all whitespace-pre-wrap">{detail}</pre>
         </details>
       )}
     </div>
   )
+}
+
+// withBlock appends the block a confirmed tx landed in, as proof.
+function withBlock(title: ReactNode, height: number): ReactNode {
+  return typeof title === 'string' && height > 0 ? `${title} · block ${height}` : title
 }
 
 // TxStatus shows the phase of a running action and its verified outcome.
@@ -104,19 +111,17 @@ export function TxStatus({ state, success }: { state: TxState; success?: ReactNo
       return null
     case 'sign':
       return (
-        <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Confirm in Adena…</span>}>
-          Review the request in the Adena popup.
-        </Banner>
+        <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Confirm in Adena…</span>} />
       )
     case 'confirm':
       return (
-        <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Checking the result on chain…</span>} />
+        <Banner tone="info" title={<span className="inline-flex items-center gap-2"><Spinner /> Confirming on chain…</span>} />
       )
     case 'ok':
-      return <Banner tone="ok" title={success ?? 'Done, confirmed on chain.'} />
+      return <Banner tone="ok" title={withBlock(success ?? 'Confirmed on chain', state.tx.height)} />
     case 'refused':
       return (
-        <Banner tone="danger" title={state.sent ? 'The chain refused it.' : 'Not sent.'} detail={state.reason}>
+        <Banner tone="danger" title={state.sent ? 'Refused on chain' : 'Not sent'} detail={state.reason}>
           {reasonMessage(state.reason)}
         </Banner>
       )

@@ -200,13 +200,13 @@ func TestApprovalPageStates(t *testing.T) {
 		status           int
 		badge, contains  string
 	}{
-		{"pending", "TASK_STATE_INPUT_REQUIRED", "awaiting approval", future, 200, "Waiting for approval", "in 1 h 30 min"},
+		{"pending", "TASK_STATE_INPUT_REQUIRED", "awaiting approval", future, 200, "Needs approval", "in 1 h 30 min"},
 		{"pending past deadline", "TASK_STATE_INPUT_REQUIRED", "awaiting approval", past, 200, "Expired", "1 min ago"},
 		{"pending within margin", "TASK_STATE_INPUT_REQUIRED", "awaiting approval", now.Add(3 * time.Second).Unix(), 200, "Expired", "in 3 s"},
-		{"approved", "TASK_STATE_COMPLETED", "approved", future, 200, "Approved", "was approved"},
-		{"rejected", "TASK_STATE_REJECTED", "rejected", future, 200, "Rejected", "was rejected"},
-		{"expired on chain", "TASK_STATE_CANCELED", "expired", past, 200, "Expired", "deadline passed"},
-		{"cancelled", "TASK_STATE_CANCELED", "cancelled by agent", future, 200, "Withdrawn", "agent withdrew"},
+		{"approved", "TASK_STATE_COMPLETED", "approved", future, 200, "Approved", "can now pay"},
+		{"rejected", "TASK_STATE_REJECTED", "rejected", future, 200, "Rejected", "can’t be reused"},
+		{"expired on chain", "TASK_STATE_CANCELED", "expired", past, 200, "Expired", "Deadline passed"},
+		{"cancelled", "TASK_STATE_CANCELED", "cancelled by agent", future, 200, "Withdrawn", "Withdrawn by the agent"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -215,12 +215,12 @@ func TestApprovalPageStates(t *testing.T) {
 			if code != tc.status || !strings.Contains(body, tc.badge) || !strings.Contains(body, tc.contains) {
 				t.Fatalf("%d\n%s", code, body)
 			}
-			for _, want := range []string{"1.5 <span>GNOT</span>", "1500000 ugnot", approver, owner, agentKey, "g1payee", "pay-1", "UTC"} {
+			for _, want := range []string{"1.5 <span>GNOT</span>", "<dd>1500000</dd>", approver, owner, agentKey, "g1payee", "pay-1", "UTC"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("missing %q", want)
 				}
 			}
-			pending := tc.badge == "Waiting for approval"
+			pending := tc.badge == "Needs approval"
 			signable := strings.Contains(body, "func=Approve") || strings.Contains(body, "func=Reject") || strings.Contains(body, "-func Approve")
 			if pending != signable {
 				t.Fatalf("pending=%v but signable=%v\n%s", pending, signable, body)
@@ -853,7 +853,7 @@ func TestApprovalPageAppLink(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, body, _ := get(t, s.Handler(), "/a/1/"+id)
-		app := strings.Contains(body, `<a class="btn btn-approve" href="/app/approvals/1.pay-1.7">Approve in Behalf app</a>`)
+		app := strings.Contains(body, `<a class="btn btn-approve" href="/app/approvals/1.pay-1.7">Open in Behalf</a>`)
 		if app != tc.link || strings.Contains(body, "func=Approve") != tc.link {
 			t.Fatalf("%s: app link %v\n%s", tc.state, app, body)
 		}

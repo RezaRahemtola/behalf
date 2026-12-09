@@ -1,3 +1,4 @@
+import { shortAddress } from './address'
 import type { GasEntry, GasKey } from './api'
 import { signerOf, type Msg } from './msgs'
 
@@ -83,7 +84,7 @@ const FAILED = new Set(['TRANSACTION_FAILED', 'SIGN_FAILED'])
 function errorOf(r: AdenaResponse<unknown>, log = '', hash = ''): WalletError {
   const t = r.type ?? ''
   const msg = r.message || t || 'Adena error'
-  if (REJECTED.has(t)) return new WalletError('rejected', 'Request declined in Adena', { type: t })
+  if (REJECTED.has(t)) return new WalletError('rejected', 'Declined in Adena', { type: t })
   if (NOT_CONNECTED.has(t)) return new WalletError('not_connected', 'Connect Adena first', { type: t })
   if (t === 'WALLET_LOCKED') return new WalletError('locked', 'Unlock Adena first', { type: t })
   if (t === 'UNRESOLVED_TRANSACTION_EXISTS') return new WalletError('busy', 'Finish the pending request in Adena first', { type: t })
@@ -190,7 +191,7 @@ export function createWallet(env: WalletEnv) {
 
   function need(): AdenaApi {
     const a = get()
-    if (!a) throw new WalletError('missing', 'Install the Adena wallet to continue')
+    if (!a) throw new WalletError('missing', 'Install Adena')
     return a
   }
 
@@ -278,7 +279,7 @@ export function createWallet(env: WalletEnv) {
       const acct = await account()
       if (!acct) throw new WalletError('not_connected', 'Connect Adena first')
       if (acct.address !== opts.signer) {
-        throw new WalletError('wrong_account', `Switch Adena account to ${opts.signer}`)
+        throw new WalletError('wrong_account', `Switch Adena to ${shortAddress(opts.signer)}`)
       }
       const r = await a.DoContract(
         { messages: msgs, gasFee, gasWanted, memo: opts.memo ?? '', networkInfo: { chainId: env.chainId, rpcUrl: env.rpcUrl }, commit: true },

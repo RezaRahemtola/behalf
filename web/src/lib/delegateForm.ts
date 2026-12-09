@@ -83,24 +83,24 @@ export function checkDelegate(
   let field: DelegateField = 'child'
   if (f.agentKind === 'bridge') {
     field = 'bridgeAgent'
-    if (f.bridgeAgent === '') errors.bridgeAgent = 'Pick a bridge agent.'
+    if (f.bridgeAgent === '') errors.bridgeAgent = 'Pick a hosted agent.'
     else if (bridge && bridge.agent === f.bridgeAgent) {
       out.agent = { address: bridge.address, keyType: 'session', any: bridge.any }
       out.sessionLimit = bridge.spendLimit
     }
   } else if (f.agentKind === 'session') {
     field = 'agentKey'
-    if (f.agentKey.trim() === '') errors.agentKey = 'Paste the sub-agent’s session public key.'
+    if (f.agentKey.trim() === '') errors.agentKey = 'Paste the sub-agent’s public key.'
     else {
       try {
         const pk = parsePubKey(f.agentKey)
         out.agent = { address: pk.address, keyType: 'session', any: pk.any }
       } catch {
-        errors.agentKey = 'Not a public key: paste a gpub1… key or a base64 secp256k1 key.'
+        errors.agentKey = 'Not a public key. Use gpub1… or base64 secp256k1.'
       }
     }
     const lim = toUgnot(f.sessionLimit)
-    if (lim === null || lim === 0n) errors.sessionLimit = 'Enter a fee allowance above 0 GNOT.'
+    if (lim === null || lim === 0n) errors.sessionLimit = 'Key allowance must be above 0.'
     else out.sessionLimit = lim
   } else {
     const child = f.child.trim()
@@ -109,7 +109,7 @@ export function checkDelegate(
   }
   const a = out.agent?.address
   if (a && f.agentKind === 'bridge' && a === parent.agent) {
-    errors[field] = 'This bridge agent already acts for this grant with that key: pick another agent.'
+    errors[field] = 'This hosted agent already acts for this grant. Pick another.'
   } else if (a && (a === parent.agent || a === parent.owner || a === parent.approver)) {
     errors[field] = 'The sub-agent must differ from the agent, the owner and the approver.'
   }
@@ -176,9 +176,9 @@ export function reusedSessionProblem(s: SessionInfo, pkgPath: string, end: numbe
     const path = p.startsWith('vm/exec:') ? p.slice('vm/exec:'.length) : null
     return path !== null && (pkgPath === path || pkgPath.startsWith(path + '/'))
   })
-  if (!covers) return 'This key’s session can’t call Behalf: revoke it on the Sessions page, or pick another key.'
+  if (!covers) return 'This session key can’t call Behalf realms. Revoke it under Keys, or use another key.'
   if (end === 0 || s.expiresAt < end) {
-    return `This key’s session ends ${formatDate(s.expiresAt)}, before the sub-grant does: give the sub-grant an earlier end date, or pick another key.`
+    return `This session key ends ${formatDate(s.expiresAt)}, before the sub-grant. Pick an earlier end date or another key.`
   }
   return null
 }

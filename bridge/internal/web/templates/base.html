@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 {{- if .Refresh}}
 <meta http-equiv="refresh" content="{{.Refresh}}">
 {{- end}}
@@ -11,10 +11,10 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header class="top"><a class="brand" href="/notify">Behalf</a><span class="tag">agent payments on gno.land</span><nav class="top-nav"><a href="/notify">Notifications</a></nav></header>
+<header class="top"><a class="brand" href="/notify">Behalf</a><span class="tag">Give your agent a warrant, not a wallet.</span><nav class="top-nav"><a href="/notify">Notifications</a></nav></header>
 <main>
 {{template "content" .}}
 </main>
-<footer>Everything on this page is public chain data. Behalf never holds your keys.</footer>
+<footer>Public chain data only. Behalf never holds your keys.</footer>
 </body>
 </html>

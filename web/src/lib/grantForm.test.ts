@@ -31,15 +31,15 @@ describe('checkGrant', () => {
 
   it('maps each policy error to its field in plain words', () => {
     const cases: Array<[Partial<GrantForm>, string, RegExp]> = [
-      [{ approveAbove: '5' }, 'approveAbove', /below the max per payment/],
+      [{ approveAbove: '5' }, 'approveAbove', /below max per payment/],
       [{ maxPerCall: '', approveAbove: '10' }, 'approveAbove', /below the budget/],
-      [{ periodBudget: '11' }, 'periodBudget', /can’t exceed the total budget/],
-      [{ subMax: '11' }, 'subMax', /can’t exceed the total budget/],
-      [{ min: '6' }, 'min', /can’t exceed the maximum/],
+      [{ periodBudget: '11' }, 'periodBudget', /Period cap can’t exceed the budget/],
+      [{ subMax: '11' }, 'subMax', /Sub-grant limit can’t exceed the budget/],
+      [{ min: '6' }, 'min', /can’t exceed max per payment/],
       [{ payees: [] }, 'payees', /at least one payee/],
       [{ budget: '0', deposit: '0' }, 'budget', /more than 0/],
       [{ budget: '1.0000001' }, 'budget', /up to 6 decimals/],
-      [{ deposit: '9' }, 'deposit', /at least 10 GNOT/],
+      [{ deposit: '9' }, 'deposit', /Deposit must be at least 10 GNOT/],
       [{ expiry: '2026-12-01' }, 'expiry', /future/],
       [{ expiry: '2027-04-01' }, 'expiry', /90 days/],
       [{ agentKey: 'nope' }, 'agentKey', /Not a public key/],
@@ -50,7 +50,7 @@ describe('checkGrant', () => {
       [{ recurrence: '0' }, 'recurrence', /whole number/],
       [{ charge: [PAYEE] }, 'charge', /Only realms can pull/],
       [{ agentKind: 'account', agentAddress: 'g1xyz' }, 'agentAddress', /valid g1/],
-      [{ agentKind: 'bridge' }, 'agent', /Pick a bridge agent/],
+      [{ agentKind: 'bridge' }, 'agent', /Pick a hosted agent/],
     ]
     for (const [over, field, re] of cases) {
       const c = checkGrant(form(over), OWNER, NOW)
@@ -86,29 +86,29 @@ describe('summary', () => {
 
   it('reads as one sentence', () => {
     expect(headline(c.rules!, OWNER, labels)).toBe(
-      'Can spend up to 6 GNOT/day (10 GNOT in total), never more than 5 GNOT per payment, only to inference or g1nqzz0j…df0y, asks you above 2 GNOT.',
+      '6 GNOT/day, 10 GNOT total, max 5 GNOT per payment. Only to inference or g1nqzz0j…df0y. Above 2 GNOT, asks you.',
     )
-    expect(headline(c.rules!, APPROVER, labels)).toMatch(/asks g1ge87r9…plf8 above 2 GNOT\.$/)
+    expect(headline(c.rules!, APPROVER, labels)).toMatch(/Above 2 GNOT, asks g1ge87r9…plf8\.$/)
     const plain = parseRules(`budget=1500000;payees=${INFER}`)
-    expect(plain.ok && headline(plain.rules, OWNER, labels)).toBe('Can spend up to 1.5 GNOT in total, only to inference.')
+    expect(plain.ok && headline(plain.rules, OWNER, labels)).toBe('1.5 GNOT total. Only to inference.')
   })
 
   it('lists every rule', () => {
     expect(ruleLines(c.rules!, OWNER, labels)).toEqual([
-      { label: 'Total budget', value: '10 GNOT' },
-      { label: 'Per day', value: 'up to 6 GNOT' },
-      { label: 'Per payment', value: 'at most 5 GNOT' },
-      { label: 'Pays only', value: 'inference, g1nqzz0j…df0y' },
-      { label: 'Approval', value: 'You approve anything above 2 GNOT' },
-      { label: 'Sub-agents', value: 'may not delegate' },
+      { label: 'Budget', value: '10 GNOT' },
+      { label: 'Per day', value: '6 GNOT' },
+      { label: 'Per payment', value: 'max 5 GNOT' },
+      { label: 'Payees', value: 'inference, g1nqzz0j…df0y' },
+      { label: 'Approval', value: 'Above 2 GNOT · you' },
+      { label: 'Sub-grants', value: 'None' },
       { label: 'Ends', value: formatDate(c.expires) },
     ])
     const r = parseRules(`budget=10;min=2;max=5;recurrence=4;period=hour;payees=${INFER};charge=${INFER};sub_max=3;not_before=100;expires=200`)
     const lines = r.ok ? ruleLines(r.rules, APPROVER, labels) : []
     expect(lines.map((l) => l.value)).toContain('0.000002 – 0.000005 GNOT')
-    expect(lines.map((l) => l.value)).toContain('at most 4 per hour')
-    expect(lines.map((l) => l.value)).toContain('may pass on up to 0.000003 GNOT')
-    expect(lines.find((l) => l.label === 'May pull payments')?.value).toBe('inference')
-    expect(lines.find((l) => l.label === 'Approval')?.value).toBe('Never asks: every payment within the limits goes through')
+    expect(lines.map((l) => l.value)).toContain('max 4/hour')
+    expect(lines.map((l) => l.value)).toContain('Up to 0.000003 GNOT')
+    expect(lines.find((l) => l.label === 'Pull payments')?.value).toBe('inference')
+    expect(lines.find((l) => l.label === 'Approval')?.value).toBe('Never')
   })
 })

@@ -1,14 +1,15 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import { useLiveReload } from '../activity'
-import { Bar } from '../components/Bar'
+import { Bar, periodLabel } from '../components/Bar'
 import { SessionList } from '../components/SessionList'
 import { Address } from '../components/Copy'
 import { Dialog } from '../components/Dialog'
+import { Avatar } from '../components/Avatar'
 import { Field, GnotInput, TextInput, inputClass, selectClass } from '../components/forms'
 import { CanonicalRules, Headline, RuleList } from '../components/RuleSummary'
 import { Banner, busy, SignButton, TxStatus, useTx, type TxState } from '../components/Tx'
-import { Badge, Button, Card, EmptyState, PageHeader, Skeleton } from '../components/ui'
+import { Box, Button, Count, Empty, PageHeader, SectionHead, Skeleton, Strip, StatusText, Tag } from '../components/ui'
 import { shortAddress } from '../lib/address'
 import { grantOf } from '../lib/activity'
 import { ap2Errors, fromIssueJson } from '../lib/ap2'
@@ -16,14 +17,14 @@ import type { Grant, HoldEntry, SessionInfo } from '../lib/api'
 import { cn } from '../lib/cn'
 import { checkDelegate, newDelegateForm, reusedSessionProblem, type DelegateField, type DelegateForm } from '../lib/delegateForm'
 import { formatDate, formatDateTime, parseStored, payeeLabel, type Labels } from '../lib/grantForm'
-import { countNodes, grantStatus, loadTree, otherGrantsOfAgent, statusLabel, statusTone, type GrantNode } from '../lib/grants'
+import { countNodes, grantStatus, holdLabel, loadTree, otherGrantsOfAgent, statusLabel, type GrantNode } from '../lib/grants'
 import { sessionLimitGnot } from '../lib/sizing'
 import { addSession, bindAP2, delegate, reclaim, revoke, withdraw } from '../lib/owner'
 import { clearPending, loadPending, savePending } from '../lib/pending'
 import { bridgeError, bridgeKey, commitBridge, stale, type BridgeKey } from '../lib/bridge'
 import { parsePubKey } from '../lib/pubkey'
 import type { Period } from '../lib/rules'
-import { toGnot, toUgnot } from '../lib/units'
+import { toGnot, toGnot2, toUgnot } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
 import { useNow } from '../lib/useNow'
 import { useWallet } from '../wallet'
@@ -63,15 +64,18 @@ export function GrantDetail() {
   }, res.reload)
 
   const back = (
-    <Link to="/grants" className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
-      <span aria-hidden>←</span> All grants
-    </Link>
+    <div className="mb-1.5 flex items-center gap-1.5 text-sm text-muted">
+      <Link to="/grants" className="link">
+        Grants
+      </Link>
+      <span aria-hidden>›</span>
+    </div>
   )
   if (!valid || res.data === null) {
     return (
       <>
         {back}
-        <EmptyState title="Grant not found">There is no grant #{id} on this chain.</EmptyState>
+        <Empty title={`Grant #${id} not found`} />
       </>
     )
   }
@@ -82,7 +86,7 @@ export function GrantDetail() {
         <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading grant">
           <Skeleton className="h-8 w-48" />
           <Skeleton className="h-4 w-2/3" />
-          <div className="grid gap-4 lg:grid-cols-3">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-3">
             <Skeleton className="h-64 lg:col-span-2" />
             <Skeleton className="h-64" />
           </div>
@@ -108,8 +112,8 @@ export function GrantDetail() {
       {back}
       {sess.error !== undefined && sess.data === undefined && (
         <div className="mb-6">
-          <Banner tone="warn" title="Couldn’t read your session keys." detail={String(sess.error)}>
-            Revoking and key setup wait until they load.
+          <Banner tone="warn" title="Couldn’t load your session keys" detail={String(sess.error)}>
+            Revoke and key setup need them.
             <Button variant="secondary" className="mt-2" onClick={sess.reload}>
               Try again
             </Button>
@@ -142,33 +146,43 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <div className="flex flex-wrap items-center gap-3">
-          <PageHeader title={`Grant #${g.id}`} />
-          <div className="mb-8 flex items-center gap-2">
-            <Badge tone={statusTone[status]}>{statusLabel[status]}</Badge>
-            {g.ap2Mandate && <Badge tone="accent">AP2 only</Badge>}
+      <PageHeader
+        className="mb-0"
+        title={
+          <span className="flex flex-wrap items-center gap-2.5">
+            Grant #{g.id}
+            {status !== 'active' && <Tag tone={status === 'revoked' ? 'red' : 'neutral'}>{statusLabel[status]}</Tag>}
+            {g.ap2Mandate && <Tag>AP2</Tag>}
+          </span>
+        }
+        meta={
+          <>
+            <span>{g.expires > 0 ? (status === 'expired' ? 'Ended ' : 'Ends ') + formatDate(g.expires) : 'No end date'}</span>
             {!isRoot && (
-              <Link to={'/grants/' + g.parent} className="text-sm text-muted underline-offset-2 hover:text-fg hover:underline">
-                sub-grant of #{g.parent}
-              </Link>
+              <>
+                <span>·</span>
+                <span>
+                  Sub-grant of{' '}
+                  <Link to={'/grants/' + g.parent} className="link">
+                    #{g.parent}
+                  </Link>
+                </span>
+              </>
             )}
-          </div>
-        </div>
-        {rules && <Headline rules={rules} approver={g.approver} labels={labels} className="-mt-5 max-w-3xl text-lg text-muted" />}
-      </div>
+          </>
+        }
+      />
 
       {address && !isOwner && (
-        <Banner tone="warn" title="You’re not the owner of this grant.">
-          Connected as {shortAddress(address)}; only {shortAddress(g.owner)} can change it. Anyone can reclaim an expired hold.
+        <Banner tone="warn" title="Read-only">
+          Owner is {shortAddress(g.owner)}. Anyone can reclaim an expired hold.
         </Banner>
       )}
 
       {isOwner && sessionsReady && g.keyType === 'session' && !session && status === 'active' &&
         (bridgeKeyGone ? (
-          <Banner tone="warn" title="The bridge agent’s key for this grant is gone.">
-            It was revoked or expired, and a bridge agent gets a new key, so a new address, for each grant: this grant can’t act again. Revoke it and
-            withdraw the free funds, or open a new grant for the agent.
+          <Banner tone="warn" title="Hosted agent’s key is gone">
+            Hosted agents get a new address per grant, so this grant can’t act again. Revoke and withdraw, or open a new grant.
           </Banner>
         ) : (
           <FinishSetup grant={g} expired={expiredSession} onDone={reload} />
@@ -177,65 +191,74 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
         <FinishBind grant={g} agent={pending.bridgeAgent} onDone={reload} />
       )}
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="flex min-w-0 flex-col gap-6 lg:col-span-2">
-          <Card className="flex flex-col gap-4">
-            <h2 className="font-semibold">Spending</h2>
-            {rules && <Bar label="Budget spent" used={BigInt(g.spent)} limit={rules.budget} />}
-            {rules && rules.periodBudget > 0n && <Bar label={`This ${rules.period}`} used={BigInt(g.periodSpent)} limit={rules.periodBudget} />}
-            {isRoot ? (
-              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <Stat label="Deposit" value={g.deposit} />
-                <Stat label="Paid out" value={g.paid} />
-                <Stat label="Held" value={g.held} tone={g.held > 0 ? 'text-warn' : ''} />
-                <Stat label="Free" value={g.free} tone="text-ok" />
-              </dl>
-            ) : (
-              <p className="text-sm text-muted">
-                Draws from grant{' '}
-                <Link to={'/grants/' + g.root} className="underline">
-                  #{g.root}
-                </Link>
-                ’s deposit ({toGnot(g.free)} GNOT free there).
-              </p>
-            )}
-          </Card>
+      {isRoot ? (
+        <Strip
+          items={[
+            { label: 'Free', value: <Hero value={g.free} /> },
+            { label: 'Deposit', value: toGnot2(g.deposit) },
+            { label: 'Paid', value: toGnot2(g.paid) },
+            { label: 'Held', value: g.held > 0 ? toGnot2(g.held) : '0' },
+          ]}
+        />
+      ) : (
+        <p className="text-muted">
+          Funded by grant{' '}
+          <Link to={'/grants/' + g.root} className="link">
+            #{g.root}
+          </Link>{' '}
+          · {toGnot(g.free)} GNOT free
+        </p>
+      )}
 
-          <Card className="flex flex-col gap-3">
-            <h2 className="font-semibold">Rules</h2>
-            {rules ? <RuleList rules={rules} approver={g.approver} labels={labels} /> : <p className="text-sm text-muted">Unreadable rules.</p>}
-            <CanonicalRules rules={g.rules} label="Exact rules on chain" />
-          </Card>
+      <Actions data={data} isOwner={isOwner} session={session} sessionsReady={sessionsReady} reload={reload} />
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
+        <div className="flex min-w-0 flex-col gap-8">
+          {rules && (
+            <section className="flex flex-col gap-3.5">
+              <Bar label="Budget" used={BigInt(g.spent)} limit={rules.budget} />
+              {rules.periodBudget > 0n && <Bar label={periodLabel[rules.period]} used={BigInt(g.periodSpent)} limit={rules.periodBudget} />}
+            </section>
+          )}
 
           <Holds holds={data.holds} labels={labels} onChange={reload} />
 
-          <Card className="flex flex-col gap-3">
-            <h2 className="font-semibold">Sub-grants</h2>
+          <section>
+            <SectionHead title="Sub-grants" />
             {data.tree.children.length === 0 ? (
-              <p className="text-sm text-muted">{rules && rules.subMax > 0n ? 'None yet. The agent (or you) can pass on part of this grant.' : 'This grant doesn’t allow sub-grants.'}</p>
+              <p className="text-muted">{rules && rules.subMax > 0n ? 'None' : 'None allowed (limit 0)'}</p>
             ) : (
               <Tree nodes={data.tree.children} />
             )}
-          </Card>
+          </section>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-6">
-          <Card className="flex flex-col gap-3 text-sm">
-            <h2 className="font-semibold">Agent</h2>
-            <Address value={g.agent} full />
-            <dl className="flex flex-col gap-2">
-              <Row label="Key">{g.keyType === 'session' ? 'Session key on your account' : 'Its own account'}</Row>
+        <div className="flex min-w-0 flex-col gap-8">
+          <section>
+            <SectionHead title="Rules" />
+            {rules && <Headline rules={rules} approver={g.approver} labels={labels} className="mb-2" />}
+            {rules ? <RuleList rules={rules} approver={g.approver} labels={labels} className="border-t border-line pt-1" /> : <p className="text-muted">Can’t parse these rules.</p>}
+            <div className="mt-2">
+              <CanonicalRules rules={g.rules} />
+            </div>
+          </section>
+
+          <section>
+            <SectionHead title="Agent" />
+            <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 border-t border-line pt-1">
+              <Row label="Address">
+                <Address value={g.agent} />
+              </Row>
+              <Row label="Key">{g.keyType === 'session' ? 'Session key' : 'Own account'}</Row>
               <Row label="Approver">{g.approver === address ? 'You' : <Address value={g.approver} />}</Row>
-              <Row label="Ends">{g.expires > 0 ? formatDate(g.expires) : 'No end date'}</Row>
             </dl>
             {g.keyType === 'session' &&
               (sessionsReady ? (
                 <SessionList sessions={sessions.filter((s) => s.address === g.agent)} onChange={reload} canRevoke={isOwner} />
               ) : (
-                <p className="text-muted">Reading your session keys…</p>
+                <p className="text-muted">Loading keys…</p>
               ))}
-          </Card>
-          <Actions data={data} isOwner={isOwner} session={session} sessionsReady={sessionsReady} reload={reload} />
+          </section>
         </div>
       </div>
     </div>
@@ -244,42 +267,45 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3">
-      <dt className="text-muted">{label}</dt>
-      <dd className="text-right">{children}</dd>
-    </div>
+    <>
+      <dt className="py-[7px] text-muted">{label}</dt>
+      <dd className="min-w-0 py-[7px]">{children}</dd>
+    </>
   )
 }
 
-function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
+// Hero is the one large figure: whole GNOT, superscript cents, plain unit.
+function Hero({ value }: { value: number }) {
+  const [whole, frac] = toGnot2(value).split('.')
   return (
-    <div className="rounded-lg bg-surface-2 px-3 py-2">
-      <dt className="text-xs text-muted">{label}</dt>
-      <dd className={cn('font-semibold tabular-nums', tone)}>
-        {toGnot(value)} <span className="text-xs font-normal text-muted">GNOT</span>
-      </dd>
-    </div>
+    <span className="text-3xl font-medium tracking-[-0.015em]">
+      {whole}
+      {frac && <span className="cents">.{frac}</span>}
+      <span className="ml-1 text-xl font-normal tracking-normal">GNOT</span>
+    </span>
   )
 }
 
 function Tree({ nodes }: { nodes: GrantNode[] }) {
   return (
-    <ul className="flex flex-col gap-2 border-l border-border pl-4">
+    <ul className="flex flex-col gap-1 border-l border-line pl-4">
       {nodes.map((n) => {
         const r = parseStored(n.grant.rules)
         const st = grantStatus(n.grant)
         return (
           <li key={n.grant.id} className="flex flex-col gap-2">
-            <Link to={'/grants/' + n.grant.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 text-sm hover:bg-surface-2">
-              <span className="font-medium">#{n.grant.id}</span>
-              <span className="font-mono text-xs text-muted">{shortAddress(n.grant.agent)}</span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+              <Link to={'/grants/' + n.grant.id} className="link font-medium">
+                #{n.grant.id}
+              </Link>
+              <span className="text-13 text-muted">{shortAddress(n.grant.agent)}</span>
               {r && (
-                <span className="text-muted tabular-nums">
-                  {toGnot(n.grant.spent)} / {toGnot(r.budget)} GNOT
+                <span className="text-sm text-muted">
+                  {toGnot(n.grant.spent)} of {toGnot(r.budget)} GNOT spent
                 </span>
               )}
-              <Badge tone={statusTone[st]}>{statusLabel[st]}</Badge>
-            </Link>
+              {st !== 'active' && <Tag tone={st === 'revoked' ? 'red' : 'neutral'}>{statusLabel[st]}</Tag>}
+            </div>
             {n.children.length > 0 && <Tree nodes={n.children} />}
           </li>
         )
@@ -288,59 +314,64 @@ function Tree({ nodes }: { nodes: GrantNode[] }) {
   )
 }
 
-const holdTone = { held: 'warn', captured: 'ok', voided: 'neutral', reclaimed: 'neutral' } as const
+const holdTone = { held: 'amber', captured: 'green', voided: 'neutral', reclaimed: 'neutral' } as const
 
 function Holds({ holds, labels, onChange }: { holds: HoldEntry[]; labels: Labels; onChange: () => void }) {
   const tx = useTx()
   const [key, setKey] = useState('')
   const now = useNow()
   return (
-    <Card className="flex flex-col gap-3">
-      <h2 className="font-semibold">Payments</h2>
+    <section>
+      <SectionHead title="Payments" aside={holds.length > 0 ? holds.length : undefined} />
       {holds.length === 0 ? (
-        <p className="text-sm text-muted">No payments yet.</p>
+        <p className="text-muted">No payments</p>
       ) : (
-        <div className="relative -mx-2 overflow-x-auto">
-          <table className="w-full min-w-[32rem] text-sm">
+        <Box className="relative overflow-x-auto">
+          <table className="t min-w-[32rem]">
             <thead>
-              <tr className="text-left text-xs text-muted">
-                <th className="px-2 py-1 font-medium">Payee</th>
-                <th className="px-2 py-1 text-right font-medium">Amount</th>
-                <th className="px-2 py-1 font-medium">Payment</th>
-                <th className="px-2 py-1 font-medium">State</th>
-                <th className="px-2 py-1">
+              <tr>
+                <th>Payee</th>
+                <th>Payment id</th>
+                <th>Status</th>
+                <th>
                   <span className="sr-only">Action</span>
                 </th>
+                <th className="amt">Amount, GNOT</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
+            <tbody>
               {holds.map((h) => {
                 const state = h.hold?.state
                 const overdue = state === 'held' && h.hold!.deadline <= now
+                const name = payeeLabel(h.payee, labels)
+                const bare = h.payee.startsWith('g1') && name !== 'you'
                 return (
                   <tr key={h.key}>
-                    <td className="px-2 py-2" title={h.payee}>
-                      {payeeLabel(h.payee, labels)}
+                    <td>
+                      <div className="flex items-center gap-2.5" title={h.payee}>
+                        <Avatar name={bare ? undefined : name} address={h.payee} />
+                        <span className="flex min-w-0 flex-col leading-5">
+                          <span className="font-medium">{bare ? 'Unknown address' : name}</span>
+                          <span className="max-w-[16rem] truncate text-13 text-muted">{bare ? name : h.payee.replace(/^gno\.land\//, '')}</span>
+                        </span>
+                      </div>
                     </td>
-                    <td className="px-2 py-2 text-right tabular-nums">{toGnot(h.amount)} GNOT</td>
-                    <td className="max-w-[10rem] truncate px-2 py-2 font-mono text-xs" title={h.paymentId}>
-                      <Link to={'/holds/' + h.key} className="hover:text-accent hover:underline">
+                    <td className="max-w-[10rem] truncate" title={h.paymentId}>
+                      <Link to={'/holds/' + h.key} className="link">
                         {h.paymentId}
                       </Link>
                     </td>
-                    <td className="px-2 py-2">
+                    <td>
                       {state ? (
-                        <span className="flex flex-col items-start">
-                          <Badge tone={holdTone[state]}>{state}</Badge>
-                          {state === 'held' && (
-                            <span className="mt-0.5 text-xs text-muted">{overdue ? 'deadline passed' : 'until ' + formatDateTime(h.hold!.deadline)}</span>
-                          )}
+                        <span className="flex flex-col items-start leading-5">
+                          <StatusText tone={holdTone[state]}>{holdLabel[state]}</StatusText>
+                          {state === 'held' && <span className="text-13 text-muted">{overdue ? 'Overdue' : 'until ' + formatDateTime(h.hold!.deadline)}</span>}
                         </span>
                       ) : (
-                        <span className="text-xs text-muted">settled and cleaned up</span>
+                        <span className="text-13 text-muted">Removed</span>
                       )}
                     </td>
-                    <td className="px-2 py-2 text-right">
+                    <td className="text-right">
                       {overdue && (
                         <SignButton
                           variant="secondary"
@@ -356,15 +387,20 @@ function Holds({ holds, labels, onChange }: { holds: HoldEntry[]; labels: Labels
                         </SignButton>
                       )}
                     </td>
+                    <td className="amt">{toGnot2(h.amount)}</td>
                   </tr>
                 )
               })}
             </tbody>
           </table>
+        </Box>
+      )}
+      {key && (
+        <div className="mt-3">
+          <TxStatus state={tx.state} success="Reclaimed. The amount is free again." />
         </div>
       )}
-      {key && <TxStatus state={tx.state} success="Reclaimed: the held amount is free again." />}
-    </Card>
+    </section>
   )
 }
 
@@ -384,16 +420,16 @@ function FinishBind({ grant, agent, onDone }: { grant: Grant; agent: string; onD
     onDone()
   }
   return (
-    <Card className="flex flex-col gap-3 border-accent/50">
-      <h2 className="font-semibold">Finish setup</h2>
-      <p className="text-sm text-muted">The agent’s key is on chain, but the bridge agent hasn’t taken it yet, so it can’t act.</p>
+    <Box className="flex flex-col gap-3 border-warn-line bg-warn-fill p-4">
+      <h2 className="text-lg font-semibold">Finish setup</h2>
+      <p>Key is on chain. The hosted agent hasn’t picked it up.</p>
       {binding !== '' && binding !== 'binding' && <p className="text-sm text-danger">{binding}</p>}
       <div>
         <Button onClick={() => void bind()} disabled={binding === 'binding'}>
-          {binding === 'binding' ? 'Handing the key over…' : 'Hand the key to the bridge agent'}
+          {binding === 'binding' ? 'Sending key…' : 'Send key to agent'}
         </Button>
       </div>
-    </Card>
+    </Box>
   )
 }
 
@@ -435,34 +471,30 @@ function FinishSetup({ grant, expired, onDone }: { grant: Grant; expired?: Sessi
     onDone()
   }
   return (
-    <Card className="flex flex-col gap-3 border-accent/50">
-      <h2 className="font-semibold">Finish setup</h2>
-      <p className="text-sm text-muted">
-        {expired
-          ? 'The agent’s session key has expired, so it can’t act. Replace it: the old key is revoked and a new one created in the same transaction.'
-          : 'The grant is open, but the agent has no session key yet, so it can’t act. Create it now.'}
-      </p>
+    <Box className="flex flex-col gap-3 border-warn-line bg-warn-fill p-4">
+      <h2 className="text-lg font-semibold">Finish setup</h2>
+      <p>{expired ? 'Key expired. Replace it in one tx.' : 'No session key yet. The agent can’t act until you add one.'}</p>
       {!pending && (
         <Field label="Agent public key" error={err || undefined}>
-          {(p) => <textarea {...p} rows={2} value={key} onChange={(e) => setKey(e.target.value)} className={inputClass + ' font-mono text-xs'} spellCheck={false} />}
+          {(p) => <textarea {...p} rows={2} value={key} onChange={(e) => setKey(e.target.value)} className={inputClass + ' font-mono text-13'} spellCheck={false} />}
         </Field>
       )}
       {fromBridge ? (
         <dl className="flex flex-col gap-1 text-sm">
           <div className="flex justify-between gap-3">
-            <dt className="text-muted">Key spend allowance</dt>
-            <dd className="tabular-nums">{toGnot(lim!)} GNOT</dd>
+            <dt className="text-muted">Key allowance</dt>
+            <dd>{toGnot(lim!)} GNOT</dd>
           </div>
           <div className="flex justify-between gap-3">
             <dt className="text-muted">Key ends</dt>
             <dd>{formatDateTime(expires)}</dd>
           </div>
-          <p className="text-xs text-muted">Set by the bridge for its agent: fees + storage, not payments.</p>
+          <p className="text-13 text-muted">Set by the bridge. Gas + storage only.</p>
         </dl>
       ) : (
         <Field
-          label="Key spend allowance"
-          hint="Network fees, storage deposits and anything the key sends directly, from your balance."
+          label="Key allowance"
+          hint="Gas + storage, from your balance."
           error={lim === null || lim === 0n ? 'Enter an amount above 0.' : undefined}
         >
           {(p) => <GnotInput {...p} value={limit} onChange={(e) => setLimit(e.target.value)} />}
@@ -487,18 +519,18 @@ function FinishSetup({ grant, expired, onDone }: { grant: Grant; expired?: Sessi
           </SignButton>
         </div>
       )}
-      <TxStatus state={tx.state} success={fromBridge ? 'The key is on chain.' : 'The agent’s key is live.'} />
-      {binding === 'binding' && <Banner tone="info" title="Handing the key to the bridge agent…" />}
-      {binding === 'bound' && <Banner tone="ok" title="The bridge agent is live with its key." />}
+      <TxStatus state={tx.state} success={fromBridge ? 'Key on chain' : 'Session key active'} />
+      {binding === 'binding' && <Banner tone="info" title="Sending key to the hosted agent…" />}
+      {binding === 'bound' && <Banner tone="ok" title="Hosted agent ready" />}
       {binding !== '' && binding !== 'binding' && binding !== 'bound' && (
-        <Banner tone="warn" title="The bridge agent hasn’t taken its key yet.">
+        <Banner tone="warn" title="The hosted agent hasn’t picked up its key.">
           <p>{binding}</p>
           <Button variant="secondary" className="mt-2" onClick={() => void bind()}>
             Try again
           </Button>
         </Banner>
       )}
-    </Card>
+    </Box>
   )
 }
 
@@ -531,41 +563,39 @@ function Actions({
   const onOk = (s: TxState) => {
     if (s.phase === 'ok') setDirty(true)
   }
-  const item = (k: Open, title: string, hint: string, enabled: boolean, danger = false) => (
-    <button
-      type="button"
-      disabled={!enabled}
-      onClick={() => setOpen(k)}
-      className={cn(
-        'flex w-full cursor-pointer flex-col items-start rounded-lg border border-border px-3 py-2 text-left transition hover:border-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border',
-        danger && 'hover:border-danger/60',
-      )}
-    >
-      <span className={cn('text-sm font-medium', danger && 'text-danger')}>{title}</span>
-      <span className="text-xs text-muted">{hint}</span>
-    </button>
+  const item = (k: Open, title: ReactNode, hint: string, enabled: boolean, danger = false) => (
+    <Button variant={danger ? 'danger' : 'secondary'} disabled={!enabled} onClick={() => setOpen(k)} title={hint}>
+      {title}
+    </Button>
   )
   return (
-    <Card className="flex flex-col gap-2">
-      <h2 className="mb-1 font-semibold">Actions</h2>
-      {g.parent === 0 && item('withdraw', 'Withdraw', `${toGnot(g.free)} GNOT free to take back`, isOwner && g.free > 0)}
-      {item('delegate', 'Create a sub-grant', rules && rules.subMax > 0n ? `Pass on up to ${toGnot(rules.subMax)} GNOT` : 'Not allowed by this grant', isOwner && active && !!rules && rules.subMax > 0n)}
-      {item('ap2', 'Bind AP2 mandate', g.ap2Mandate ? 'Already bound' : 'Make payments AP2-only', isOwner && active && g.ap2Mandate === '')}
-      {item('revoke', 'Revoke', g.revoked ? 'Already revoked' : 'Stop the agent now', isOwner && !g.revoked && sessionsReady, true)}
+    <div className="flex flex-wrap gap-2">
+      {g.parent === 0 &&
+        item(
+          'withdraw',
+          <>
+            Withdraw <Count>{toGnot2(g.free)}</Count>
+          </>,
+          `${toGnot(g.free)} GNOT free`,
+          isOwner && g.free > 0,
+        )}
+      {item('delegate', 'Sub-grant', rules && rules.subMax > 0n ? `Up to ${toGnot(rules.subMax)} GNOT` : 'Limit is 0', isOwner && active && !!rules && rules.subMax > 0n)}
+      {item('ap2', 'Require AP2', g.ap2Mandate ? 'Already bound' : 'Every payment needs a mandate', isOwner && active && g.ap2Mandate === '')}
+      {item('revoke', 'Revoke', g.revoked ? 'Already revoked' : 'Ends the grant. Unspent funds stay withdrawable.', isOwner && !g.revoked && sessionsReady, true)}
 
-      <Dialog open={open === 'withdraw'} onClose={close} title="Withdraw funds">
+      <Dialog open={open === 'withdraw'} onClose={close} title="Withdraw">
         <WithdrawForm grant={g} onOk={onOk} />
       </Dialog>
-      <Dialog open={open === 'delegate'} onClose={close} title="Create a sub-grant">
+      <Dialog open={open === 'delegate'} onClose={close} title="Sub-grant">
         <DelegateDialog grant={g} onOk={onOk} />
       </Dialog>
-      <Dialog open={open === 'ap2'} onClose={close} title="Bind an AP2 mandate">
+      <Dialog open={open === 'ap2'} onClose={close} title="Require AP2">
         <AP2Form grant={g} onOk={onOk} />
       </Dialog>
       <Dialog open={open === 'revoke'} onClose={close} title={`Revoke grant #${g.id}?`}>
         <RevokeForm grant={g} session={session} subgrants={countNodes(data.tree)} onCancel={close} onOk={onOk} />
       </Dialog>
-    </Card>
+    </div>
   )
 }
 
@@ -584,55 +614,54 @@ function RevokeForm({ grant, session, subgrants, onCancel, onOk }: { grant: Gran
   return (
     <div className="flex flex-col gap-4 text-sm">
       <p>
-        The agent loses the right to spend immediately
-        {subgrants > 0 ? `, and so do its ${subgrants} sub-grant${subgrants > 1 ? 's' : ''}` : ', and so would any sub-grants'}. This can’t be undone.
+        {subgrants > 0 ? `The agent and its ${subgrants} sub-grant${subgrants > 1 ? 's' : ''} stop now.` : 'The agent stops now.'} Can’t be undone.
       </p>
-      {grant.held > 0 && <p className="text-muted">{toGnot(grant.held)} GNOT already held for payments stays held until each one is captured, voided or reclaimed.</p>}
+      {grant.held > 0 && <p className="text-muted">{toGnot(grant.held)} GNOT held stays held until paid, voided or reclaimed.</p>}
       {session && !checkFailed && (
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
             checked={alsoKey}
             onChange={(e) => setChoice(e.target.checked)}
-            className="mt-0.5 accent-[var(--accent)]"
+            className="mt-1"
             disabled={done || others.loading}
           />
           <span>
             Also revoke the agent’s session key
-            <span className="block text-xs text-muted">
+            <span className="block text-13 text-muted">
               {others.loading
                 ? 'Checking your other grants…'
                 : checkFailed
                   ? ''
                   : shared
-                  ? `Off by default: the same key also acts for your grant${others.data!.length > 1 ? 's' : ''} ${others.data!.map((i) => '#' + i).join(', ')}, which would stop too.`
-                  : 'Same transaction. The key can then no longer sign anything for you.'}
+                  ? `Off. This key also serves grant${others.data!.length > 1 ? 's' : ''} ${others.data!.map((i) => '#' + i).join(', ')}.`
+                  : 'Same tx. The key stops working.'}
             </span>
           </span>
         </label>
       )}
       {checkFailed && (
-        <Banner tone="warn" title="Couldn’t check whether this key also serves your other grants." detail={String(others.error ?? '')}>
-          Decide yourself: revoking the key stops every grant it acts for.
+        <Banner tone="warn" title="Couldn’t check this key’s other grants" detail={String(others.error ?? '')}>
+          Revoking it stops every grant it serves.
           <span className="mt-2 flex gap-4">
             <label className="flex items-center gap-1.5">
-              <input type="radio" name="alsoKey" checked={choice === true} onChange={() => setChoice(true)} className="accent-[var(--accent)]" disabled={done} />
+              <input type="radio" name="alsoKey" checked={choice === true} onChange={() => setChoice(true)} disabled={done} />
               Revoke the key too
             </label>
             <label className="flex items-center gap-1.5">
-              <input type="radio" name="alsoKey" checked={choice === false} onChange={() => setChoice(false)} className="accent-[var(--accent)]" disabled={done} />
+              <input type="radio" name="alsoKey" checked={choice === false} onChange={() => setChoice(false)} disabled={done} />
               Keep the key
             </label>
           </span>
         </Banner>
       )}
-      <TxStatus state={tx.state} success="Revoked, confirmed on chain." />
+      <TxStatus state={tx.state} success="Grant revoked" />
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={onCancel} data-autofocus>
           {done ? 'Close' : 'Cancel'}
         </Button>
         {!done && (
-          <SignButton state={tx.state} className="bg-danger text-white" disabled={(!!session && others.loading) || needChoice} onClick={() => tx.run((c) => revoke(c, grant, session && alsoKey ? session : undefined)).then(onOk)}>
+          <SignButton state={tx.state} variant="danger" disabled={(!!session && others.loading) || needChoice} onClick={() => tx.run((c) => revoke(c, grant, session && alsoKey ? session : undefined)).then(onOk)}>
             Revoke grant
           </SignButton>
         )}
@@ -649,7 +678,7 @@ function WithdrawForm({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
   const done = tx.state.phase === 'ok'
   return (
     <div className="flex flex-col gap-4 text-sm">
-      <Field label="Amount" hint={`${toGnot(grant.free)} GNOT free: the deposit minus what was paid and what is held.`} error={err || undefined}>
+      <Field label="Amount" hint={`${toGnot(grant.free)} GNOT free (deposit − paid − held)`} error={err || undefined}>
         {(p) => (
           <div className="flex gap-2">
             <div className="flex-1">
@@ -662,11 +691,11 @@ function WithdrawForm({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
         )}
       </Field>
       {grant.held > 0 && (
-        <Banner tone="info" title={`${toGnot(grant.held)} GNOT is held for pending payments.`}>
-          It returns to free funds only after each payment is captured, voided or reclaimed.
+        <Banner tone="info" title={`${toGnot(grant.held)} GNOT held`}>
+          Becomes free only if voided or reclaimed.
         </Banner>
       )}
-      <TxStatus state={tx.state} success={`Withdrawn ${u ? toGnot(u) : ''} GNOT to your account.`} />
+      <TxStatus state={tx.state} success={`Withdrew ${u ? toGnot(u) : ''} GNOT`} />
       {!done && (
         <SignButton state={tx.state} disabled={!!err || u === null || u === 0n} onClick={() => tx.run((c) => withdraw(c, grant, u!)).then(onOk)}>
           Withdraw in Adena
@@ -693,7 +722,7 @@ function AP2Form({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
             rows={2}
             value={paste}
             spellCheck={false}
-            className={inputClass + ' font-mono text-xs'}
+            className={inputClass + ' font-mono text-13'}
             onChange={(e) => {
               setPaste(e.target.value)
               const f = fromIssueJson(e.target.value)
@@ -706,18 +735,18 @@ function AP2Form({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
         )}
       </Field>
       <Field label="Mandate hash" error={hash && errs.mandateHash}>
-        {(p) => <TextInput {...p} value={hash} onChange={(e) => setHash(e.target.value.trim())} className="font-mono text-xs" spellCheck={false} />}
+        {(p) => <TextInput {...p} value={hash} onChange={(e) => setHash(e.target.value.trim())} className="font-mono text-13" spellCheck={false} />}
       </Field>
       <Field label="Verifier key" error={key && errs.verifierKey}>
-        {(p) => <TextInput {...p} value={key} onChange={(e) => setKey(e.target.value.trim())} className="font-mono text-xs" spellCheck={false} />}
+        {(p) => <TextInput {...p} value={key} onChange={(e) => setKey(e.target.value.trim())} className="font-mono text-13" spellCheck={false} />}
       </Field>
-      <Banner tone="warn" title="This can only be done once.">
-        The grant becomes AP2-only: plain Authorize and Charge answer ap2_required, and every payment needs an attestation from this verifier.
+      <Banner tone="warn" title="Permanent">
+        Every payment will need an attestation from this verifier. Plain Authorize and Charge fail with ap2_required.
       </Banner>
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="accent-[var(--accent)]" disabled={done} />I understand
+        <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} disabled={done} />I understand this is permanent
       </label>
-      <TxStatus state={tx.state} success="AP2 mandate bound, confirmed on chain." />
+      <TxStatus state={tx.state} success="AP2 mandate bound" />
       {!done && (
         <SignButton state={tx.state} disabled={!ack || Object.keys(errs).length > 0} onClick={() => tx.run((c) => bindAP2(c, grant, hash, key)).then(onOk)}>
           Bind in Adena
@@ -809,14 +838,14 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
 
   return (
     <div className="flex flex-col gap-4 text-sm">
-      <p className="text-muted">The sub-grant draws from this grant’s deposit and can never exceed its rules.</p>
+      <p className="text-muted">Funded by this grant’s deposit. Can’t exceed its rules.</p>
       <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1 font-medium">Who is the sub-agent?</legend>
+        <legend className="mb-1 font-medium">Sub-agent</legend>
         {(
           [
-            ['account', 'Agent with its own account', 'It signs with its own g1 account and pays its own network fees.'],
-            ['session', 'Agent with a session key', 'Its key becomes a session key on your account, limited to Behalf realms and a fee allowance.'],
-            ['bridge', 'Bridge agent', bridgeAgents.length === 0 ? 'None on this bridge.' : 'An agent this bridge runs, on a fresh key that only you authorize.'],
+            ['account', 'Own account', 'Signs with its own g1 address. Pays its own gas.'],
+            ['session', 'Session key', 'Its key becomes a session key on your account, Behalf realms only.'],
+            ['bridge', 'Hosted agent', bridgeAgents.length === 0 ? 'None available' : 'Runs on this bridge. Gets a fresh key that you sign for.'],
           ] as const
         ).map(([v, title, hint]) => (
           <label key={v} className={cn('flex items-start gap-2', v === 'bridge' && bridgeAgents.length === 0 && 'opacity-55')}>
@@ -828,11 +857,11 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
               onChange={() =>
                 setF((x) => ({ ...x, agentKind: v, bridgeAgent: v === 'bridge' && x.bridgeAgent === '' ? (bridgeAgents[0]?.name ?? '') : x.bridgeAgent }))
               }
-              className="mt-1 accent-[var(--accent)]"
+              className="mt-1"
             />
             <span className="flex flex-col">
               <span className="font-medium">{title}</span>
-              <span className="text-xs text-muted">{hint}</span>
+              <span className="text-13 text-muted">{hint}</span>
             </span>
           </label>
         ))}
@@ -844,7 +873,7 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
       )}
       {f.agentKind === 'session' && (
         <>
-          <Field label="Sub-agent public key" hint="gpub1… or base64. A key already live on your account is reused." error={e('agentKey')}>
+          <Field label="Sub-agent public key" hint="gpub1… or base64. An active key on your account is reused." error={e('agentKey')}>
             {(p) => (
               <textarea
                 {...p}
@@ -852,7 +881,7 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
                 spellCheck={false}
                 value={f.agentKey}
                 onChange={(ev) => set('agentKey', ev.target.value)}
-                className={inputClass + ' resize-none font-mono text-xs'}
+                className={inputClass + ' resize-none font-mono text-13'}
               />
             )}
           </Field>
@@ -863,8 +892,8 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
             </p>
           )}
           <Field
-            label="Key spend allowance"
-            hint={c.sessionExpires ? `Network fees and storage, from your balance. The key ends ${formatDate(c.sessionExpires)}.` : 'Network fees and storage, from your balance.'}
+            label="Key allowance"
+            hint={c.sessionExpires ? `Gas + storage, from your balance. Key ends ${formatDate(c.sessionExpires)}.` : 'Gas + storage, from your balance.'}
             error={e('sessionLimit')}
           >
             {(p) => <GnotInput {...p} value={f.sessionLimit} onChange={(ev) => set('sessionLimit', ev.target.value)} />}
@@ -881,29 +910,28 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
                 name="subBridgeAgent"
                 checked={f.bridgeAgent === a.name}
                 onChange={() => set('bridgeAgent', a.name)}
-                className="accent-[var(--accent)]"
               />
               <span>{a.label}</span>
             </label>
           ))}
-          {e('bridgeAgent') && <p className="text-xs text-danger">{e('bridgeAgent')}</p>}
+          {e('bridgeAgent') && <p className="text-13 text-danger">{e('bridgeAgent')}</p>}
           {key && (
-            <p className="text-xs text-muted">
+            <p className="text-13 text-muted">
               {key.reuse
-                ? `Reuses the key ${key.label} already holds for you.`
-                : `This transaction also registers its key as a session key on your account, until ${formatDate(key.expiresAt)}, with ${toGnot(key.spendLimit)} GNOT for fees and storage.`}
+                ? `Reuses ${key.label}’s key.`
+                : `Also registers its session key · until ${formatDate(key.expiresAt)} · ${toGnot(key.spendLimit)} GNOT key allowance.`}
             </p>
           )}
         </fieldset>
       )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Budget" hint={parent ? `At most ${toGnot(parent.subMax)} GNOT` : undefined} error={e('budget')}>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
+        <Field label="Budget" hint={parent ? `Max ${toGnot(parent.subMax)} GNOT` : undefined} error={e('budget')}>
           {(p) => <GnotInput {...p} value={f.budget} onChange={(ev) => set('budget', ev.target.value)} />}
         </Field>
-        <Field label="Max per payment" hint={parent && parent.max > 0n ? `At most ${toGnot(parent.max)} GNOT` : undefined} error={e('maxPerCall')}>
+        <Field label="Max per payment" hint={parent && parent.max > 0n ? `Max ${toGnot(parent.max)} GNOT` : undefined} error={e('maxPerCall')}>
           {(p) => <GnotInput {...p} value={f.maxPerCall} onChange={(ev) => set('maxPerCall', ev.target.value)} />}
         </Field>
-        <Field label="Cap per period" error={e('periodBudget')}>
+        <Field label="Period cap" error={e('periodBudget')}>
           {(p) => (
             <div className="flex gap-2">
               <div className="min-w-0 flex-1">
@@ -917,13 +945,13 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
             </div>
           )}
         </Field>
-        <Field label="Ask for approval above" error={e('approveAbove')}>
+        <Field label="Approval threshold" error={e('approveAbove')}>
           {(p) => <GnotInput {...p} value={f.approveAbove} onChange={(ev) => set('approveAbove', ev.target.value)} />}
         </Field>
-        <Field label="Its own sub-delegation cap" error={e('subMax')}>
+        <Field label="Sub-grant limit" error={e('subMax')}>
           {(p) => <GnotInput {...p} value={f.subMax} onChange={(ev) => set('subMax', ev.target.value)} />}
         </Field>
-        <Field label="Ends on" hint="Empty: when this grant ends." error={e('expiry')}>
+        <Field label="Ends on" hint="Empty = same as this grant" error={e('expiry')}>
           {(p) => <TextInput {...p} type="date" value={f.expiry} onChange={(ev) => set('expiry', ev.target.value)} />}
         </Field>
       </div>
@@ -935,35 +963,32 @@ function DelegateDialog({ grant, onOk }: { grant: Grant; onOk: OnOk }) {
               type="checkbox"
               checked={f.payees.includes(p)}
               onChange={(ev) => set('payees', ev.target.checked ? [...f.payees, p] : f.payees.filter((x) => x !== p))}
-              className="accent-[var(--accent)]"
             />
             <span title={p}>{payeeLabel(p, labels)}</span>
           </label>
         ))}
-        {e('payees') && <p className="text-xs text-danger">{e('payees')}</p>}
+        {e('payees') && <p className="text-13 text-danger">{e('payees')}</p>}
       </fieldset>
-      {e('rules') && <p className="text-xs text-danger">{e('rules')}</p>}
-      {ok && <CanonicalRules rules={c.stored} label="Exact rules of the sub-grant" />}
-      <TxStatus state={tx.state} success={tx.state.phase === 'ok' && tx.state.id ? `Sub-grant #${tx.state.id} created.` : undefined} />
+      {e('rules') && <p className="text-13 text-danger">{e('rules')}</p>}
+      {ok && <CanonicalRules rules={c.stored} />}
+      <TxStatus state={tx.state} success={tx.state.phase === 'ok' && tx.state.id ? `Sub-grant #${tx.state.id} created` : undefined} />
       {prepErr && (
         <Banner tone="danger" title="The sub-agent’s key isn’t ready.">
           {prepErr}
         </Banner>
       )}
       {tx.state.phase === 'refused' && tx.state.sent && (
-        <p className="text-xs text-warn">
-          The transaction was sent: check this grant’s sub-grants before creating it again, or you may end up with two.
-        </p>
+        <p className="text-13 text-warn">Sent. Check Sub-grants before retrying, or you may create two.</p>
       )}
       {!done && (
         <SignButton state={tx.state} disabled={preparing} onClick={() => void sign()}>
-          Create in Adena
+          Sign in Adena
         </SignButton>
       )}
-      {binding === 'binding' && <Banner tone="info" title="Handing the key to the bridge agent…" />}
-      {binding === 'bound' && <Banner tone="ok" title="The bridge agent is live with its key." />}
+      {binding === 'binding' && <Banner tone="info" title="Sending key to the hosted agent…" />}
+      {binding === 'bound' && <Banner tone="ok" title="Hosted agent ready" />}
       {key && !key.reuse && binding !== '' && binding !== 'binding' && binding !== 'bound' && (
-        <Banner tone="warn" title="The bridge agent hasn’t taken its key yet.">
+        <Banner tone="warn" title="The hosted agent hasn’t picked up its key.">
           <p>{binding}</p>
           <Button
             variant="secondary"

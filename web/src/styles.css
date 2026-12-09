@@ -1,87 +1,135 @@
 @import 'tailwindcss';
 
-/* Latin subsets only: the app is embedded in the behalfd binary. */
+/* Mona Sans, OFL 1.1 (assets/fonts/OFL-mona-sans.txt). Latin subset only:
+   the app is embedded in the behalfd binary, and the CSP allows self fonts only. */
 @font-face {
-  font-family: 'Inter Variable';
+  font-family: 'Mona Sans';
   font-style: normal;
   font-display: swap;
-  font-weight: 100 900;
-  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2-variations');
-}
-@font-face {
-  font-family: 'JetBrains Mono Variable';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 800;
-  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+  font-weight: 200 900;
+  src: url('./assets/fonts/mona-sans-latin-wght-normal.woff2') format('woff2');
 }
 
-/* Tokens are CSS variables so one set of utilities serves both themes. */
-:root,
-:root[data-theme='dark'] {
-  color-scheme: dark;
-  --bg: #0b0c10;
-  --surface: #12141a;
-  --surface-2: #181b23;
-  --border: #252934;
-  --fg: #eceef4;
-  --muted: #8a90a2;
-  --accent: #f5b942;
-  --accent-fg: #1a1405;
-  --ok: #4ade80;
-  --warn: #fbbf24;
-  --danger: #f87171;
-}
-
-:root[data-theme='light'] {
+:root {
   color-scheme: light;
-  --bg: #f6f6f3;
-  --surface: #ffffff;
-  --surface-2: #f0efea;
-  --border: #e0ded6;
-  --fg: #16171b;
-  --muted: #6b6f7d;
-  --accent: #d98e04;
-  --accent-fg: #ffffff;
-  --ok: #15803d;
-  --warn: #b45309;
-  --danger: #dc2626;
+  --bg: #ffffff;
+  --side: #f7f7f9;
+  --sunk: #f6f7f9;
+  --panel: #ffffff;
+
+  /* two greys only: secondary text, and disabled/placeholder */
+  --ink: #1a1b1f;
+  --ink-2: #686b75;
+  --ink-4: #a5a8b0;
+
+  --line: rgba(30, 34, 60, 0.09);
+  --line-2: rgba(30, 34, 60, 0.15);
+  --line-3: rgba(30, 34, 60, 0.24);
+  --fill: rgba(30, 34, 60, 0.05);
+  --fill-2: rgba(30, 34, 60, 0.08);
+
+  --brand: #3654d1;
+  --brand-hover: #2a45b8;
+  --brand-fill: rgba(54, 84, 209, 0.08);
+  --brand-ring: rgba(54, 84, 209, 0.22);
+
+  --green: #17784a;
+  --green-line: rgba(23, 120, 74, 0.3);
+  --green-fill: #effaf4;
+  --amber: #8a5a00;
+  --amber-line: rgba(178, 120, 0, 0.32);
+  --amber-fill: #fff8e6;
+  --red: #c0262d;
+  --red-line: rgba(192, 38, 45, 0.3);
+  --red-fill: #fdf3f3;
 }
 
 @theme inline {
   --color-bg: var(--bg);
-  --color-surface: var(--surface);
-  --color-surface-2: var(--surface-2);
-  --color-border: var(--border);
-  --color-fg: var(--fg);
-  --color-muted: var(--muted);
-  --color-accent: var(--accent);
-  --color-accent-fg: var(--accent-fg);
-  --color-ok: var(--ok);
-  --color-warn: var(--warn);
-  --color-danger: var(--danger);
-  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
-  --radius-card: 0.875rem;
+  --color-side: var(--side);
+  --color-sunk: var(--sunk);
+  --color-surface: var(--panel);
+  --color-surface-2: var(--sunk);
+  --color-fill: var(--fill);
+  --color-fill-2: var(--fill-2);
+  --color-line: var(--line);
+  --color-border: var(--line-2);
+  --color-line-3: var(--line-3);
+  --color-fg: var(--ink);
+  --color-muted: var(--ink-2);
+  --color-faint: var(--ink-4);
+  --color-accent: var(--brand);
+  --color-accent-hover: var(--brand-hover);
+  --color-accent-fill: var(--brand-fill);
+  --color-accent-fg: #ffffff;
+  --color-ok: var(--green);
+  --color-ok-line: var(--green-line);
+  --color-ok-fill: var(--green-fill);
+  --color-warn: var(--amber);
+  --color-warn-line: var(--amber-line);
+  --color-warn-fill: var(--amber-fill);
+  --color-danger: var(--red);
+  --color-danger-line: var(--red-line);
+  --color-danger-fill: var(--red-fill);
+  --font-sans: 'Mona Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+/* The type scale is the design's: 12 / 13 / 14 / 15 body / 16 h2 / 20 / 26 h1 / 32 hero. */
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-13: 13px;
+  --text-13--line-height: 18px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 15px;
+  --text-base--line-height: 22px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 26px;
+  --text-2xl--line-height: 34px;
+  --text-3xl: 32px;
+  --text-3xl--line-height: 40px;
+  --text-4xl: 32px;
+  --text-4xl--line-height: 40px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 6px;
+  --radius-xl: 6px;
+  --radius-2xl: 8px;
+  --radius-card: 6px;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    font-feature-settings: 'cv11', 'ss01';
     -webkit-font-smoothing: antialiased;
   }
   body {
     background: var(--bg);
-    color: var(--fg);
+    color: var(--ink);
+    font-size: 15px;
+    line-height: 22px;
     min-height: 100dvh;
   }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.005em;
+  }
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--brand);
     outline-offset: 2px;
   }
   ::selection {
-    background: color-mix(in srgb, var(--accent) 35%, transparent);
+    background: var(--brand-ring);
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--brand);
   }
 }
 
@@ -95,51 +143,110 @@
 }
 
 @layer components {
+  /* ids, truncated addresses, blocks, grants, realms */
+  .link {
+    color: var(--brand);
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    color: var(--brand-hover);
+    text-decoration: underline;
+  }
+
+  /* budget lines: 4px bar filled with what is spent */
   progress.bar {
     appearance: none;
     display: block;
     width: 100%;
-    height: 0.5rem;
+    height: 4px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 2px;
     overflow: hidden;
-    background: var(--surface-2);
+    background: var(--fill-2);
+    color: var(--brand);
   }
   progress.bar::-webkit-progress-bar {
-    background: var(--surface-2);
-    border-radius: 999px;
+    background: var(--fill-2);
+    border-radius: 2px;
   }
   progress.bar::-webkit-progress-value {
     background: currentColor;
-    border-radius: 999px;
+    border-radius: 2px;
     transition: width 0.4s ease;
   }
   progress.bar::-moz-progress-bar {
     background: currentColor;
-    border-radius: 999px;
+    border-radius: 2px;
   }
+
+  /* table in a box (Mercury/GitHub): 58px rows, 20px gutters */
+  table.t {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .t th {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--ink-2);
+    text-align: left;
+    padding: 10px 20px 10px 0;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  .t td {
+    padding: 10px 20px 10px 0;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+    height: 58px;
+  }
+  .t tr:last-child td {
+    border-bottom: 0;
+  }
+  .t th:first-child,
+  .t td:first-child {
+    padding-left: 16px;
+  }
+  .t th:last-child,
+  .t td:last-child {
+    padding-right: 16px;
+  }
+  .t .amt {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .t td.amt {
+    font-weight: 500;
+  }
+
   dialog.modal {
     margin: auto;
     max-width: min(32rem, calc(100vw - 2rem));
     width: 100%;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    background: var(--surface);
-    color: var(--fg);
+    border: 1px solid var(--line-2);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--ink);
     padding: 0;
+    box-shadow: 0 12px 32px rgba(30, 34, 60, 0.14);
   }
   dialog.modal::backdrop {
-    background: rgb(0 0 0 / 0.55);
-    backdrop-filter: blur(2px);
+    background: rgba(26, 27, 31, 0.32);
   }
   .toast-in {
-    animation: toast-in 0.25s ease-out;
+    animation: toast-in 0.2s ease-out;
   }
   .event-in {
     animation: event-in 0.6s ease-out;
   }
   .live-dot {
     animation: live-pulse 2s ease-in-out infinite;
+  }
+  /* superscript cents of the hero figure */
+  .cents {
+    font-size: 0.56em;
+    vertical-align: 0.62em;
+    margin-left: 1px;
+    letter-spacing: 0;
   }
 }
 
@@ -152,7 +259,7 @@
 
 @keyframes event-in {
   from {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    background: var(--brand-fill);
   }
 }
 

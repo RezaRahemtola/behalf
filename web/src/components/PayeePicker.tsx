@@ -3,7 +3,8 @@ import { payeeLabel } from '../lib/grantForm'
 import type { RealmAgent } from '../lib/api'
 import { isPayee } from '../lib/rules'
 import { inputClass } from './forms'
-import { Button } from './ui'
+import { Avatar } from './Avatar'
+import { Button, Icon } from './ui'
 
 // PayeePicker edits the payee list as chips; realm agents are one click.
 export function PayeePicker({
@@ -43,19 +44,16 @@ export function PayeePicker({
       {value.length > 0 && (
         <ul className="flex flex-wrap gap-2" aria-label="Payees">
           {value.map((p) => (
-            <li key={p} className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 py-1 pr-1 pl-3 text-sm">
-              <span title={p} className={p.startsWith('g1') ? 'font-mono text-xs' : ''}>
-                {label(p)}
-              </span>
+            <li key={p} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface py-1 pr-1 pl-1.5 text-sm">
+              <Avatar name={p.startsWith('g1') ? undefined : label(p)} address={p} size={20} />
+              <span title={p}>{label(p)}</span>
               <button
                 type="button"
                 onClick={() => onChange(value.filter((x) => x !== p))}
                 aria-label={'Remove ' + label(p)}
-                className="cursor-pointer rounded-full p-1 text-muted hover:bg-bg hover:text-fg"
+                className="cursor-pointer rounded-sm p-0.5 text-muted hover:bg-fill hover:text-fg"
               >
-                <svg viewBox="0 0 16 16" className="size-3" aria-hidden>
-                  <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                </svg>
+                <Icon name="close" className="size-3.5" />
               </button>
             </li>
           ))}
@@ -83,20 +81,20 @@ export function PayeePicker({
           Add
         </Button>
       </div>
-      {bad && <p className="text-xs text-danger">{bad}</p>}
+      {bad && <p className="text-13 text-danger">{bad}</p>}
       {unused.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-muted">Quick add:</span>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted">Services</span>
           {unused.map((a) => (
             <button
               key={a.realm}
               type="button"
               onClick={() => add(a.realm)}
               title={a.realm}
-              className="cursor-pointer rounded-full border border-dashed border-border px-2.5 py-1 text-muted hover:border-accent hover:text-fg"
+              className="link cursor-pointer"
             >
               + {a.name}
-              {a.paid && <span className="ml-1 text-accent">paid</span>}
+              {a.paid && <span className="ml-1 text-muted">paid</span>}
             </button>
           ))}
         </div>

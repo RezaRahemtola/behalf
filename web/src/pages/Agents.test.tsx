@@ -57,22 +57,22 @@ describe('Agents', () => {
     const record = within(card).getByLabelText('Track record')
     expect(within(record).getByText('0.4 GNOT')).toBeInTheDocument()
     expect(within(record).getByText('3')).toBeInTheDocument()
-    expect(within(card).getByRole('link', { name: 'Agent card' })).toHaveAttribute('href', inference.card)
+    expect(within(card).getByRole('link', { name: 'A2A card' })).toHaveAttribute('href', inference.card)
     expect(within(card).getByRole('link', { name: 'ERC-8004 registration' })).toHaveAttribute('href', inference.registration)
     const other = screen.getByRole('link', { name: 'Names' }).closest('li')!
     expect(within(other).getByText('Free')).toBeInTheDocument()
-    expect(within(other).getByText('No track record on chain yet.')).toBeInTheDocument()
+    expect(within(other).getByText('No on-chain record yet')).toBeInTheDocument()
     const payer = screen.getByRole('heading', { name: 'Behalf demo agent' }).closest('li')!
-    expect(within(within(payer).getByLabelText('Refusals by reason')).getByText('Blocked: payee not on your list')).toBeInTheDocument()
-    expect(within(payer).getByText('Bound')).toBeInTheDocument()
-    expect(screen.getByText('No key yet: free for an owner to give it one')).toBeInTheDocument()
+    expect(within(within(payer).getByLabelText('Blocked, by reason')).getByText('Blocked · payee not allowed')).toBeInTheDocument()
+    expect(within(payer).getByText('In use')).toBeInTheDocument()
+    expect(screen.getByText('No key yet')).toBeInTheDocument()
   })
 
   it('details an agent: refusals by reason in words and how it gets paid', async () => {
     setup()
     at('/agents/inference')
     expect(await screen.findByRole('heading', { name: 'Inference' })).toBeInTheDocument()
-    expect(screen.getByText('Blocked: payee not on your list').nextSibling?.textContent).toBe('2')
+    expect(screen.getByText('Blocked · payee not allowed').nextSibling?.textContent).toBe('2')
     expect(screen.getByText('http://b/pay/inference/<task>')).toBeInTheDocument()
     expect(screen.getByText('e.g. “what is gno?”')).toBeInTheDocument()
   })
@@ -80,6 +80,6 @@ describe('Agents', () => {
   it('says when the bridge cannot list them', async () => {
     setup(true)
     at('/agents')
-    expect(await screen.findByText('Couldn’t load the agents.')).toBeInTheDocument()
+    expect(await screen.findByText('Couldn’t load agents')).toBeInTheDocument()
   })
 })

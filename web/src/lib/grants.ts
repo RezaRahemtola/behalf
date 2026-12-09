@@ -8,8 +8,10 @@ export function grantStatus(g: Grant, nowSeconds = Math.floor(Date.now() / 1000)
   return 'active'
 }
 
-export const statusTone = { active: 'ok', expired: 'warn', revoked: 'danger' } as const
-export const statusLabel = { active: 'Active', expired: 'Expired', revoked: 'Revoked' } as const
+export const statusLabel = { active: 'Active', expired: 'Ended', revoked: 'Revoked' } as const
+
+// holdLabel names a payment's hold state.
+export const holdLabel = { held: 'Held', captured: 'Paid', voided: 'Voided', reclaimed: 'Reclaimed' } as const
 
 export interface RootGrant {
   grant: Grant

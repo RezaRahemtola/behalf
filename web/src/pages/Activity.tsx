@@ -2,7 +2,7 @@ import { Link } from 'react-router'
 import { useActivity } from '../activity'
 import { ConnectGate } from '../components/ConnectGate'
 import { EventIcon } from '../components/EventIcon'
-import { Badge, Card, EmptyState, PageHeader, Skeleton } from '../components/ui'
+import { Box, BoxHead, ButtonLink, Empty, PageHeader, Skeleton, StatusText } from '../components/ui'
 import { ago, approvalsOf, describeWith, grantOf, groupByGrant, type Approvals, type RequestOutcome } from '../lib/activity'
 import type { StreamEvent } from '../lib/api'
 import { cn } from '../lib/cn'
@@ -13,12 +13,7 @@ import { useWallet } from '../wallet'
 export function Activity() {
   return (
     <>
-      <div className="relative">
-        <PageHeader title="Activity" subtitle="What your agents did with your grants, as it lands on chain." />
-        <div className="absolute top-0.5 right-0">
-          <LiveStatus />
-        </div>
-      </div>
+      <PageHeader title="Activity" actions={<LiveStatus />} />
       <ConnectGate what="your activity">
         <Timeline />
       </ConnectGate>
@@ -32,14 +27,8 @@ export function LiveStatus() {
   if (!address) return null
   const live = status === 'live'
   return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium whitespace-nowrap',
-        live ? 'border-ok/40 text-ok' : 'border-warn/40 text-warn',
-      )}
-      role="status"
-    >
-      <span className={cn('size-2 rounded-full bg-current', live && 'live-dot')} aria-hidden />
+    <span className={cn('inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap', live ? 'text-ok' : 'text-warn')} role="status">
+      <span className={cn('size-1.5 rounded-full bg-current', live && 'live-dot')} aria-hidden />
       {live ? 'Live' : status === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
     </span>
   )
@@ -57,80 +46,69 @@ export function Timeline({ grant }: { grant?: string } = {}) {
   if (!loaded && events.length === 0) {
     if (status === 'reconnecting') {
       return (
-        <EmptyState title="Can’t reach the live feed">
-          The Behalf bridge isn’t answering right now. The app keeps retrying, and your activity appears here as soon as it’s back.
-        </EmptyState>
+        <Empty title="Feed offline">Bridge not answering. Retrying.</Empty>
       )
     }
     return (
       <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading activity">
         {[0, 1].map((i) => (
-          <Card key={i} className="flex flex-col gap-4">
+          <Box key={i} className="flex flex-col gap-4 p-4">
             <Skeleton className="h-5 w-28" />
             {[0, 1, 2].map((j) => (
               <div key={j} className="flex items-center gap-3">
-                <Skeleton className="size-8 rounded-full" />
+                <Skeleton className="size-5 rounded-full" />
                 <div className="flex flex-1 flex-col gap-2">
                   <Skeleton className="h-4 w-1/2" />
                   <Skeleton className="h-3 w-1/3" />
                 </div>
               </div>
             ))}
-          </Card>
+          </Box>
         ))}
       </div>
     )
   }
   if (events.length === 0 && grant !== undefined) {
-    return <EmptyState title="Nothing yet">This grant’s payments, holds and refusals show up here as they land on chain.</EmptyState>
+    return <Empty>No events for this grant yet.</Empty>
   }
   if (events.length === 0) {
     return (
-      <EmptyState
-        title="Nothing yet"
-        action={
-          <Link to="/grants/new" className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg hover:brightness-110">
-            Open a grant
-          </Link>
-        }
-      >
-        Payments, holds, refusals and approval requests on your grants show up here the moment they land on chain.
-      </EmptyState>
+      <Empty action={<ButtonLink to="/grants/new">New grant</ButtonLink>}>No events yet.</Empty>
     )
   }
   return (
     <div className="flex flex-col gap-4">
       {groupByGrant(events).map((g) => (
-        <Card key={g.grant} className="p-0">
-          <header className="flex items-center justify-between border-b border-border px-5 py-3">
+        <Box key={g.grant}>
+          <BoxHead>
             {g.grant ? (
-              <Link to={'/grants/' + g.grant} className="font-semibold hover:text-accent">
+              <Link to={'/grants/' + g.grant} className="link font-medium">
                 Grant #{g.grant}
               </Link>
             ) : (
-              <span className="font-semibold">Other</span>
+              <span className="font-medium text-fg">No grant</span>
             )}
-            <span className="text-xs text-muted">
+            <span className="ml-auto">
               {g.events.length} {g.events.length === 1 ? 'event' : 'events'}
             </span>
-          </header>
-          <ol className="divide-y divide-border">
+          </BoxHead>
+          <ol className="divide-y divide-line">
             {g.events.map((e) => (
               <EventRow key={e.id} e={e} labels={labels} approvals={approvals} now={now} />
             ))}
           </ol>
-        </Card>
+        </Box>
       ))}
     </div>
   )
 }
 
-const outcomeTone: Record<RequestOutcome, 'warn' | 'ok' | 'danger' | 'neutral'> = {
-  waiting: 'warn',
-  approved: 'ok',
-  rejected: 'danger',
-  expired: 'neutral',
-  withdrawn: 'neutral',
+const outcomeWord: Record<RequestOutcome, { word: string; tone: 'amber' | 'green' | 'red' | 'neutral' }> = {
+  waiting: { word: 'Waiting', tone: 'amber' },
+  approved: { word: 'Approved', tone: 'green' },
+  rejected: { word: 'Rejected', tone: 'red' },
+  expired: { word: 'Expired', tone: 'neutral' },
+  withdrawn: { word: 'Withdrawn', tone: 'neutral' },
 }
 
 function EventRow({ e, labels, approvals, now }: { e: StreamEvent; labels: Labels; approvals: Approvals; now: number }) {
@@ -140,20 +118,20 @@ function EventRow({ e, labels, approvals, now }: { e: StreamEvent; labels: Label
     <>
       <EventIcon kind={d.kind} tone={d.tone} />
       <div className="min-w-0 flex-1">
-        <p className={cn('text-sm font-medium', d.tone === 'danger' && 'text-danger')}>{d.title}</p>
-        {d.detail && <p className="truncate text-xs text-muted">{d.detail}</p>}
+        <p className="font-medium">{d.title}</p>
+        {d.detail && <p className="truncate text-13 text-muted">{d.detail}</p>}
       </div>
-      {outcome && <Badge tone={outcomeTone[outcome]}>{outcome}</Badge>}
-      <span className="w-20 shrink-0 text-right text-xs text-muted tabular-nums" title={'Block ' + e.height}>
+      {outcome && <StatusText tone={outcomeWord[outcome].tone}>{outcomeWord[outcome].word}</StatusText>}
+      <span className="w-20 shrink-0 text-right text-13 text-muted" title={'Block ' + e.height}>
         {e.time ? ago(e.time, now) : 'block ' + e.height}
       </span>
     </>
   )
-  const row = 'flex items-center gap-3 px-5 py-3'
+  const row = 'flex items-center gap-3 px-4 py-3'
   return (
     <li className={cn(!!e.time && now - e.time < 30 && 'event-in')}>
       {d.link ? (
-        <Link to={d.link} className={cn(row, 'transition hover:bg-surface-2')}>
+        <Link to={d.link} className={cn(row, 'hover:bg-sunk')}>
           {body}
         </Link>
       ) : (

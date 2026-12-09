@@ -58,7 +58,7 @@ describe('bridgeKey', () => {
     ['a non-ugnot limit', { spendLimit: '5foo' }],
   ])('refuses a prepared key with %s', async (_, over) => {
     const { api } = fetcher({ '/api/config': config({}), '/api/sessions/prepare': [[200, prepared(over)]] })
-    await expect(bridgeKey(api, cfg, 'bot', OWNER, EXP)).rejects.toThrow(/other terms/)
+    await expect(bridgeKey(api, cfg, 'bot', OWNER, EXP)).rejects.toThrow(/different terms/)
   })
 
   it('reuses my live session of the agent without a new key', async () => {
@@ -76,7 +76,7 @@ describe('bridgeKey', () => {
       '/api/sessions/prepare': [[409, { error: 'bound to ' + OTHER + '; its owner must revoke first', code: 'bound', master: OTHER }]],
     })
     const e = await bridgeKey(api, cfg, 'bot', OWNER, EXP).catch((x: unknown) => x)
-    expect(bridgeError(e, OWNER)).toMatch(/works for g1ge87r9…plf8 until they revoke/)
+    expect(bridgeError(e, OWNER)).toBe('In use by g1ge87r9…plf8. Pick another agent.')
   })
 })
 
@@ -110,7 +110,7 @@ describe('bridge key terms', () => {
   })
 
   it('says a lost key in plain words', () => {
-    expect(bridgeError(new ApiError(404, 'no prepared key for this address', 'no_pending'), OWNER)).toBe('The bridge no longer holds this key — get a fresh one.')
+    expect(bridgeError(new ApiError(404, 'no prepared key for this address', 'no_pending'), OWNER)).toBe('The bridge lost this key. Draw a new one.')
   })
 
   it('asks for a key ending inside the agent maximum', async () => {

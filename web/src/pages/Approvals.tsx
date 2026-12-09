@@ -3,16 +3,16 @@ import { Link, useParams } from 'react-router'
 import { useActivity } from '../activity'
 import { ConnectGate } from '../components/ConnectGate'
 import { Address } from '../components/Copy'
-import { EventIcon } from '../components/EventIcon'
 import { Banner, busy, SignButton, TxStatus, useTx } from '../components/Tx'
-import { Button, Card, EmptyState, PageHeader, Pill, Skeleton } from '../components/ui'
+import { Avatar } from '../components/Avatar'
+import { Box, Button, Empty, PageHeader, Skeleton, StatusText } from '../components/ui'
 import { shortAddress } from '../lib/address'
 import { countdown } from '../lib/activity'
 import type { Api, Approval, TaskStatus } from '../lib/api'
 import { cn } from '../lib/cn'
 import { formatDateTime, payeeLabel, type Labels } from '../lib/grantForm'
 import { decide } from '../lib/owner'
-import { toGnot } from '../lib/units'
+import { toGnot2 } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
 import { useNow } from '../lib/useNow'
 import { useWallet } from '../wallet'
@@ -20,7 +20,7 @@ import { useWallet } from '../wallet'
 export function Approvals() {
   return (
     <>
-      <PageHeader title="Approvals" subtitle="Payments your agents asked you to approve: above a grant’s threshold, nothing moves without you." />
+      <PageHeader title="Approvals" meta="Payments over a grant’s approval threshold." />
       <ConnectGate what="approvals">
         <Inbox />
       </ConnectGate>
@@ -98,11 +98,17 @@ export function Inbox({ grant }: { grant?: string } = {}) {
         <RequestCard key={a.task} req={a} initial="pending" focused={a.task === task} onDecided={onDecided} />
       ))}
       {pending.length === 0 && decided.length === 0 && !linked && (
-        <EmptyState title="No approvals waiting">
-          {grant === undefined
-            ? 'When an agent asks to pay more than a grant’s approval threshold, the request shows up here, and you get a notification if you turned them on.'
-            : 'When the agent asks to pay above this grant’s approval threshold, the request shows up here.'}
-        </EmptyState>
+        <Empty>
+          Nothing waiting.
+          {grant === undefined && (
+            <>
+              {' '}
+              <a href="/notify" className="link">
+                Turn on notifications
+              </a>
+            </>
+          )}
+        </Empty>
       )}
     </div>
   )
@@ -138,7 +144,7 @@ function LinkedRequest({ task, onDecided }: { task: string; onDecided: (r: Reque
   if (res.loading) return <Skeleton className="h-56" />
   if (res.error) {
     return (
-      <Banner tone="danger" title="Couldn’t read this approval request." detail={String(res.error)}>
+      <Banner tone="danger" title="Couldn’t load this approval request" detail={String(res.error)}>
         <Button variant="secondary" className="mt-2" onClick={res.reload}>
           Try again
         </Button>
@@ -146,37 +152,25 @@ function LinkedRequest({ task, onDecided }: { task: string; onDecided: (r: Reque
     )
   }
   if (!res.data) {
-    return <EmptyState title="Request not found">This approval request no longer exists: requests are cleaned up a day after their deadline.</EmptyState>
+    return <Empty title="Approval request not found">Requests are removed 24 h after their deadline.</Empty>
   }
   return <RequestCard req={res.data.req} initial={res.data.outcome} focused onDecided={onDecided} />
 }
 
 const outcomeBanner: Record<Exclude<Outcome, 'pending'>, { tone: 'ok' | 'danger' | 'warn' | 'info'; title: string; body: string }> = {
-  approved: {
-    tone: 'ok',
-    title: 'Approved, confirmed on chain.',
-    body: 'The agent can now complete this payment.',
-  },
-  rejected: {
-    tone: 'info',
-    title: 'Rejected, confirmed on chain.',
-    body: 'Nothing was paid, and this payment id can never be used again.',
-  },
-  expired: {
-    tone: 'warn',
-    title: 'This request expired.',
-    body: 'The deadline passed before it was approved, so nothing was paid. The agent has to ask again.',
-  },
-  cancelled: {
-    tone: 'info',
-    title: 'The agent withdrew this request.',
-    body: 'Nothing was paid.',
-  },
-  gone: {
-    tone: 'info',
-    title: 'This request no longer exists.',
-    body: 'It was settled and cleaned up from the chain.',
-  },
+  approved: { tone: 'ok', title: 'Approved', body: 'The agent can now pay.' },
+  rejected: { tone: 'info', title: 'Rejected', body: '0 GNOT paid. This payment id can’t be reused.' },
+  expired: { tone: 'warn', title: 'Expired', body: '0 GNOT paid. The agent must ask again.' },
+  cancelled: { tone: 'info', title: 'Withdrawn by the agent', body: '0 GNOT paid.' },
+  gone: { tone: 'info', title: 'Removed', body: 'Settled and removed from chain state.' },
+}
+
+const outcomeWord: Record<Exclude<Outcome, 'pending'>, { word: string; tone: 'green' | 'red' | 'neutral' }> = {
+  approved: { word: 'Approved', tone: 'green' },
+  rejected: { word: 'Rejected', tone: 'red' },
+  expired: { word: 'Expired', tone: 'neutral' },
+  cancelled: { word: 'Withdrawn', tone: 'neutral' },
+  gone: { word: 'Removed', tone: 'neutral' },
 }
 
 export function RequestCard({
@@ -206,7 +200,9 @@ export function RequestCard({
   const unknownApprover = !req.approver
   const wrongAccount = !unknownApprover && address !== req.approver
   const blocked = unknownApprover || wrongAccount
-  const who = (a: string) => (a === address ? 'you' : <Address value={a} />)
+  const who = (a: string) => (a === address ? 'You' : <Address value={a} />)
+  const payee = payeeLabel(req.payee, labels)
+  const named = !(req.payee.startsWith('g1') && payee !== 'you')
 
   const run = async (approve: boolean) => {
     setChoice(approve ? 'approve' : 'reject')
@@ -226,54 +222,43 @@ export function RequestCard({
 
   return (
     <div ref={ref}>
-      <Card
-        className={cn('flex flex-col gap-5 transition', focused && 'border-accent/60 ring-1 ring-accent/30', shown !== 'pending' && 'opacity-95')}
-        data-task={req.task}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <EventIcon
-              kind={shown === 'approved' ? 'approved' : shown === 'rejected' ? 'rejected' : shown === 'pending' ? 'ask' : 'expired'}
-              tone={shown === 'approved' ? 'ok' : shown === 'pending' ? 'warn' : 'neutral'}
-            />
-            <div>
-              <p className="text-sm text-muted">
-                {req.grant ? (
-                  <Link to={'/grants/' + req.grant} className="hover:text-accent">
-                    Grant #{req.grant}
-                  </Link>
-                ) : (
-                  'Grant'
-                )}{' '}
-                · payment <span className="font-mono text-xs">{req.paymentId}</span>
-              </p>
-            </div>
+      <Box className={cn('flex flex-col gap-4 p-4', focused && 'border-accent shadow-[0_0_0_3px_var(--brand-ring)]')} data-task={req.task}>
+        <div className="flex items-center gap-2.5">
+          <Avatar name={named ? payee : undefined} address={req.payee} />
+          <div className="min-w-0 flex-1 leading-5">
+            <p className="font-medium">{named ? payee : 'Unknown address'}</p>
+            <p className="text-13 text-muted">
+              {named ? <span title={req.payee}>{req.payee}</span> : <Address value={req.payee} />}
+            </p>
           </div>
-          {shown === 'pending' ? (
-            <Pill tone={req.deadline - now < 120 ? 'danger' : 'warn'} dot>
-              {left}
-            </Pill>
+          <p className="text-xl font-semibold whitespace-nowrap">
+            {toGnot2(req.amount)} <span className="text-sm font-normal">GNOT</span>
+          </p>
+        </div>
+
+        <p className="flex flex-wrap items-center gap-x-1.5 text-13 text-muted">
+          {req.grant ? (
+            <Link to={'/grants/' + req.grant} className="link">
+              Grant #{req.grant}
+            </Link>
           ) : (
-            <Pill tone={shown === 'approved' ? 'ok' : 'neutral'}>{shown === 'gone' ? 'cleaned up' : shown}</Pill>
+            'Grant'
           )}
-        </div>
+          <span>·</span>
+          <span>{req.paymentId}</span>
+          <span>·</span>
+          {shown === 'pending' ? (
+            <span role="status" className={req.deadline - now < 120 ? 'text-danger' : 'text-warn'}>
+              {left}
+            </span>
+          ) : (
+            <StatusText tone={outcomeWord[shown].tone} className="text-13">
+              {outcomeWord[shown].word}
+            </StatusText>
+          )}
+        </p>
 
-        <div>
-          <p className="text-4xl font-semibold tracking-tight tabular-nums">
-            {toGnot(req.amount)}
-            <span className="ml-1.5 text-lg font-medium text-muted">GNOT</span>
-          </p>
-          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-muted">
-            to{' '}
-            {req.payee.startsWith('g1') && payeeLabel(req.payee, labels) !== 'you' ? (
-              <Address value={req.payee} className="text-fg" />
-            ) : (
-              <span className="font-medium text-fg">{payeeLabel(req.payee, labels)}</span>
-            )}
-          </p>
-        </div>
-
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 border-t border-border pt-4 text-sm">
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 border-t border-line pt-3 text-sm">
           {req.owner && (
             <>
               <dt className="text-muted">Owner</dt>
@@ -297,27 +282,27 @@ export function RequestCard({
         {shown === 'pending' ? (
           <>
             {unknownApprover && (
-              <Banner tone="warn" title="Couldn’t read who approves this request.">
-                Reload the page to try again before approving or rejecting it.
+              <Banner tone="warn" title="Approver unknown">
+                Reload before deciding.
               </Banner>
             )}
             {wrongAccount && (
-              <Banner tone="warn" title={`This request is for ${shortAddress(req.approver)}.`}>
-                Switch Adena to that account to approve or reject it.
+              <Banner tone="warn" title={`Approver is ${shortAddress(req.approver)}`}>
+                Switch Adena to that account.
               </Banner>
             )}
-            <div className="flex flex-wrap gap-3">
-              <SignButton state={choice === 'approve' ? tx.state : { phase: 'idle' }} disabled={busy(tx.state) || blocked} onClick={() => run(true)}>
-                Approve
-              </SignButton>
+            <div className="grid grid-cols-[1fr_1.4fr] gap-2 sm:flex sm:justify-end">
               <SignButton
-                variant="secondary"
-                className="text-danger"
+                variant="danger"
+                size="lg"
                 state={choice === 'reject' ? tx.state : { phase: 'idle' }}
                 disabled={busy(tx.state) || blocked}
                 onClick={() => run(false)}
               >
                 Reject
+              </SignButton>
+              <SignButton size="lg" state={choice === 'approve' ? tx.state : { phase: 'idle' }} disabled={busy(tx.state) || blocked} onClick={() => run(true)}>
+                Approve payment
               </SignButton>
             </div>
             <TxStatus state={tx.state} />
@@ -327,7 +312,7 @@ export function RequestCard({
             {outcomeBanner[shown].body}
           </Banner>
         )}
-      </Card>
+      </Box>
     </div>
   )
 }

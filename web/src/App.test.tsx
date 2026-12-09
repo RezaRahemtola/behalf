@@ -14,7 +14,7 @@ function at(path: string) {
 describe('App shell', () => {
   it('renders the landing with the nav', () => {
     at('/')
-    expect(screen.getByText(/You stay in control/)).toBeInTheDocument()
+    expect(screen.getByText('Give your agent a warrant, not a wallet.')).toBeInTheDocument()
     for (const n of ['Grants', 'Approvals', 'Activity', 'Agents', 'Demo']) {
       expect(screen.getAllByRole('link', { name: n }).length).toBeGreaterThan(0)
     }
@@ -27,7 +27,7 @@ describe('App shell', () => {
 
   it('routes the grant pages', () => {
     at('/grants')
-    expect(screen.getByRole('heading', { name: 'Your grants' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Grants' })).toBeInTheDocument()
     cleanup()
     at('/grants/new')
     expect(screen.getByRole('heading', { name: 'New grant' })).toBeInTheDocument()

@@ -43,7 +43,7 @@ function stub(chain: Chain) {
   )
 }
 
-const canonicalShown = () => within(screen.getByText('Exact rules signed on chain').closest('details')!).getByText(/^approve_above=/).textContent!
+const canonicalShown = () => within(screen.getByText('Raw rules').closest('details')!).getByText(/^approve_above=/).textContent!
 
 // onSign runs as the tx lands (e.g. the session appears on chain).
 function adena(over: Partial<AdenaApi> = {}, onSign?: () => void) {
@@ -77,21 +77,21 @@ async function fillToReview() {
   )
   fireEvent.change(await screen.findByLabelText('Agent public key'), { target: { value: AGENT.gpub } })
   expect(await screen.findByTitle(AGENT.address)).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Next: limits' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
 
-  fireEvent.change(screen.getByLabelText('Total budget'), { target: { value: '12' } })
+  fireEvent.change(screen.getByLabelText('Spend up to'), { target: { value: '12' } })
   expect(screen.getByLabelText('Deposit')).toHaveValue('12')
-  fireEvent.change(screen.getByLabelText('Max per payment'), { target: { value: '2' } })
+  fireEvent.change(screen.getByLabelText('Per payment'), { target: { value: '2' } })
   fireEvent.click(screen.getByRole('button', { name: 'Review' }))
   expect(screen.getByText('Add at least one payee.')).toBeInTheDocument()
-  expect(screen.getByText('The approval threshold must be below the max per payment.')).toBeInTheDocument()
+  expect(screen.getByText('Approval threshold must be below max per payment.')).toBeInTheDocument()
 
-  fireEvent.change(screen.getByLabelText('Max per payment'), { target: { value: '5' } })
+  fireEvent.change(screen.getByLabelText('Per payment'), { target: { value: '5' } })
   fireEvent.click(screen.getByRole('button', { name: /\+ inference/ }))
   fireEvent.change(screen.getByPlaceholderText('g1… or gno.land/r/…'), { target: { value: PAYEE } })
   fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-  const summary = screen.getByText(/^Can spend up to/)
-  expect(summary).toHaveTextContent('Can spend up to 6 GNOT/day (12 GNOT in total), never more than 5 GNOT per payment, only to inference or g1nqzz0j…df0y, asks you above 2 GNOT.')
+  const summary = screen.getByText(/^6 GNOT\/day/)
+  expect(summary).toHaveTextContent('6 GNOT/day, 12 GNOT total, max 5 GNOT per payment. Only to inference or g1nqzz0j…df0y. Above 2 GNOT, asks you.')
   fireEvent.click(screen.getByRole('button', { name: 'Review' }))
   return screen.findByRole('button', { name: 'Sign in Adena' })
 }
@@ -129,12 +129,12 @@ async function bridgeToReview() {
       <App />
     </MemoryRouter>,
   )
-  fireEvent.click(await screen.findByRole('radio', { name: /^Bridge agent/ }))
+  fireEvent.click(await screen.findByRole('radio', { name: /^Hosted agent/ }))
   expect(screen.getByRole('radio', { name: /Behalf demo agent/ })).toBeChecked()
-  fireEvent.click(screen.getByRole('button', { name: 'Next: limits' }))
-  expect(screen.getByText(/bridge agents work for at most 24 hours/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  expect(screen.getByText(/In 24 h, when the hosted agent’s key expires/)).toBeInTheDocument()
   expect(screen.queryByLabelText('Ends on')).toBeNull()
-  fireEvent.change(screen.getByLabelText('Total budget'), { target: { value: '12' } })
+  fireEvent.change(screen.getByLabelText('Spend up to'), { target: { value: '12' } })
   fireEvent.click(screen.getByRole('button', { name: /\+ inference/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Review' }))
   return screen.findByRole('button', { name: 'Sign in Adena' })
@@ -150,7 +150,7 @@ describe('GrantNew', () => {
     chain.stored = canonical
     expect(screen.getByText('12.0304 GNOT')).toBeInTheDocument()
     fireEvent.click(sign)
-    expect(await screen.findByText('Grant #7 is open.')).toBeInTheDocument()
+    expect(await screen.findByText(/^Grant #7 is open/)).toBeInTheDocument()
     expect(await screen.findByText('Rules match')).toBeInTheDocument()
     expect(await screen.findByText('Listed in your grants.', undefined, { timeout: 3000 })).toBeInTheDocument()
 
@@ -189,7 +189,7 @@ describe('GrantNew', () => {
       GetAccount: async () => ok('GET_ACCOUNT', { address: calls++ < 1 ? OWNER : AGENT.address, chainId: 'dev' }) as never,
     })
     fireEvent.click(await fillToReview())
-    expect(await screen.findByText('Switch Adena account to ' + OWNER)).toBeInTheDocument()
+    expect(await screen.findByText(/^Switch Adena to g1/)).toBeInTheDocument()
     expect(doContract).not.toHaveBeenCalled()
   })
 
@@ -212,7 +212,7 @@ describe('GrantNew', () => {
       return ok('TRANSACTION_SUCCESS', { hash: 'aGFzaA==', height: '9', deliverTx: { ResponseBase: { Error: null, Data: b64('(7 uint64)\n\n') } } }) as never
     })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in Adena' }))
-    expect(await screen.findByText('Grant #7 is open.')).toBeInTheDocument()
+    expect(await screen.findByText(/^Grant #7 is open/)).toBeInTheDocument()
     const opened = (doContract.mock.calls[2] as unknown as [{ messages: Array<{ type: string; value: { func?: string } }> }])[0].messages
     expect(opened.map((m) => m.type + ':' + (m.value.func ?? ''))).toEqual(['/vm.m_call:OpenGrant'])
     const pending = JSON.parse(localStorage.getItem('behalf.pendingSession.7')!)
@@ -223,7 +223,7 @@ describe('GrantNew', () => {
       return ok('TRANSACTION_SUCCESS', { hash: 'aGFzaA==', height: '10', deliverTx: { ResponseBase: { Error: null, Data: '' } } }) as never
     })
     fireEvent.click(screen.getByRole('button', { name: 'Create session key in Adena' }))
-    expect(await screen.findByText('The agent’s key is live.')).toBeInTheDocument()
+    expect(await screen.findByText(/^Session key active/)).toBeInTheDocument()
     const [tx] = doContract.mock.calls[3] as unknown as [{ messages: unknown[]; gasFee: number }]
     expect(tx.gasFee).toBe(1800)
     expect(tx.messages).toEqual([
@@ -244,12 +244,12 @@ describe('GrantNew', () => {
     adena({ On: ((ev: string, cb: (v: unknown) => void) => ev === 'changedAccount' && (change = cb)) as never })
     await fillToReview()
     act(() => change(AGENT.address))
-    expect(await screen.findByText(`Adena switched to g12573mg…3ptn.`)).toBeInTheDocument()
+    expect(await screen.findByText(`Adena switched to g12573mg…3ptn`)).toBeInTheDocument()
     expect(screen.getByLabelText('Agent public key')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Next: limits' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
     act(() => change(OWNER))
     expect(screen.queryByText(/Adena switched/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Next: limits' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled()
   })
 
   it('shows a sent but unverified grant as confirming, never offers a second signature, and links it once found', async () => {
@@ -263,7 +263,7 @@ describe('GrantNew', () => {
     fireEvent.click(await fillToReview())
     expect(await screen.findByText('Sent, confirming…')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Sign in Adena' })).toBeNull()
-    expect(await screen.findByText('Grant #7 is open.', undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect(await screen.findByText(/^Grant #7 is open/, undefined, { timeout: 4000 })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'View grant' })).toHaveAttribute('href', '/grants/7')
     expect(doContract).toHaveBeenCalledTimes(1)
   }, 10000)
@@ -278,10 +278,10 @@ describe('GrantNew', () => {
     const exp = posts[0]!.body.expiresAt as number
     expect(exp).toBeGreaterThanOrEqual(before + 86400 - 600)
     expect(exp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 86400 - 600)
-    expect(screen.getByText(/covers fees \+ storage, not payments \(those come from the grant\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Payments come from the deposit\. Revoke any time under Keys\./)).toBeInTheDocument()
     chain.stored = canonicalShown()
     fireEvent.click(sign)
-    expect(await screen.findByText('Behalf demo agent is live with its new key.', undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect(await screen.findByText('Behalf demo agent is ready.', undefined, { timeout: 4000 })).toBeInTheDocument()
     const [tx] = doContract.mock.calls[0] as unknown as [{ messages: Array<{ type: string; value: Record<string, unknown> }> }]
     expect(tx.messages.map((m) => m.type)).toEqual(['/vm.m_call', '/auth.m_create_session'])
     expect(tx.messages[0]!.value.args).toEqual([AGENT.address, 'session', expect.any(String), OWNER, String(exp)])
@@ -300,7 +300,7 @@ describe('GrantNew', () => {
     const real = Date.now()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(real + 11 * 60_000)
     fireEvent.click(sign)
-    expect(await screen.findByText('The agent got a fresh key.')).toBeInTheDocument()
+    expect(await screen.findByText('New agent key')).toBeInTheDocument()
     clock.mockRestore()
     const prepares = posts.filter((p) => p.path === '/api/sessions/prepare')
     expect(prepares).toHaveLength(2)
@@ -315,7 +315,7 @@ describe('GrantNew', () => {
     const doContract = adena()
     doContract.mockResolvedValueOnce({ code: 4000, status: 'failure', type: 'UNSUPPORTED_TYPE', message: 'unsupported', data: {} } as never)
     fireEvent.click(await bridgeToReview())
-    expect(await screen.findByText('Adena couldn’t sign the grant and the agent’s key together.', undefined, { timeout: 6000 })).toBeInTheDocument()
+    expect(await screen.findByText('Adena can’t sign grant + key in one tx', undefined, { timeout: 6000 })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Continue in two steps' })).toBeNull()
     expect(doContract).toHaveBeenCalledTimes(1)
   }, 10000)
@@ -337,12 +337,12 @@ describe('GrantNew', () => {
         <App />
       </MemoryRouter>,
     )
-    fireEvent.click(await screen.findByRole('radio', { name: /^Bridge agent/ }))
-    expect(screen.getByText(/Works for g1ge87r9…plf8 until/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Next: limits' }))
+    fireEvent.click(await screen.findByRole('radio', { name: /^Hosted agent/ }))
+    expect(screen.getByText(/In use by g1ge87r9…plf8 until/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     fireEvent.click(screen.getByRole('button', { name: /\+ inference/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-    expect(await screen.findByText(/works for g1ge87r9…plf8 until they revoke its key/)).toBeInTheDocument()
+    expect(await screen.findByText(/In use by g1ge87r9…plf8\. Pick another agent\./)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Sign in Adena' })).toBeNull()
     expect(doContract).not.toHaveBeenCalled()
   })
@@ -356,11 +356,11 @@ describe('GrantNew', () => {
       </MemoryRouter>,
     )
     fireEvent.change(await screen.findByLabelText('Agent public key'), { target: { value: AGENT.gpub } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next: limits' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     fireEvent.click(screen.getByRole('button', { name: /\+ inference/ }))
-    fireEvent.change(screen.getByLabelText('Total budget'), { target: { value: '5' } })
-    const summary = screen.getByText('In plain English').parentElement!
-    expect(within(summary).getByText('The per-period cap can’t exceed the total budget.')).toBeInTheDocument()
-    expect(screen.getAllByText('The per-period cap can’t exceed the total budget.')).toHaveLength(1)
+    fireEvent.change(screen.getByLabelText('Spend up to'), { target: { value: '5' } })
+    const summary = screen.getByText('Summary').parentElement!
+    expect(within(summary).getByText('Period cap can’t exceed the budget.')).toBeInTheDocument()
+    expect(screen.getAllByText('Period cap can’t exceed the budget.')).toHaveLength(1)
   })
 })

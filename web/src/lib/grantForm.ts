@@ -108,23 +108,23 @@ export function checkGrant(
   }
 
   if (f.agentKind === 'bridge') {
-    if (f.bridgeAgent === '') errors.agent = 'Pick a bridge agent.'
+    if (f.bridgeAgent === '') errors.agent = 'Pick a hosted agent.'
     else if (bridge && bridge.agent === f.bridgeAgent) {
       out.agent = { address: bridge.address, keyType: 'session', any: bridge.any }
       out.sessionLimit = bridge.spendLimit
     }
   } else if (f.agentKind === 'session') {
-    if (f.agentKey.trim() === '') errors.agentKey = 'Paste the agent’s session public key.'
+    if (f.agentKey.trim() === '') errors.agentKey = 'Paste the agent’s public key.'
     else {
       try {
         const pk = parsePubKey(f.agentKey)
         out.agent = { address: pk.address, keyType: 'session', any: pk.any }
       } catch {
-        errors.agentKey = 'Not a public key: paste a gpub1… key or a base64 secp256k1 key.'
+        errors.agentKey = 'Not a public key. Use gpub1… or base64 secp256k1.'
       }
     }
     const lim = toUgnot(f.sessionLimit)
-    if (lim === null || lim === 0n) errors.sessionLimit = 'Enter a fee allowance above 0 GNOT.'
+    if (lim === null || lim === 0n) errors.sessionLimit = 'Key allowance must be above 0.'
     else out.sessionLimit = lim
   } else {
     const a = f.agentAddress.trim()
@@ -180,7 +180,7 @@ export function checkGrant(
   if (exp === null) errors.expiry = 'Pick an end date.'
   else if (exp <= nowSeconds) errors.expiry = 'The end date must be in the future.'
   else if (f.agentKind === 'session' && exp > nowSeconds + MAX_SESSION_SECONDS) {
-    errors.expiry = 'A session key lasts at most 90 days: pick an earlier end date.'
+    errors.expiry = 'Session keys last 90 days max. Pick an earlier date.'
   } else out.expires = exp
 
   if (rf.budget !== '' && !errors.budget) {
@@ -206,7 +206,7 @@ export function checkGrant(
   else {
     out.deposit = dep
     const b = toUgnot(f.budget)
-    if (b !== null && dep < b) errors.deposit = `The deposit must cover the budget (at least ${toGnot(b)} GNOT).`
+    if (b !== null && dep < b) errors.deposit = `Deposit must be at least ${toGnot(b)} GNOT.`
   }
   return out
 }
@@ -261,16 +261,13 @@ export function approverLabel(approver: string, l: Labels): string {
 
 // headline is the one-sentence summary of a grant.
 export function headline(r: Rules, approver: string, l: Labels): string {
-  const parts: string[] = []
-  if (r.periodBudget > 0n) parts.push(`Can spend up to ${g(r.periodBudget)} GNOT/${r.period} (${g(r.budget)} GNOT in total)`)
-  else parts.push(`Can spend up to ${g(r.budget)} GNOT in total`)
-  if (r.max > 0n) parts.push(`never more than ${g(r.max)} GNOT per payment`)
-  parts.push('only to ' + list(r.payees.map((p) => payeeLabel(p, l))))
-  if (r.approveAbove > 0n) {
-    const who = approverLabel(approver, l)
-    parts.push(`asks ${who} above ${g(r.approveAbove)} GNOT`)
-  }
-  return parts.join(', ') + '.'
+  const caps: string[] = []
+  if (r.periodBudget > 0n) caps.push(`${g(r.periodBudget)} GNOT/${r.period}`)
+  caps.push(`${g(r.budget)} GNOT total`)
+  if (r.max > 0n) caps.push(`max ${g(r.max)} GNOT per payment`)
+  const out = [caps.join(', ') + '.', 'Only to ' + list(r.payees.map((p) => payeeLabel(p, l))) + '.']
+  if (r.approveAbove > 0n) out.push(`Above ${g(r.approveAbove)} GNOT, asks ${approverLabel(approver, l)}.`)
+  return out.join(' ')
 }
 
 export interface RuleLine {
@@ -280,31 +277,25 @@ export interface RuleLine {
 
 // ruleLines is the readable list of every rule.
 export function ruleLines(r: Rules, approver: string, l: Labels): RuleLine[] {
-  const out: RuleLine[] = [{ label: 'Total budget', value: `${g(r.budget)} GNOT` }]
-  if (r.periodBudget > 0n) out.push({ label: `Per ${r.period}`, value: `up to ${g(r.periodBudget)} GNOT` })
+  const out: RuleLine[] = [{ label: 'Budget', value: `${g(r.budget)} GNOT` }]
+  if (r.periodBudget > 0n) out.push({ label: `Per ${r.period}`, value: `${g(r.periodBudget)} GNOT` })
   if (r.min > 0n && r.max > 0n) out.push({ label: 'Per payment', value: `${g(r.min)} – ${g(r.max)} GNOT` })
-  else if (r.max > 0n) out.push({ label: 'Per payment', value: `at most ${g(r.max)} GNOT` })
-  else if (r.min > 0n) out.push({ label: 'Per payment', value: `at least ${g(r.min)} GNOT` })
+  else if (r.max > 0n) out.push({ label: 'Per payment', value: `max ${g(r.max)} GNOT` })
+  else if (r.min > 0n) out.push({ label: 'Per payment', value: `min ${g(r.min)} GNOT` })
   if (r.recurrence > 0n) {
-    out.push({ label: 'Payments', value: `at most ${r.recurrence} per ${r.period}` })
+    out.push({ label: 'Payments', value: `max ${r.recurrence}/${r.period}` })
   }
-  out.push({ label: 'Pays only', value: r.payees.map((p) => payeeLabel(p, l)).join(', ') })
+  out.push({ label: 'Payees', value: r.payees.map((p) => payeeLabel(p, l)).join(', ') })
   if (r.charge.length > 0) {
-    out.push({ label: 'May pull payments', value: r.charge.map((p) => payeeLabel(p, l)).join(', ') })
+    out.push({ label: 'Pull payments', value: r.charge.map((p) => payeeLabel(p, l)).join(', ') })
   }
   out.push({
     label: 'Approval',
-    value:
-      r.approveAbove > 0n
-        ? `${approverLabel(approver, l) === 'you' ? 'You approve' : shortAddress(approver) + ' approves'} anything above ${g(r.approveAbove)} GNOT`
-        : 'Never asks: every payment within the limits goes through',
+    value: r.approveAbove > 0n ? `Above ${g(r.approveAbove)} GNOT · ${approverLabel(approver, l)}` : 'Never',
   })
-  out.push({
-    label: 'Sub-agents',
-    value: r.subMax > 0n ? `may pass on up to ${g(r.subMax)} GNOT` : 'may not delegate',
-  })
+  out.push({ label: 'Sub-grants', value: r.subMax > 0n ? `Up to ${g(r.subMax)} GNOT` : 'None' })
   if (r.notBefore > 0n) out.push({ label: 'Starts', value: formatDate(r.notBefore) })
-  out.push({ label: 'Ends', value: r.expires > 0n ? formatDate(r.expires) : 'no end date' })
+  out.push({ label: 'Ends', value: r.expires > 0n ? formatDate(r.expires) : 'Never' })
   return out
 }
 

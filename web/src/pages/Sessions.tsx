@@ -1,7 +1,7 @@
 import { ConnectGate } from '../components/ConnectGate'
 import { SessionCount, SessionList } from '../components/SessionList'
 import { Banner } from '../components/Tx'
-import { Button, Card, PageHeader, Skeleton } from '../components/ui'
+import { Box, Button, PageHeader, Skeleton } from '../components/ui'
 import type { Api, Grant } from '../lib/api'
 import { MAX_SESSIONS } from '../lib/bridge'
 import { grantStatus } from '../lib/grants'
@@ -9,9 +9,11 @@ import { useLoad } from '../lib/useLoad'
 import { useWallet } from '../wallet'
 
 export function Sessions() {
+  const { address } = useWallet()
+  if (address) return <SessionsBody />
   return (
     <>
-      <PageHeader title="Session keys" subtitle="The keys your agents sign with: each limited to Behalf realms, a spend allowance and an end date." />
+      <PageHeader title="Session keys" />
       <ConnectGate what="session keys">
         <SessionsBody />
       </ConnectGate>
@@ -39,40 +41,43 @@ function SessionsBody() {
     sess.reload()
     grants.reload()
   }
+  const header = (meta?: string) => <PageHeader title="Session keys" meta={meta} />
   if (sess.loading) {
     return (
-      <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading session keys">
-        <Skeleton className="h-24" />
-        <Skeleton className="h-24" />
-      </div>
+      <>
+        {header()}
+        <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading session keys">
+          <Skeleton className="h-24" />
+          <Skeleton className="h-24" />
+        </div>
+      </>
     )
   }
   if (!sess.data) {
     return (
-      <Banner tone="danger" title="Couldn’t read your session keys." detail={String(sess.error)}>
-        <Button variant="secondary" className="mt-2" onClick={reload}>
-          Try again
-        </Button>
-      </Banner>
+      <>
+        {header()}
+        <Banner tone="danger" title="Couldn’t load your session keys" detail={String(sess.error)}>
+          <Button variant="secondary" className="mt-2" onClick={reload}>
+            Try again
+          </Button>
+        </Banner>
+      </>
     )
   }
   const ss = sess.data
   return (
-    <div className="flex flex-col gap-6">
-      <SessionCount count={ss.length} />
-      <Card className="flex flex-col gap-4">
-        <div className="flex items-baseline justify-between">
-          <h2 className="font-semibold">Your keys</h2>
-          <span className="text-sm text-muted tabular-nums">
-            {ss.length} of {MAX_SESSIONS}
-          </span>
-        </div>
-        <SessionList sessions={ss} grants={grants.data ?? undefined} onChange={reload} />
-      </Card>
-      <p className="text-xs text-muted">
-        A key spends only network fees and storage deposits from your balance, up to its allowance; grant payments come from each grant’s deposit.
-        Expired keys still count toward the {MAX_SESSIONS} the chain allows until you revoke them.
-      </p>
-    </div>
+    <>
+      {header(`${ss.length} of ${MAX_SESSIONS} used · Behalf realms only`)}
+      <div className="flex flex-col gap-6">
+        <SessionCount count={ss.length} />
+        <Box className="px-4">
+          <SessionList sessions={ss} grants={grants.data ?? undefined} onChange={reload} />
+        </Box>
+        <p className="text-13 text-muted">
+          Key allowance covers gas + storage. Payments come from grant deposits. Expired keys count toward the {MAX_SESSIONS} until revoked.
+        </p>
+      </div>
+    </>
   )
 }

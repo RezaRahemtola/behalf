@@ -2,11 +2,11 @@ import type { EventKind, EventTone } from '../lib/activity'
 import { cn } from '../lib/cn'
 
 const toneClass: Record<EventTone, string> = {
-  neutral: 'bg-surface-2 text-muted',
-  ok: 'bg-ok/15 text-ok',
-  warn: 'bg-warn/15 text-warn',
-  danger: 'bg-danger/15 text-danger',
-  accent: 'bg-accent/15 text-accent',
+  neutral: 'text-muted',
+  ok: 'text-ok',
+  warn: 'text-warn',
+  danger: 'text-danger',
+  accent: 'text-accent',
 }
 
 const paths: Record<EventKind, string> = {
@@ -27,7 +27,7 @@ const paths: Record<EventKind, string> = {
 
 export function EventIcon({ kind, tone, className }: { kind: EventKind; tone: EventTone; className?: string }) {
   return (
-    <span className={cn('inline-flex size-8 shrink-0 items-center justify-center rounded-full', toneClass[tone], className)} aria-hidden>
+    <span className={cn('inline-flex size-5 shrink-0 items-center justify-center', toneClass[tone], className)} aria-hidden>
       <svg viewBox="0 0 16 16" className="size-4">
         <path d={paths[kind]} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
       </svg>

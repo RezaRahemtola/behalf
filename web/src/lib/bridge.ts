@@ -62,7 +62,7 @@ export async function bridgeKey(api: Api, cfg: AppConfig, agent: string, owner: 
     p.agent !== agent || p.master !== owner || pk.address !== p.address || pk.any.value !== p.any.value || p.any.type_url !== pk.any.type_url ||
     p.expiresAt !== expires || p.allowPaths.length !== paths.length || p.allowPaths.some((x, i) => x !== paths[i]) || !/^[1-9]\d*ugnot$/.test(p.spendLimit)
   ) {
-    throw new Error('The bridge answered with a key for other terms; nothing was signed.')
+    throw new Error('Bridge returned a key with different terms. Nothing signed.')
   }
   return { agent, label: a.label, address: p.address, any: pk.any, spendLimit: ugnot(p.spendLimit), expiresAt: p.expiresAt, reuse: false, preparedAt: Date.now() }
 }
@@ -74,20 +74,20 @@ export function bridgeError(e: unknown, owner: string): string {
     switch (e.code) {
       case 'bound':
         return m === owner
-          ? 'This agent already holds a key of yours that is still live: revoke it on the Sessions page to give it a new one.'
-          : `This agent works for ${m ? shortAddress(m) : 'another owner'} until they revoke its key. Pick another agent.`
+          ? 'This agent already holds an active key of yours. Revoke it under Keys first.'
+          : `In use by ${m ? shortAddress(m) : 'another owner'}. Pick another agent.`
       case 'session_limit':
-        return `You already have ${MAX_SESSIONS} session keys, the chain’s maximum: revoke an expired one first on the Sessions page.`
+        return `${MAX_SESSIONS} of ${MAX_SESSIONS} session keys used. Revoke an expired one under Keys.`
       case 'no_pending':
-        return 'The bridge no longer holds this key — get a fresh one.'
+        return 'The bridge lost this key. Draw a new one.'
       case 'unknown_agent':
         return 'This bridge no longer runs that agent.'
       case 'busy':
-        return 'Too many keys are waiting to be signed for this agent right now. Try again in a few minutes.'
+        return 'Too many unsigned keys for this agent. Retry in a few minutes.'
       case 'rate_limited':
-        return 'Too many keys requested from this address: wait a minute and try again.'
+        return 'Rate limited. Retry in a minute.'
     }
-    if (e.status >= 500 || e.status === 0) return 'Can’t reach the chain through the Behalf bridge. Try again in a moment.'
+    if (e.status >= 500 || e.status === 0) return 'Bridge unreachable. Retry in a moment.'
     return e.message
   }
   return e instanceof Error ? e.message : String(e)

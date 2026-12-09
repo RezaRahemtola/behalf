@@ -1,10 +1,16 @@
-import { Card, PageHeader } from '../components/ui'
+import { Link } from 'react-router'
+import { PageHeader } from '../components/ui'
 
 export function Placeholder({ title }: { title: string }) {
   return (
     <>
       <PageHeader title={title} />
-      <Card className="text-sm text-muted">Coming soon.</Card>
+      <p className="text-muted">
+        No page here.{' '}
+        <Link to="/grants" className="link">
+          Grants
+        </Link>
+      </p>
     </>
   )
 }

@@ -3,22 +3,31 @@ import { useActivity, useLiveReload } from '../activity'
 import { Address } from '../components/Copy'
 import { EventIcon } from '../components/EventIcon'
 import { Banner } from '../components/Tx'
-import { Badge, Button, Card, PageHeader, Skeleton } from '../components/ui'
+import { Box, Button, PageHeader, Skeleton, StatusText } from '../components/ui'
 import { ago, describe, txHex } from '../lib/activity'
 import type { Hold, StreamEvent } from '../lib/api'
 import { formatDateTime, payeeLabel, type Labels } from '../lib/grantForm'
+import { holdLabel } from '../lib/grants'
 import { toGnot } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
 import { useNow } from '../lib/useNow'
 import { useWallet } from '../wallet'
 
 const TOKEN = /^[A-Za-z0-9_.:-]{1,64}$/
-const stateTone = { held: 'warn', captured: 'ok', voided: 'neutral', reclaimed: 'neutral' } as const
-const stateWords: Record<Hold['state'], string> = {
-  held: 'Held: the payee can capture it until the deadline.',
-  captured: 'Paid: the payee captured it.',
-  voided: 'Released: the payee voided it and the amount went back to the grant.',
-  reclaimed: 'Reclaimed: not captured before the deadline, so the amount went back to the grant.',
+const stateTone = { held: 'amber', captured: 'green', voided: 'neutral', reclaimed: 'neutral' } as const
+
+function stateWords(state: Hold['state'], hold: Hold | null, payee: string): string {
+  switch (state) {
+    case 'held':
+      return hold ? `Held until ${formatDateTime(hold.deadline)}.` : 'Held.'
+    case 'captured':
+      return `Paid to ${payee}.`
+    case 'voided':
+      return 'Voided by the payee. Back in the grant.'
+    case 'reclaimed':
+      return 'Not captured by the deadline. Back in the grant.'
+  }
+  return ''
 }
 
 export function Receipt() {
@@ -27,8 +36,8 @@ export function Receipt() {
   const key = root + '/' + pid
   return (
     <>
-      <PageHeader title="Payment receipt" subtitle="One payment from a grant, as the chain records it." />
-      {valid ? <ReceiptBody hold={key} /> : <Banner tone="danger" title="That is not a payment id." />}
+      <PageHeader title="Payment" />
+      {valid ? <ReceiptBody hold={key} /> : <Banner tone="danger" title="Invalid payment id" />}
     </>
   )
 }
@@ -50,11 +59,11 @@ function ReceiptBody({ hold: key }: { hold: string }) {
 
   if (res.loading) {
     return (
-      <Card className="flex flex-col gap-4" aria-busy="true" aria-label="Loading receipt">
+      <Box className="flex flex-col gap-4 p-4" aria-busy="true" aria-label="Loading receipt">
         <Skeleton className="h-5 w-40" />
         <Skeleton className="h-10 w-48" />
         <Skeleton className="h-32 w-full" />
-      </Card>
+      </Box>
     )
   }
   if (!res.data) {
@@ -68,16 +77,16 @@ function ReceiptBody({ hold: key }: { hold: string }) {
   }
   const { hold, receipt } = res.data
   const links = (
-    <div className="flex flex-wrap gap-x-5 gap-y-2 border-t border-border pt-4 text-sm">
-      <a href={raw} className="text-accent hover:underline" target="_blank" rel="noopener noreferrer">
+    <div className="flex flex-wrap gap-x-5 gap-y-2 border-t border-line pt-3 text-sm">
+      <a href={raw} className="link" target="_blank" rel="noopener noreferrer">
         Raw JSON
       </a>
       {gnoweb && (
-        <a href={gnoweb} className="text-accent hover:underline" target="_blank" rel="noopener noreferrer">
+        <a href={gnoweb} className="link" target="_blank" rel="noopener noreferrer">
           View on gnoweb
         </a>
       )}
-      <Link to={'/grants/' + root} className="text-accent hover:underline">
+      <Link to={'/grants/' + root} className="link">
         Grant #{root}
       </Link>
     </div>
@@ -85,22 +94,17 @@ function ReceiptBody({ hold: key }: { hold: string }) {
 
   if (!hold && !receipt) {
     return (
-      <Card className="flex flex-col gap-5">
-        <div className="flex items-center gap-3">
-          <EventIcon kind="paid" tone="neutral" />
-          <div>
-            <p className="font-semibold">No record on chain</p>
-            <p className="font-mono text-xs text-muted">{key}</p>
-          </div>
+      <Box className="flex flex-col gap-4 p-4">
+        <div>
+          <p className="font-medium">{trail.length > 0 ? 'Removed from chain state' : 'No record'}</p>
+          <p className="text-13 text-muted">{key}</p>
         </div>
-        <p className="text-sm text-muted">
-          {trail.length > 0
-            ? 'Settled and cleaned up: the chain dropped its record after the retention period to free storage. Its events stay in the history:'
-            : 'No record on chain: settled and cleaned up, or never existed.'}
+        <p className="text-muted">
+          {trail.length > 0 ? 'Settled and removed after the retention period. History:' : 'Removed after settlement, or never existed.'}
         </p>
         {trail.length > 0 && <Trail events={trail} labels={labels} now={now} />}
         {links}
-      </Card>
+      </Box>
     )
   }
 
@@ -108,15 +112,15 @@ function ReceiptBody({ hold: key }: { hold: string }) {
   const amount = hold?.amount ?? receipt!.amount
   const payee = hold?.payee ?? receipt!.payee
   return (
-    <Card className="flex flex-col gap-5">
+    <Box className="flex flex-col gap-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-mono text-xs text-muted">{key}</p>
-          <p className="mt-1 text-4xl font-semibold tracking-tight tabular-nums">
+          <p className="text-13 text-muted">{key}</p>
+          <p className="mt-1 text-3xl font-medium tracking-[-0.015em]">
             {toGnot(amount)}
-            <span className="ml-1.5 text-lg font-medium text-muted">GNOT</span>
+            <span className="ml-1 text-xl font-normal">GNOT</span>
           </p>
-          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-muted">
+          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-muted">
             to{' '}
             {payee.startsWith('g1') && payeeLabel(payee, labels) !== 'you' ? (
               <Address value={payee} className="text-fg" />
@@ -125,25 +129,25 @@ function ReceiptBody({ hold: key }: { hold: string }) {
             )}
           </p>
         </div>
-        {state && <Badge tone={stateTone[state] ?? 'neutral'}>{state}</Badge>}
+        {state && <StatusText tone={stateTone[state] ?? 'neutral'}>{holdLabel[state] ?? state}</StatusText>}
       </div>
-      {state && stateWords[state] && <p className="text-sm">{stateWords[state]}</p>}
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 border-t border-border pt-4 text-sm">
+      {state && stateWords(state, hold, payeeLabel(payee, labels)) && <p>{stateWords(state, hold, payeeLabel(payee, labels))}</p>}
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 border-t border-line pt-3">
         <dt className="text-muted">Grant</dt>
         <dd>
-          <Link to={'/grants/' + (hold?.grant ?? receipt!.grant)} className="hover:text-accent">
+          <Link to={'/grants/' + (hold?.grant ?? receipt!.grant)} className="link">
             #{hold?.grant ?? receipt!.grant}
           </Link>
         </dd>
         <dt className="text-muted">Payment id</dt>
-        <dd className="font-mono text-xs break-all">{hold?.paymentId ?? receipt!.reference}</dd>
+        <dd className="break-all">{hold?.paymentId ?? receipt!.reference}</dd>
         {hold?.ref && (
           <>
             <dt className="text-muted">Reference</dt>
-            <dd className="font-mono text-xs break-all">{hold.ref}</dd>
+            <dd className="font-mono text-13 break-all">{hold.ref}</dd>
           </>
         )}
-        <dt className="text-muted">Authorized</dt>
+        <dt className="text-muted">Held at</dt>
         <dd>{formatDateTime(hold?.at ?? receipt!.iat)}</dd>
         {hold && (
           <>
@@ -154,13 +158,13 @@ function ReceiptBody({ hold: key }: { hold: string }) {
       </dl>
       {trail.length > 0 && <Trail events={trail} labels={labels} now={now} />}
       {links}
-    </Card>
+    </Box>
   )
 }
 
 function Trail({ events, labels, now }: { events: StreamEvent[]; labels: Labels; now: number }) {
   return (
-    <ol className="flex flex-col gap-3 border-t border-border pt-4">
+    <ol className="flex flex-col gap-3 border-t border-line pt-3">
       {events.map((e) => {
         const d = describe(e, labels)
         const hex = txHex(e.tx)
@@ -168,12 +172,12 @@ function Trail({ events, labels, now }: { events: StreamEvent[]; labels: Labels;
           <li key={e.id} className="flex items-center gap-3">
             <EventIcon kind={d.kind} tone={d.tone} />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium">{d.title}</p>
+              <p className="font-medium">{d.title}</p>
               <p className="truncate font-mono text-xs text-muted" title={hex}>
                 tx {hex.slice(0, 10)}…{hex.slice(-6)}
               </p>
             </div>
-            <span className="text-xs text-muted tabular-nums">{e.time ? ago(e.time, now) : 'block ' + e.height}</span>
+            <span className="text-13 text-muted">{e.time ? ago(e.time, now) : 'block ' + e.height}</span>
           </li>
         )
       })}

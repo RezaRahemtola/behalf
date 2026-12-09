@@ -144,21 +144,21 @@ func (s *Server) finish(w http.ResponseWriter, v *approvalView) {
 	status := http.StatusOK
 	switch v.State {
 	case statePending:
-		v.Label = "Waiting for approval"
+		v.Label = "Needs approval"
 	case stateApproved:
-		v.Label, v.Note = "Approved", "This payment was approved. The agent can now complete it."
+		v.Label, v.Note = "Approved", "The agent can now pay."
 	case stateRejected:
-		v.Label, v.Note = "Rejected", "This payment was rejected. Its payment id can never be used again."
+		v.Label, v.Note = "Rejected", "0 GNOT paid. This payment id can’t be reused."
 	case stateExpired:
-		v.Label, v.Note = "Expired", "The deadline passed before anyone approved this payment, so it can no longer be approved."
+		v.Label, v.Note = "Expired", "Deadline passed. 0 GNOT paid."
 	case stateCancelled:
-		v.Label, v.Note = "Withdrawn", "The agent withdrew this approval request."
+		v.Label, v.Note = "Withdrawn", "Withdrawn by the agent. 0 GNOT paid."
 	case stateError:
-		v.Label, v.Note = "Unavailable", "The chain could not be reached. Try again in a moment."
+		v.Label, v.Note = "Unavailable", "Chain unreachable. Retry in a moment."
 		status = http.StatusBadGateway
 	default:
 		v.State, v.Label = stateNotFound, "Not found"
-		v.Note = "This approval request does not exist or is no longer available. Requests disappear 24 hours after their deadline, and a link to an older request stops working once the agent asks again for the same payment."
+		v.Note = "No such request. Requests are removed 24 h after their deadline, or when the agent asks again for the same payment."
 		status = http.StatusNotFound
 	}
 	if v.State != statePending {
