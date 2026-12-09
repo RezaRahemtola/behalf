@@ -346,11 +346,15 @@ func TestNotifyPage(t *testing.T) {
 		"/static/gnotif-0.4.0.js": "var Gnotif",
 		"/static/notify.js":       `from "/static/gnotif-0.4.0.js"`,
 		"/static/style.css":       "--accent",
+		"/static/mona-sans.woff2": "wOF2",
 	} {
 		code, body, hdr := get(t, s.Handler(), path)
 		if code != 200 || !strings.Contains(body, want) || hdr.Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: %d %v", path, code, hdr)
 		}
+	}
+	if _, _, hdr := get(t, s.Handler(), "/static/mona-sans.woff2"); hdr.Get("Content-Type") != "font/woff2" {
+		t.Errorf("font content type %q", hdr.Get("Content-Type"))
 	}
 }
 

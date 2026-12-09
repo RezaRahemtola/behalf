@@ -27,7 +27,7 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-//go:embed static/style.css static/notify.js static/bp-sw.js static/vendor/gnotif-0.4.0/gnotif.js static/vendor/gnotif-0.4.0/sw.js static/vendor/gnotif-0.4.0/LICENSE
+//go:embed static/style.css static/fonts/mona-sans.woff2 static/notify.js static/bp-sw.js static/vendor/gnotif-0.4.0/gnotif.js static/vendor/gnotif-0.4.0/sw.js static/vendor/gnotif-0.4.0/LICENSE
 var staticFS embed.FS
 
 // Chain reads chain state (chain.Client).
@@ -225,8 +225,8 @@ func New(c Chain, feed Subscriber, cfg Config) (*Server, error) {
 		}
 		connect += " " + g
 	}
-	s.csp = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-	s.notifCSP = "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; worker-src 'self'; connect-src " + connect +
+	s.csp = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	s.notifCSP = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src 'self'; worker-src 'self'; connect-src " + connect +
 		"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	if p := cfg.Push; p != nil {
 		if p.VAPID == nil || !(strings.HasPrefix(p.Subject, "mailto:") || strings.HasPrefix(p.Subject, "https://")) {
@@ -300,6 +300,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sw.js", s.serveFile("static/vendor/gnotif-0.4.0/sw.js", "no-cache"))
 	mux.HandleFunc("GET /bp/sw.js", s.serveFile("static/bp-sw.js", "no-cache"))
 	mux.HandleFunc("GET /static/style.css", s.serveFile("static/style.css", "public, max-age=300"))
+	mux.HandleFunc("GET /static/mona-sans.woff2", s.serveFile("static/fonts/mona-sans.woff2", "public, max-age=86400, immutable"))
 	mux.HandleFunc("GET /static/notify.js", s.serveFile("static/notify.js", "no-cache"))
 	mux.HandleFunc("GET /static/gnotif-0.4.0.js", s.serveFile("static/vendor/gnotif-0.4.0/gnotif.js", "public, max-age=86400, immutable"))
 	mux.HandleFunc("GET /static/gnotif-0.4.0.LICENSE", s.serveFile("static/vendor/gnotif-0.4.0/LICENSE", "public, max-age=86400"))
@@ -331,6 +332,8 @@ func (s *Server) serveFile(name, cache string) http.HandlerFunc {
 	switch {
 	case strings.HasSuffix(name, ".css"):
 		ctype = "text/css; charset=utf-8"
+	case strings.HasSuffix(name, ".woff2"):
+		ctype = "font/woff2"
 	case strings.HasSuffix(name, "LICENSE"):
 		ctype = "text/plain; charset=utf-8"
 	}
