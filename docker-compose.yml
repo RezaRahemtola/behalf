@@ -1,0 +1,54 @@
+# Hosted bridge on onyx-1 (Dokploy compose). Only behalfd is public: its
+# domain is set in Dokploy's Domains tab (service behalfd, port 8090), which
+# adds the Traefik labels and dokploy-network. Variables: bridge/README.md
+# "Hosting".
+services:
+  behalfd:
+    build: {context: ., target: behalfd}
+    restart: unless-stopped
+    depends_on:
+      facilitator: {condition: service_healthy}
+      fake-llm: {condition: service_started}
+    expose: ["8090"]
+    environment:
+      BEHALF_BASE_URL: ${BEHALF_BASE_URL:-https://behalf.reza.dev}
+      BEHALF_NAMESPACE: ${BEHALF_NAMESPACE:-g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4}
+      BEHALF_RPC: ${BEHALF_RPC:-https://rpc.onyx.testnets.gno.land:443}
+      BEHALF_TRUST_FORWARDED_FOR: ${BEHALF_TRUST_FORWARDED_FOR:-true}
+      BEHALF_OPERATOR_MNEMONIC: ${BEHALF_OPERATOR_MNEMONIC:?operator mnemonic}
+      BEHALF_RECEIPT_KEY: ${BEHALF_RECEIPT_KEY:?receipt key seed}
+      BEHALF_VAPID_PUBLIC_KEY: ${BEHALF_VAPID_PUBLIC_KEY:-}
+      BEHALF_VAPID_PRIVATE_KEY: ${BEHALF_VAPID_PRIVATE_KEY:-}
+      BEHALF_PUSH_SUBJECT: ${BEHALF_PUSH_SUBJECT:-}
+      BEHALF_OFFER_SECRET: ${BEHALF_OFFER_SECRET:-}
+      BEHALF_LLM_BASE_URL: ${BEHALF_LLM_BASE_URL:-}
+      BEHALF_LLM_MODEL: ${BEHALF_LLM_MODEL:-}
+      BEHALF_LLM_API_KEY: ${BEHALF_LLM_API_KEY:-}
+      BEHALF_TOKEN_APP_AGENT: ${BEHALF_TOKEN_APP_AGENT:-}
+      DEMO_ENABLED: ${DEMO_ENABLED:-true}
+      DEMO_OWNERS: ${DEMO_OWNERS:-}
+      DEMO_PAYEE: ${DEMO_PAYEE:-}
+      DEMO_PER_HOUR: ${DEMO_PER_HOUR:-4}
+    volumes:
+      - behalf-data:/data
+    tmpfs:
+      - /run/behalf:uid=10001,gid=10001,mode=0700
+
+  facilitator:
+    build: {context: ., target: facilitator}
+    restart: unless-stopped
+    expose: ["8402"]
+    command:
+      - -listen=:8402
+      - -rpc=${BEHALF_RPC:-https://rpc.onyx.testnets.gno.land:443}
+      - -chain-id=onyx-1
+      - -escrow-realm=gno.land/r/${BEHALF_NAMESPACE:-g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4}/behalf/v0
+      - -approval-url=${BEHALF_BASE_URL:-https://behalf.reza.dev}
+
+  fake-llm:
+    build: {context: ., target: fake-llm}
+    restart: unless-stopped
+    expose: ["8091"]
+
+volumes:
+  behalf-data:
