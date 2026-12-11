@@ -13,7 +13,11 @@
 
 ## What is Behalf
 
-Give your agent a warrant, not a wallet. You sign one grant on Gno.land, and your AI agent can pay only within its budget, caps and payees, and has to ask you above your threshold.
+Any realm becomes an agent, and any agent can pay realms within limits you sign. Realms get an A2A agent card and task lifecycle; AI agents pay them from a grant you sign on Gno.land, and have to ask you above your threshold. Give your agent a warrant, not a wallet.
+
+- **Realms as A2A agents 🤖** `p/a2a` gives any realm an agent card and the A2A v1.0.1 task lifecycle, with task history on chain. The card's skills are checked against the realm's own source. Stock Google ADK and a2a-python clients find a realm agent through its card and call it with no Gno code.
+
+- **Paid realm agents 💸** An AI agent pays a realm agent with a session key, limited by AllowPaths and a SpendLimit. The echo, names and paid inference realms are live agents, each with a public track record in `r/agents`.
 
 - **Live on testnet 🚀** The realms run on onyx-1 (mainnet gnoland-1 next), and the web app at [behalf.reza.dev](https://behalf.reza.dev) lets you open grants, manage keys, approve payments and follow every payment live.
 
@@ -22,8 +26,6 @@ Give your agent a warrant, not a wallet. You sign one grant on Gno.land, and you
 - **Paid on delivery 🧾** Each payment is a hold. The service captures it once it delivers, or voids it if it fails. After the deadline anyone can return it to the grant.
 
 - **Approval in one click ✅** Above your threshold, the payment waits for you. You get a push notification and approve with one Adena signature. The agent's key can never approve.
-
-- **Any realm becomes an agent 🤖** `p/a2a` turns a realm into an A2A agent. Stock Google ADK and a2a-python clients find it through its card and call it, with no Gno code.
 
 - **Speaks the standards 🔌** A2A, x402, MPP, AP2 and ERC-8004, see the [status table](#standards).
 
@@ -51,7 +53,7 @@ flowchart LR
 
 | Standard | Status |
 | --- | --- |
-| A2A v1.0.1 | Passes every automated MUST test in a2a-tck@5e6f37c (JSON-RPC, HTTP+JSON, streaming, push). [Report](bridge/TCK-REPORT.md) |
+| A2A v1.0.1 | Passes every automated MUST test in [a2a-tck@5e6f37c](https://github.com/a2aproject/a2a-tck/tree/5e6f37c2d38eb3d7684686243c34d365c83df49b) (JSON-RPC, HTTP+JSON, streaming, push). [Report](bridge/TCK-REPORT.md) |
 | x402 | `auth-capture` scheme for Gno, on the [gnolang/x402 fork](https://github.com/RezaRahemtola/x402/tree/auth-capture). No upstream PR yet |
 | MPP | `gno` payment method, charge intent: [draft](specs/mpp/draft-gno-charge-00.md) |
 | AP2 v0.2 | Mandates enforced on chain. Signatures are verified off chain with the stock SDK. [Details](clients/ap2/README.md) |
@@ -88,15 +90,15 @@ make demo-e2e           # stock ADK, a2a-python and x402 clients, headless
 
 ## Package paths
 
-| Package | Testnet (onyx-1) | Mainnet (gnoland-1) |
-| --- | --- | --- |
-| Escrow | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v0` | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v0` |
-| Agent registry | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v0` | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v0` |
-| Inference agent | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v0` | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v0` |
-| Names agent | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v0` | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v0` |
-| Echo agent | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v0` | `gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v0` |
-| A2A library | `gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v0` | `gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v0` |
-| Policy engine | `gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v0` | `gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v0` |
+| Package | Path |
+| --- | --- |
+| Escrow | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v0) |
+| Agent registry | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v0) |
+| Inference agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v0) |
+| Names agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v0) |
+| Echo agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v0) |
+| A2A library | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v0`](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v0) |
+| Policy engine | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v0`](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v0) |
 
 <div align="center">
   <h2>Made with ❤️ by</h2>
