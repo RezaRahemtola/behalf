@@ -44,7 +44,7 @@ var sessionInfo = runtime.GetSessionInfo
 
 func init(cur realm) {
 	operator = unsafe.OriginCaller()
-	agents.Register(cross(cur), "inference", path, "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
+	agents.Register(cross(cur), "inference", path, "github.com/RezaRahemtola/behalf@329306351be9ebf781fe20ecb9ad55b3fa5b0bed", "a2a="+path)
 }
 
 // callerID is the session key for session-signed txs, the address for other

@@ -374,8 +374,8 @@ on-chain id. Agents show up at
 `testnet.8004scan.io`). `--rpc` selects another endpoint, e.g. a local anvil
 fork: `make erc8004-fork-test` runs the whole flow against
 `anvil --fork-url https://sepolia.base.org` (needs foundry and network; not
-part of CI, which has neither). The realm agents' `repo@sha` is `@dev` until
-the realms are redeployed with the real commit.
+part of CI, which has neither). The realm agents' `repo@sha` names the commit
+their realms were deployed from.
 
 ## Running locally
 

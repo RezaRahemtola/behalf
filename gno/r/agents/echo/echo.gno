@@ -25,7 +25,7 @@ const (
 var store = a2a.NewStore()
 
 func init(cur realm) {
-	agents.Register(cross(cur), "echo", path, "github.com/RezaRahemtola/behalf@dev", "a2a="+path)
+	agents.Register(cross(cur), "echo", path, "github.com/RezaRahemtola/behalf@329306351be9ebf781fe20ecb9ad55b3fa5b0bed", "a2a="+path)
 }
 
 // sessionInfo is replaced by tests.
