@@ -113,7 +113,9 @@ query() { # PATH [DATA]
 			awk 'f { print; next } /^data: / { f = 1; sub(/^data: /, ""); print }' "$TMP/q"
 			return 0
 		fi
-		grep -q 'Data:\|ERR' "$TMP/q" && { cat "$TMP/q" >&2; return 1; }
+		if ! grep -q 'invalid status code\|unable to send\|deadline exceeded\|EOF\|connection' "$TMP/q"; then
+			grep -q 'Data:\|ERR' "$TMP/q" && { cat "$TMP/q" >&2; return 1; }
+		fi
 		sleep $((i * 2))
 	done
 	cat "$TMP/q" >&2
