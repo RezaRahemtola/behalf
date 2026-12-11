@@ -461,6 +461,49 @@ Deploy (contracts are immutable once deployed: review first):
    `tokenEnv`. Put it behind a TLS proxy (`trustForwardedFor: true` only then).
 5. Optionally run `behalfd reclaim` from cron with a funded sweeper key.
 
+## Hosting
+
+[`docker-compose.yml`](../docker-compose.yml) runs the onyx bridge from the
+root [`Dockerfile`](../Dockerfile): `behalfd` (web app embedded, the only
+public service, port 8090), `facilitator` (the pinned `gnofacilitator`,
+internal) and `fake-llm` (`scripts/fake-llm.py`, internal: the inference
+agent's LLM when none is set). Images run as uid 10001. At start
+[`deploy/entrypoint.sh`](../deploy/entrypoint.sh) writes `behalfd.json` and
+the key files from the environment into a tmpfs (`/run/behalf`), then runs
+`behalfd serve`; no key is in the image or the repo.
+
+| Variable | |
+|---|---|
+| `BEHALF_OPERATOR_MNEMONIC` | **required**: the inference operator's mnemonic (the key `SetOperator` named; a plain account with GNOT for its `MarkPaid`/`Complete`/`Fail`) |
+| `BEHALF_RECEIPT_KEY` | **required**: base64 ed25519 seed, the content of `behalfd receipt-keygen -out receipt.key`. Keep it: receipts are checked against its public key |
+| `BEHALF_TOKEN_APP_AGENT` | the managed app-agent's bearer token (≥ 16 chars); default: a random one per start |
+| `DEMO_ENABLED`, `DEMO_OWNERS`, `DEMO_PAYEE`, `DEMO_PER_HOUR` | demo agent: on by default; owners comma-separated `g1…` (empty acts for nobody); the dataset seller; actions an hour (default 4, at most 10) |
+| `BEHALF_LLM_BASE_URL`, `BEHALF_LLM_MODEL`, `BEHALF_LLM_API_KEY` | OpenAI-compatible LLM; unset: `fake-llm` answers `answer: <prompt>` |
+| `BEHALF_VAPID_PUBLIC_KEY`, `BEHALF_VAPID_PRIVATE_KEY`, `BEHALF_PUSH_SUBJECT` | backup Web Push, the two fields of `behalfd vapid-keygen`'s file; both unset disables it. Subject: `mailto:` or `https:`, default `BEHALF_BASE_URL` |
+| `BEHALF_OFFER_SECRET` | offer HMAC key (≥ 32 bytes); unset, a new one each start (open offers die on restart) |
+| `BEHALF_BASE_URL`, `BEHALF_NAMESPACE`, `BEHALF_RPC` | default `https://behalf.reza.dev`, the onyx deployer `g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4`, the onyx RPC; the facilitator's `-escrow-realm` and `-approval-url` follow them |
+| `BEHALF_TRUST_FORWARDED_FOR` | default `true`: behalfd must sit behind exactly one proxy that appends `X-Forwarded-For` (Traefik). Set `false` with a CDN in front, or per-IP limits see the CDN |
+
+Keys and secrets for the env: `docker run --rm --entrypoint sh <behalfd image> -c
+'behalfd receipt-keygen -out /tmp/k >&2 && cat /tmp/k'` (same for `vapid-keygen`).
+
+The volume `behalf-data` (`/data`) holds `sessions/` (0700: the managed
+app-agent's session key, bound by an owner in the app) and
+`push-subscriptions.json`. Lose it and the app-agent is unbound (the owner's
+session stays on chain until revoked).
+
+Dokploy:
+
+1. Create a Compose service from this GitHub repo, compose path
+   `./docker-compose.yml`.
+2. Environment tab: the variables above (at least the two required ones).
+3. Domains tab: service `behalfd`, port `8090`, host `behalf.reza.dev`, HTTPS
+   with Let's Encrypt. Dokploy adds the Traefik labels and `dokploy-network`;
+   the compose file has none.
+4. Deploy. Health: `GET /api/config`. Other subcommands run in the container
+   against the generated config, e.g. `behalfd reclaim -config
+   /run/behalf/behalfd.json -dry-run` (signed by the operator).
+
 ## Trust & failure modes
 
 - **The bridge holds each external agent's session key.** It signs only
