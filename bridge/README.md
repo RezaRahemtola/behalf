@@ -177,10 +177,11 @@ behalfd session revoke -config behalfd.json -name demo-agent   # or -address g1�
   add, and never prints the key.
 - **SpendLimit sizing.** Storage deposits count against SpendUsed and are never
   re-credited, so the limit is
-  `(authorizes × (0.37 GNOT + auth fee) + ap2-authorizes × (0.38 GNOT + auth fee) + approvals × (0.41 GNOT + auth fee) + calls × (call-bytes × 100 ugnot + fee)) × (1 + margin)`,
+  `(authorizes × (0.14 GNOT + auth fee) + ap2-authorizes × (0.15 GNOT + auth fee) + approvals × (0.15 GNOT + auth fee) + calls × (call-bytes × 100 ugnot + fee)) × (1 + margin)`,
   with the fee from `gas.fee` (spec §5.4, §6c). The storage figures are
-  measured on the local stack, rounded up (an Authorize with a 64-character ref locked ~365k ugnot on
-  a fresh grant, an approval request ~400k). The auth fee is `gas.fee`, or
+  measured on the local stack, rounded up (an Authorize with a 64-character ref locked ~81k ugnot on
+  a fresh grant, ~34k once its activity log is full; an approval request ~92k; a 256-byte payee adds
+  ~42k). The auth fee is `gas.fee`, or
   `-authorize-gas-fee` when another client signs the Authorize: for an x402
   payer that is the TypeScript client's fee, `2 × gasWanted × gas price`
   (`60000` for `gasWanted` 30M at 1ugnot/1000gas, gnodev and onyx-1).

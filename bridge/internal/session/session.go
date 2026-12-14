@@ -25,15 +25,16 @@ import (
 )
 
 // Storage deposits per call in ugnot at 100 ugnot/byte, rounded up from the
-// local stack (an Authorize with a 64-character ref ~365k on a fresh grant, an
-// approval request ~400k). AuthorizeAP2 stores what Authorize does plus the
-// grant's live AP2 hold key (~70 bytes once; ~337k measured with a
-// 64-character ref).
+// local stack's worst case (a grant's first holds with a 64-character ref and
+// a realm payee ~81k, its first approval request ~92k; steady state ~34k and
+// ~24k) plus a max-length (256-byte) payee, stored in both records (~+42k).
+// AuthorizeAP2 stores what Authorize does plus the grant's live AP2 hold key
+// (~70 bytes once).
 // Storage deposits count against SpendUsed and are never re-credited.
 const (
-	StorageAuthorize    = 370_000
-	StorageAuthorizeAP2 = 380_000
-	StorageApproval     = 410_000
+	StorageAuthorize    = 140_000
+	StorageAuthorizeAP2 = 150_000
+	StorageApproval     = 150_000
 	DepositPerByte      = 100
 )
 

@@ -177,7 +177,7 @@ The transaction MUST hold exactly one message, a `vm.MsgCall` with:
   grant id (canonical unsigned decimal);
 - `Send` empty (the hold is funded from the grant, not the call);
 - `MaxDeposit` exactly one `ugnot` coin, `0 < amount ≤` the server's cap
-  (facilitator default 1 000 000 ugnot; one Authorize stores ≈ 0.37 GNOT,
+  (facilitator default 1 000 000 ugnot; one Authorize stores at most ≈ 0.15 GNOT,
   so clients SHOULD sign 500 000ugnot).
 
 It MUST carry exactly one signature, not a multisig, signed for `chainId`

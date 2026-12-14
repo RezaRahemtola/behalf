@@ -33,8 +33,8 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
   the approver's) acts, signed with their own key. `Approve` and `Withdraw`
   refuse session keys anyway; do not try.
 - **Never pass `send`** with these calls. The grant's vault pays; your session's
-  spend limit only covers gas and storage deposits (about 0.37 GNOT per
-  `Authorize`, 0.38 GNOT per `AuthorizeAP2`).
+  spend limit only covers gas and storage deposits (at most about 0.15 GNOT
+  per `Authorize` or `AuthorizeAP2`).
 - Give `Authorize` and `AuthorizeAP2` at least 30M gas wanted (`gasWanted`
   when calling through gnomcp or directly): a busy grant uses ~22M.
 - Every write goes through `gno_call` with `identity=session`, after
@@ -52,9 +52,9 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
 1. `gno_auth_status` (with the user's `profile`). You need an active, confirmed
    session whose scope covers `vm/exec:gno.land/r/<ns>`. If there is none, call
    `gno_session_propose` with `allow_paths: ["vm/exec:gno.land/r/<ns>"]` and a
-   `spend_limit` sized for the calls you expect (each `Authorize` locks ~0.37 GNOT
-   of storage deposit, each `AuthorizeAP2` ~0.38 GNOT, each approval request
-   ~0.41 GNOT, plus gas), and give the
+   `spend_limit` sized for the calls you expect (each `Authorize` or
+   `AuthorizeAP2` locks up to ~0.15 GNOT of storage deposit, each approval
+   request ~0.15 GNOT, plus gas), and give the
    user the command it returns. The user must then open the grant with this
    session's address as the agent, key type `session` (their own tx, e.g. from
    the Behalf page on gnoweb). Ask the user for the grant id.

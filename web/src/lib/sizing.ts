@@ -22,4 +22,4 @@ export function sessionLimitGnot(cfg: AppConfig | null): string {
   return toGnot(sessionLimit(cfg))
 }
 
-export const storagePerPayment = (cfg: AppConfig | null) => toGnot(BigInt(cfg?.sessionSizing?.storageAuthorize ?? 370_000))
+export const storagePerPayment = (cfg: AppConfig | null) => toGnot(BigInt(cfg?.sessionSizing?.storageAuthorize ?? 140_000))

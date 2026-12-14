@@ -15,7 +15,7 @@ import (
 )
 
 // DefaultMaxDeposit is Payer.MaxDeposit when left zero: above what one
-// Authorize stores (~0.37 GNOT), within the facilitator's default cap.
+// Authorize stores (~0.15 GNOT at most), within the facilitator's default cap.
 const DefaultMaxDeposit = 500_000
 
 // Payer pays gno charges from one Behalf grant with its agent's (session)

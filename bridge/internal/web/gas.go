@@ -14,10 +14,12 @@ type GasEntry struct {
 const gasUgnotPer1000 = 1
 
 // gasWanted is about 1.3 × the gasUsed measured with 300 grants, agents
-// and holds on chain (gas grows logarithmically with realm state, with no
-// plateau; see the plan-4 gas-report.md). CreateSession and RevokeSession
-// are ≥ 1.3 × the highest local measurement; BindAP2 is fixed by the AP2
-// flow. bridge/e2e TestOwnerGas fails when a call leaves under 10 % margin.
+// and holds on chain. Gas grows linearly with the records in the realm's map
+// buckets a call touches (~0.5M per 1,000 grants realm-wide, see
+// r/behalf grantBuckets), so these need raising as the realm fills.
+// CreateSession and RevokeSession are ≥ 1.3 × the highest local measurement;
+// BindAP2 is fixed by the AP2 flow. bridge/e2e TestOwnerGas fails when a
+// call leaves under 10 % margin.
 var gasWanted = map[string]int64{
 	"OpenGrant":     28_600_000,
 	"DelegateGrant": 36_000_000,

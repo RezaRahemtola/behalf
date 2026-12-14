@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"behalf/bridge/internal/infer"
+	"behalf/bridge/internal/session"
 )
 
 func TestRateLimitBurstDefault(t *testing.T) {
@@ -374,7 +375,7 @@ func TestManagedSignerConfig(t *testing.T) {
 	os.WriteFile(filepath.Join(filepath.Dir(p), "m"), []byte(test1Mnemonic), 0o600)
 	t.Setenv("T", "a-token-of-16-chars")
 	t.Setenv("U", "another-token-of-16")
-	if limit, err := c.managedSpend(); err != nil || limit != (10*470_000+2*510_000+20*300_000)*120/100 {
+	if limit, err := c.managedSpend(); err != nil || limit != (10*(session.StorageAuthorize+100_000)+2*(session.StorageApproval+100_000)+20*300_000)*120/100 {
 		t.Fatalf("spend %d %v", limit, err)
 	}
 	mgr, err := c.sessionManager(nil, nil, slog.Default())

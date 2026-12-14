@@ -179,7 +179,7 @@ func TestAPIConfig(t *testing.T) {
 		t.Errorf("agents %v", got["agents"])
 	}
 	sz, _ := got["sessionSizing"].(map[string]any)
-	if sz["storageAuthorize"] != 370000.0 || sz["storageApproval"] != 410000.0 || sz["authorizeFee"] != 60000.0 || sz["marginPct"] != 20.0 {
+	if sz["storageAuthorize"] != 140000.0 || sz["storageApproval"] != 150000.0 || sz["authorizeFee"] != 60000.0 || sz["marginPct"] != 20.0 {
 		t.Errorf("sessionSizing %v", got["sessionSizing"])
 	}
 	if g := GasTable(); g["OpenGrant"] != (GasEntry{28_600_000, 28_600}) || g["BindAP2"] != (GasEntry{15_000_000, 30_000}) {
