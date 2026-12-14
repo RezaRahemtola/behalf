@@ -105,7 +105,7 @@ type config struct {
 // records each agent's id under agents.
 type erc8004Config struct {
 	Registry    string            `json:"registry"`    // CAIP-10 identity registry, e.g. eip155:84532:0x8004A818...
-	AgentsRealm string            `json:"agentsRealm"` // r/agents path; default <namespace>/agents/v0
+	AgentsRealm string            `json:"agentsRealm"` // r/agents path; default <namespace>/agents/<escrow's version>
 	Image       string            `json:"image"`       // optional registration image URL
 	Agents      map[string]uint64 `json:"agents"`      // agent name -> registry agent id
 }
@@ -539,7 +539,17 @@ func (c *config) agentsRealm() string {
 	if c.Namespace == "" {
 		return ""
 	}
-	return "gno.land/r/" + c.Namespace + "/agents/v0"
+	return c.defaultAgentsRealm()
+}
+
+// defaultAgentsRealm is r/agents in the namespace, at the escrow's path
+// version (v0 without an escrow).
+func (c *config) defaultAgentsRealm() string {
+	v := "v0"
+	if i := strings.LastIndex(c.Escrow, "/behalf/"); i >= 0 {
+		v = c.Escrow[i+len("/behalf/"):]
+	}
+	return "gno.land/r/" + c.Namespace + "/agents/" + v
 }
 
 // agentRealm is the realm of the named agent, "" when none.
@@ -837,7 +847,7 @@ func (c *config) validateERC8004() error {
 		if c.Namespace == "" {
 			return fmt.Errorf("erc8004: set agentsRealm or namespace")
 		}
-		e.AgentsRealm = "gno.land/r/" + c.Namespace + "/agents/v0"
+		e.AgentsRealm = c.defaultAgentsRealm()
 	}
 	realms := map[string]bool{}
 	for _, ac := range c.Agents {

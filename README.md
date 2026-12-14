@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://behalf.reza.dev/app/">Web app</a> ·
   <a href="https://behalf.reza.dev/app/demo">Demo</a> ·
-  <a href="https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v0">gnoweb realm</a> ·
+  <a href="https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1">gnoweb realm</a> ·
   <a href="https://behalf.reza.dev/agents/inference/.well-known/agent-card.json">A2A agent card</a>
 </p>
 
@@ -72,8 +72,8 @@ BEHALF_TOKEN=<token> uv run cli.py --agent https://behalf.reza.dev/agents/names 
 Pay under a grant from Claude with gnomcp:
 
 ```
-gno_call realm=gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v0 func=Authorize identity=session
-  args=["7", "gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v0", "100000", "infer-1", "<now+3600>", "<sha256 of input>"]
+gno_call realm=gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1 func=Authorize identity=session
+  args=["7", "gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1", "100000", "infer-1", "<now+3600>", "<sha256 of input>"]
 → "ok:7/infer-1"
 ```
 
@@ -92,13 +92,13 @@ make demo-e2e           # stock ADK, a2a-python and x402 clients, headless
 
 | Package | Path |
 | --- | --- |
-| Escrow | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v0) |
-| Agent registry | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v0) |
-| Inference agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v0) |
-| Names agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v0) |
-| Echo agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v0`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v0) |
-| A2A library | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v0`](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v0) |
-| Policy engine | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v0`](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v0) |
+| Escrow | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1) |
+| Agent registry | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1) |
+| Inference agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1) |
+| Names agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1) |
+| Echo agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1) |
+| A2A library | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1`](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1) |
+| Policy engine | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1`](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1) |
 
 <div align="center">
   <h2>Made with ❤️ by</h2>

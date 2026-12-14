@@ -80,7 +80,7 @@ jq -n \
 	--argjson rpcRate "${BEHALF_RPC_RATE:-5}" --arg feedPoll "${BEHALF_FEED_POLL_INTERVAL:-5s}" \
 	'{
 	listen: $listen, baseURL: $base, rpc: $rpc, chainId: $chain, indexerWS: $indexer,
-	namespace: $ns, escrow: "gno.land/r/{ns}/behalf/v0", default: "names",
+	namespace: $ns, escrow: "gno.land/r/{ns}/behalf/v1", default: "names",
 	gas: {fee: "100000ugnot", wanted: 50000000},
 	pollInterval: "2s", rateLimit: {perSecond: 5, burst: 20}, maxOpenTasks: 32,
 	rpcRateLimit: {perSecond: $rpcRate}, feed: {pollInterval: $feedPoll},
@@ -91,10 +91,10 @@ jq -n \
 	},
 	clients: [{name: "app-agent", label: "Behalf demo agent", tokenEnv: "BEHALF_TOKEN_APP_AGENT", signer: "app-agent"}],
 	agents: [
-		{name: "echo", realm: "gno.land/r/{ns}/agents/echo/v0", kind: "realm"},
-		{name: "names", realm: "gno.land/r/{ns}/agents/names/v0", kind: "realm"},
-		{name: "inference", realm: "gno.land/r/{ns}/agents/inference/v0", kind: "realm", paid: true},
-		{name: "approvals", realm: "gno.land/r/{ns}/behalf/v0", kind: "approvals"}
+		{name: "echo", realm: "gno.land/r/{ns}/agents/echo/v1", kind: "realm"},
+		{name: "names", realm: "gno.land/r/{ns}/agents/names/v1", kind: "realm"},
+		{name: "inference", realm: "gno.land/r/{ns}/agents/inference/v1", kind: "realm", paid: true},
+		{name: "approvals", realm: "gno.land/r/{ns}/behalf/v1", kind: "approvals"}
 	],
 	sessions: {dir: "\($data)/sessions"},
 	reclaim: {signer: "operator"},

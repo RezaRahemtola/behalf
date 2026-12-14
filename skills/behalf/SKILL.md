@@ -7,14 +7,15 @@ description: Use when the user asks you to pay for something, hold or spend GNOT
 
 A Behalf grant is a budget the user opened on-chain for you, with rules (payees,
 per-call max, daily budget, approval threshold, expiry). You act through a gnomcp
-session key; the realm `r/<ns>/behalf/v0` checks every payment against the rules
+session key; the realm `r/<ns>/behalf/v1` checks every payment against the rules
 and answers with a reason code. You never hold or send funds yourself.
 
-Paths below use the deployer namespace `<ns>`; on the local dev chain it is
-`g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5`:
+Paths below use the deployer namespace `<ns>` at version `v1` (onyx:
+`g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4`); on the local dev chain they are
+`g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5` at `v0`:
 
-- escrow: `gno.land/r/<ns>/behalf/v0`
-- realm agents: `gno.land/r/<ns>/agents/names/v0`, `gno.land/r/<ns>/agents/inference/v0`
+- escrow: `gno.land/r/<ns>/behalf/v1`
+- realm agents: `gno.land/r/<ns>/agents/names/v1`, `gno.land/r/<ns>/agents/inference/v1`
 
 ## When to use
 
@@ -58,7 +59,7 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
    user the command it returns. The user must then open the grant with this
    session's address as the agent, key type `session` (their own tx, e.g. from
    the Behalf page on gnoweb). Ask the user for the grant id.
-2. Read the grant before paying: `gno_eval` path `gno.land/r/<ns>/behalf/v0`,
+2. Read the grant before paying: `gno_eval` path `gno.land/r/<ns>/behalf/v1`,
    expr `GetGrant(<grantID>)` → JSON with `rules`, `deposit`, `spent`,
    `periodSpent`, `held`, `revoked`, `expires` and `agent` (must be your session
    address). `{}` means no such grant.
@@ -86,7 +87,7 @@ Paths below use the deployer namespace `<ns>`; on the local dev chain it is
 - `ref`: `""` or a token in the paymentID charset.
 
 ```
-gno_call profile=<p> realm=gno.land/r/<ns>/behalf/v0 func=Authorize identity=session
+gno_call profile=<p> realm=gno.land/r/<ns>/behalf/v1 func=Authorize identity=session
   args=["1", "g1nqzz0j37eg09jc66v9wzwnp6m80fn4c6qkdf0y", "1500000", "report-0412", "<now+3600>", ""]
 → "ok:1/report-0412"
 ```
@@ -137,7 +138,7 @@ decide. The approval task is an A2A task in `INPUT_REQUIRED`; its
    `<bridge>/a/<leafGrantID>/<taskID>` (behalfd's page: amount, payee,
    deadline, Approve/Reject buttons that open the signing tx in their wallet).
    Without a bridge, give the gnoweb view
-   `<gnoweb>/r/<ns>/behalf/v0:task/<taskID>/view`. The approver may also get a
+   `<gnoweb>/r/<ns>/behalf/v1:task/<taskID>/view`. The approver may also get a
    push notification.
 2. Poll, spaced out, with `gno_eval` expr `GetTaskStatus("<taskID>")`:
    - `TASK_STATE_INPUT_REQUIRED` → still pending.
@@ -154,7 +155,7 @@ decide. The approval task is an A2A task in `INPUT_REQUIRED`; its
 gno_call … func=Authorize identity=session args=["1", "g1nqzz…", "2500000", "pay-big", "<now+3600>", ""]
 → "needs_approval:1.pay-big.1"
 "Approval needed for 2.5 GNOT to g1nqzz…: http://127.0.0.1:8090/a/1/1.pay-big.1"
-gno_eval path=gno.land/r/<ns>/behalf/v0 expr=GetTaskStatus("1.pay-big.1")  → … "TASK_STATE_COMPLETED" …
+gno_eval path=gno.land/r/<ns>/behalf/v1 expr=GetTaskStatus("1.pay-big.1")  → … "TASK_STATE_COMPLETED" …
 gno_call … func=Authorize identity=session args=["1", "g1nqzz…", "2500000", "pay-big", "<now+3600>", ""]
 → "ok:1/pay-big"
 ```
@@ -182,7 +183,7 @@ the AP2 verifier whose key is the grant's `ap2Verifier`.
 
 ```
 gno_call … func=AuthorizeAP2 identity=session
-  args=["1", "gno.land/r/<ns>/agents/inference/v0", "100000", "infer-7f3a", "<now+3600>", "<input sha256 hex>", "<closed hash>", "<attestation>"]
+  args=["1", "gno.land/r/<ns>/agents/inference/v1", "100000", "infer-7f3a", "<now+3600>", "<input sha256 hex>", "<closed hash>", "<attestation>"]
 → "ok:1/infer-7f3a"
 ```
 
@@ -202,7 +203,7 @@ A2A JSON (or `bad_request`). `contextID` is your token for the conversation
 - Names (free): skills `lookup` (a name or address) and `available` (a
   candidate `nym-…` name).
   ```
-  gno_call realm=gno.land/r/<ns>/agents/names/v0 func=SubmitTask identity=session
+  gno_call realm=gno.land/r/<ns>/agents/names/v1 func=SubmitTask identity=session
     args=["names-7f3a", "lookup", "chat-1", "test1"]
   → {"id":"names-7f3a", … "status":{"state":"TASK_STATE_COMPLETED", … "message":"done"},
      "artifacts":[{… "parts":[{"kind":"text","text":"data:text/plain,test1 -> g1jg8…"}] …}] …}
@@ -210,7 +211,7 @@ A2A JSON (or `bad_request`). `contextID` is your token for the conversation
   The result is the artifact's `data:` URI text. For `available` → `available`, `status.message` carries a register link: give
   it to the user (registration is a user tx).
 - Inference (paid, skill `infer`): the task answers `TASK_STATE_INPUT_REQUIRED`
-  with `status.message` `payment required: 100000 ugnot to gno.land/r/<ns>/agents/inference/v0`.
+  with `status.message` `payment required: 100000 ugnot to gno.land/r/<ns>/agents/inference/v1`.
   Pay it with a hold whose **paymentID is the task id**, whose payee is the
   realm path and whose **ref is the sha256 hex of the exact input** (64
   lowercase hex characters; `SubmitTask` stored it as the task's
@@ -220,10 +221,10 @@ A2A JSON (or `bad_request`). `contextID` is your token for the conversation
   placed after theirs stays held until its deadline, then is reclaimable):
   ```
   printf %s "summarize grant 1" | shasum -a 256    # → <input sha256 hex>
-  gno_call realm=gno.land/r/<ns>/agents/inference/v0 func=SubmitTask identity=session
+  gno_call realm=gno.land/r/<ns>/agents/inference/v1 func=SubmitTask identity=session
     args=["infer-7f3a", "infer", "chat-1", "summarize grant 1"]
-  gno_call realm=gno.land/r/<ns>/behalf/v0 func=Authorize identity=session
-    args=["1", "gno.land/r/<ns>/agents/inference/v0", "100000", "infer-7f3a", "<now+3600>", "<input sha256 hex>"]
+  gno_call realm=gno.land/r/<ns>/behalf/v1 func=Authorize identity=session
+    args=["1", "gno.land/r/<ns>/agents/inference/v1", "100000", "infer-7f3a", "<now+3600>", "<input sha256 hex>"]
   → "ok:1/infer-7f3a"
   ```
   Leave at least a few minutes before the deadline. Then ask the bridge's paid

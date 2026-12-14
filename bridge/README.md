@@ -43,7 +43,7 @@ fields are errors. `"{ns}"` in `escrow` and agent `realm` is replaced by
 | `agents` | `{"name", "realm", "kind": "realm" or "approvals", "paid"}` |
 | `sessions` | `session` CLI defaults: `master` (signer of the account sessions are created on), `dir` (key files, default `sessions`) |
 | `reclaim` | `reclaim` CLI defaults: `signer` (pays the txs), `lookback` (100000 blocks), `max` (20 per run) |
-| `erc8004` | ERC-8004 registration files: `registry` (CAIP-10 identity registry), `agents` (`{name: agentId}`, written by `scripts/erc8004-register.sh`), optional `agentsRealm` (default `<namespace>/agents/v0`) and `image` (registration-v1 image URL; 8004scan shows it, so set it to a public PNG/SVG). Only Base Sepolia (`eip155:84532`) is accepted. Files are cached for 60s. See [ERC-8004 registration](#erc-8004-registration) |
+| `erc8004` | ERC-8004 registration files: `registry` (CAIP-10 identity registry), `agents` (`{name: agentId}`, written by `scripts/erc8004-register.sh`), optional `agentsRealm` (default `<namespace>/agents/<v>`, `<v>` the escrow's path version) and `image` (registration-v1 image URL; 8004scan shows it, so set it to a public PNG/SVG). Only Base Sepolia (`eip155:84532`) is accepted. Files are cached for 60s. See [ERC-8004 registration](#erc-8004-registration) |
 | `web` | approval/notify pages: `gnoweb` (base URL for Approve/Reject links), `gnotif` (`server`, `network`), `push` (backup Web Push: `vapidFile` from `vapid-keygen`, `subject`, `storeFile`, limits), `rateLimit`, `trustForwardedFor`, `app` (`enabled` serves the web app at `/app/` and `GET /api/config`; `rpcPublic` defaults to `rpc` and is handed to the visitor's wallet, so it must be reachable from browsers (behalfd warns at start if it is loopback/private while `baseURL` is public), `lookback` 100000, `maxStreams` 256, `maxStreamsPerIP` 4, which cap the `GET /api/events?address=` activity streams: server-sent events of that address's grants, ids `<height>:<txIndex>:<index>`, resumable with `Last-Event-ID`; `GET /api/approvals?approver=` lists the requests still pending for an approver). Build the app with `make web`; without it `/app/` says so |
 
 Secrets never go in the config: bearer tokens are given as a sha256 digest or
@@ -424,37 +424,26 @@ by `behalfd session create -authorize-gas-fee 60000`.
 | gnoweb | `https://onyx.testnets.gno.land` |
 | gnotif | `https://gnotif.xyz/onyx` (registry `gno.land/r/nym-gfanton001/gnotif/v1`) |
 
-Deploy (contracts are immutable once deployed: review first):
+Deploy (contracts are immutable once deployed: review first). The live
+deployment is `v1` under `g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4`:
 
-1. **Namespace.** The sources use the local deployer `g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5`
-   as `<ns>`. Replace it with the onyx deployer's address in a copy of `gno/`:
+1. **Packages.** [`scripts/deploy.sh`](../scripts/deploy.sh) stages the
+   production files with the sources' namespace (gnodev's test1) replaced by
+   the deployer's and every package path at `VERSION`, then submits
+   `p/<ns>/a2a/v1`, `p/<ns>/policy/v1`, `r/<ns>/agents/v1`,
+   `r/<ns>/behalf/v1`, `r/<ns>/agents/{echo,names,inference}/v1` in
+   dependency order, each simulated and with a `-max-deposit`, waiting for
+   gpao to enable each before the next. Keep the deployer funded: the
+   enable-time storage deposit is charged to it.
    ```sh
-   NS=g1yourdeployeraddress
-   cp -R gno /tmp/behalf-deploy && cd /tmp/behalf-deploy
-   grep -rl g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 p r | xargs sed -i '' "s/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/$NS/g"   # GNU sed: -i without ''
+   VERSION=v1 scripts/deploy.sh --network onyx --dry-run
+   VERSION=v1 REPO_SHA=$(git rev-parse HEAD) scripts/deploy.sh --network onyx
    ```
-   `gno/deps/` is local-only (onyx has those packages; gnotif lives at
-   `gno.land/r/nym-gfanton001/gnotif/v1` there).
-2. **addpkg in dependency order**, each `-max-deposit` set, waiting for gpao to
-   enable a package before the next one that imports it: `p/<ns>/a2a/v0`,
-   `p/<ns>/policy/v0`, `r/<ns>/agents/v0`, `r/<ns>/behalf/v0`,
-   `r/<ns>/agents/echo/v0`, `r/<ns>/agents/names/v0`,
-   `r/<ns>/agents/inference/v0`. Keep the deployer funded: the enable-time
-   storage deposit is charged to it.
-   ```sh
-   gnokey maketx addpkg -pkgpath gno.land/p/$NS/a2a/v0 -pkgdir p/a2a -gas-fee 1000000ugnot -gas-wanted 80000000 \
-     -max-deposit 50000000ugnot -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 <deployer>
-   ```
-3. **EnableNotifications**, signed directly by the deployer key (not a session).
-   It stores ~40000 bytes (~4 GNOT of storage deposit at 100 ugnot/byte):
-   ```sh
-   gnokey maketx call -pkgpath gno.land/r/$NS/behalf/v0 -func EnableNotifications \
-     -gas-fee 1000000ugnot -gas-wanted 80000000 -max-deposit 5000000ugnot \
-     -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 <deployer>
-   ```
-   It declares the gnotif triggers for `ApprovalRequested` (owner and
-   approver); a repeat call is a no-op. Check them at
-   `https://gnotif.xyz/onyx/v1/triggers?target=gno.land/r/$NS/behalf/v0`.
+2. The agent realms register in `r/agents` from their `init`.
+3. **EnableNotifications** (the script's `call:notifications`, signed by the
+   deployer key) declares the gnotif triggers for `ApprovalRequested` (owner
+   and approver); a repeat call is a no-op. Check them at
+   `https://gnotif.xyz/onyx/v1/triggers?target=gno.land/r/$NS/behalf/v1`.
 4. **Bridge.** Start from `behalfd.example.json`: set `namespace` (the
    placeholder fails validation until replaced; gnodev's test1 address is
    refused on any chain but `dev`), `baseURL`

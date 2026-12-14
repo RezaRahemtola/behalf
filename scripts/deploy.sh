@@ -20,7 +20,8 @@
 # mainnet file set, default 1), REPO_SHA (commit the agents' repoAtSha pins
 # instead of the one in the sources), OPERATOR (inference operator to hand the
 # role to; unset keeps the deployer), LIVE_TIMEOUT (seconds to wait for a
-# parked package to be enabled, default 7200).
+# parked package to be enabled, default 7200), VERSION (path version of every
+# package, default v0; the sources' own and cross-package paths are rewritten).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,6 +30,7 @@ KEY=${KEY:-deployer}
 KB=${KB:-$HOME/.config/behalf/gnokey}
 PASSFILE=${PASSFILE:-$HOME/.config/behalf/deployer.password}
 LIVE_TIMEOUT=${LIVE_TIMEOUT:-7200}
+VERSION=${VERSION:-v0}
 # The namespace the sources are written against (gnodev's test1).
 SRC_NS=g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
 GNOTIF=gno.land/r/nym-gfanton001/gnotif/v1
@@ -45,7 +47,7 @@ while [ $# -gt 0 ]; do
 	--only) ONLY=$2 && shift ;;
 	--from) FROM=$2 && shift ;;
 	--list) LIST=1 ;;
-	*) sed -n '2,23p' "$0" >&2 && exit 2 ;;
+	*) sed -n '2,24p' "$0" >&2 && exit 2 ;;
 	esac
 	shift
 done
@@ -63,6 +65,7 @@ local)
 *) echo "--network onyx|mainnet|local is required" >&2 && exit 2 ;;
 esac
 case "$NOTIFY" in 0 | 1) ;; *) echo "NOTIFY must be 0 or 1" >&2 && exit 2 ;; esac
+[[ $VERSION =~ ^v[0-9]+$ ]] || { echo "VERSION must look like v1" >&2 && exit 2; }
 if [ -n "${REPO_SHA-}" ]; then
 	[[ $REPO_SHA =~ ^[0-9a-f]{40}$ ]] || { echo "REPO_SHA must be a full 40-hex sha" >&2 && exit 2; }
 	git -C "$ROOT" cat-file -e "$REPO_SHA^{commit}" 2>/dev/null || { echo "REPO_SHA $REPO_SHA is not a local commit" >&2 && exit 2; }
@@ -71,13 +74,13 @@ fi
 # Package dirs under gno/, in dependency order, with the storage deposit each
 # may lock: the deposit measured on a local node x1.5, rounded up.
 PKGS=(
-	"p/a2a      a2a/v0             4700000"
-	"p/policy   policy/v0          3100000"
-	"r/agents   agents/v0          8000000"
-	"r/behalf   behalf/v0          20500000"
-	"r/agents/echo      agents/echo/v0      4400000"
-	"r/agents/names     agents/names/v0     3800000"
-	"r/agents/inference agents/inference/v0 4700000"
+	"p/a2a      a2a/$VERSION             4700000"
+	"p/policy   policy/$VERSION          3100000"
+	"r/agents   agents/$VERSION          8000000"
+	"r/behalf   behalf/$VERSION          20500000"
+	"r/agents/echo      agents/echo/$VERSION      4400000"
+	"r/agents/names     agents/names/$VERSION     3800000"
+	"r/agents/inference agents/inference/$VERSION 4700000"
 )
 STEPS=(pkg:p/a2a pkg:p/policy pkg:r/agents pkg:r/behalf pkg:r/agents/echo pkg:r/agents/names pkg:r/agents/inference
 	check:registered call:notifications call:operator check:render)
@@ -239,9 +242,12 @@ stage() {
 	for f in "$src"/*.gno "$src"/gnomod.toml; do
 		case "$f" in *_test.gno | *_filetest.gno) continue ;; esac
 		[ "$NOTIFY" = 1 ] || ! omitted "$1/${f##*/}" || continue
-		sed -e "s#$SRC_NS#$NS#g" ${REPO_SHA:+-e "s#$REPO@[0-9a-f]\{40\}#$REPO@$REPO_SHA#g"} "$f" >"$dst/${f##*/}"
+		sed -e "s#$SRC_NS#$NS#g" ${REPO_SHA:+-e "s#$REPO@[0-9a-f]\{40\}#$REPO@$REPO_SHA#g"} "$f" |
+			sed -E "s#/(a2a|policy|agents|behalf)(/(echo|names|inference))?/v0\"#/\1\2/$VERSION\"#g" >"$dst/${f##*/}"
 	done
 	grep -rq "$SRC_NS" "$dst" && die "stage $1: namespace left unrewritten"
+	[ "$VERSION" = v0 ] || ! grep -rqE "/(a2a|policy|agents|behalf)(/[a-z]+)?/v0([^0-9]|$)" "$dst" ||
+		die "stage $1: a /v0 package path left unrewritten"
 	[ "$NOTIFY" = 1 ] || ! grep -rq gnotif "$dst"/*.gno || die "stage $1: gnotif left in the build"
 	echo "$dst"
 }

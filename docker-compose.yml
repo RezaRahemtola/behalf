@@ -44,7 +44,7 @@ services:
       - -listen=:8402
       - -rpc=${BEHALF_RPC:-https://rpc.onyx.testnets.gno.land:443}
       - -chain-id=onyx-1
-      - -escrow-realm=gno.land/r/${BEHALF_NAMESPACE:-g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4}/behalf/v0
+      - -escrow-realm=gno.land/r/${BEHALF_NAMESPACE:-g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4}/behalf/v1
       - -approval-url=${BEHALF_BASE_URL:-https://behalf.reza.dev}
 
   fake-llm:

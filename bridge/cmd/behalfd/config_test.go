@@ -146,7 +146,7 @@ func TestExampleConfigs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ChainID != "onyx-1" || c.Namespace != deployer || c.Escrow != "gno.land/r/"+deployer+"/behalf/v0" || c.Web == nil || c.payURL("inference") != "https://behalf.example.org/pay/inference" {
+	if c.ChainID != "onyx-1" || c.Namespace != deployer || c.Escrow != "gno.land/r/"+deployer+"/behalf/v1" || c.Web == nil || c.payURL("inference") != "https://behalf.example.org/pay/inference" {
 		t.Fatalf("onyx: %+v", c)
 	}
 	c, err = loadConfig("../../behalfd.local.example.json")
@@ -323,6 +323,11 @@ func TestERC8004Config(t *testing.T) {
 		if err == nil && c.ERC8004.AgentsRealm != "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0" {
 			t.Errorf("agentsRealm %q", c.ERC8004.AgentsRealm)
 		}
+	}
+	p := filepath.Join(t.TempDir(), "c.json")
+	os.WriteFile(p, []byte(strings.Replace(base, `"agents":[`, `"escrow":"gno.land/r/{ns}/behalf/v1","agents":[`, 1)+`{"registry":"`+reg+`"}}`), 0o600)
+	if c, err := loadConfig(p); err != nil || c.ERC8004.AgentsRealm != "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v1" {
+		t.Errorf("v1 escrow: %v", err)
 	}
 }
 
