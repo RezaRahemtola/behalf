@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/a2a/v0"
-	"gno.land/p/nt/avl/v0"
 	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
 	behalf "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0"
 )
@@ -34,9 +33,6 @@ const (
 var (
 	store    = a2a.NewStore()
 	operator address
-	// holdTask and taskHold link a hold to its task one-to-one once paid.
-	holdTask avl.Tree // hold key -> task id
-	taskHold avl.Tree // task id -> hold key
 )
 
 // sessionInfo is replaced by tests.
@@ -110,7 +106,7 @@ func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 	emitTask(t, a2a.StateSubmitted)
 	move(t, a2a.StateInputRequired,
 		"payment required: "+strconv.FormatInt(price, 10)+" ugnot to "+path, now)
-	return GetTaskStatus(t.ID)
+	return t.JSON()
 }
 
 // GetTaskStatus returns the task JSON or "{}" when unknown.
@@ -141,10 +137,11 @@ func CancelTask(cur realm, taskID string) string {
 
 // MarkPaid links a held payment to an unpaid task and starts work. Operator
 // only. Returns a2a.StatusJSON or a reason code. The hold's ref must be the
-// task's inputHash, else "ref_mismatch". Behalf paymentIDs are unique per
-// root grant only, so several holds may carry a taskID; holdTask keeps each
-// hold linked to at most one task. A hold key behalf reused after
-// garbage-collecting a settled hold stays refused here.
+// task's inputHash, else "ref_mismatch". A hold pays only for the task named
+// by its paymentID, and only an INPUT_REQUIRED task is linked, so a hold is
+// linked to at most one task, also after behalf garbage-collects it and its
+// key is reused. Behalf paymentIDs are unique per root grant only, so several
+// holds may carry a taskID; the first one linked pays.
 func MarkPaid(cur realm, taskID string, holdKey string) string {
 	if !isOperator(cur) {
 		return "unauthorized"
@@ -166,26 +163,27 @@ func MarkPaid(cur realm, taskID string, holdKey string) string {
 		return "amount_out_of_range"
 	case state != "held":
 		return "bad_state"
-	case holdTask.Has(holdKey):
-		return "already_settled"
 	case paymentID != taskID:
+		if TaskHold(paymentID) == holdKey {
+			return "already_settled"
+		}
 		return "unauthorized"
 	case deadline <= time.Now().Unix()+minHoldLife:
 		return "expired"
 	case behalf.HoldRef(holdKey) != t.InputHash:
 		return "ref_mismatch"
 	}
-	store.SetPayment(taskID, paymentID)
-	holdTask.Set(holdKey, taskID)
-	taskHold.Set(taskID, holdKey)
+	t.PaymentID, t.Hold = paymentID, holdKey
 	move(t, a2a.StateWorking, "paid", time.Now().Unix())
 	return a2a.StatusJSON(taskID, a2a.StateWorking)
 }
 
 // TaskHold returns the hold key MarkPaid linked to taskID, "" when none.
 func TaskHold(taskID string) string {
-	hold, _ := taskHold.Get(taskID).(string)
-	return hold
+	if t, ok := store.Get(taskID); ok {
+		return t.Hold
+	}
+	return ""
 }
 
 // Complete stores the artifact, captures the task's hold and completes the
@@ -202,8 +200,8 @@ func Complete(cur realm, taskID, artifactHash, artifactURI string) string {
 	if !ok {
 		return "not_found"
 	}
-	hold, linked := taskHold.Get(taskID).(string)
-	if t.State != a2a.StateWorking || !linked {
+	hold := t.Hold
+	if t.State != a2a.StateWorking || hold == "" {
 		return "bad_state"
 	}
 	_, _, amount, _, _, _, _ := behalf.HoldInfo(hold)
@@ -211,7 +209,7 @@ func Complete(cur realm, taskID, artifactHash, artifactURI string) string {
 		return r
 	}
 	forward(cur, amount)
-	store.SetArtifact(taskID, artifactHash, artifactURI)
+	t.ArtifactHash, t.ArtifactURI = artifactHash, artifactURI
 	move(t, a2a.StateCompleted, "done", time.Now().Unix())
 	return a2a.StatusJSON(taskID, a2a.StateCompleted)
 }
@@ -232,7 +230,7 @@ func Fail(cur realm, taskID, reason string) string {
 	if t.State.Terminal() {
 		return "bad_state"
 	}
-	if hold, linked := taskHold.Get(taskID).(string); linked {
+	if hold := t.Hold; hold != "" {
 		// bad_state means the hold was already closed elsewhere.
 		if r := behalf.Void(cross(cur), hold); r != "ok" && r != "bad_state" {
 			return r
@@ -242,11 +240,13 @@ func Fail(cur realm, taskID, reason string) string {
 	return a2a.StatusJSON(taskID, a2a.StateFailed)
 }
 
-// move is store.Move plus its TaskUpdated event.
+// move applies and saves a transition of t, a task from store.Get, and emits
+// its TaskUpdated event.
 func move(t *a2a.Task, to a2a.State, note string, now int64) error {
-	if err := store.Move(t.ID, to, note, now); err != nil {
+	if err := t.Move(to, note, now); err != nil {
 		return err
 	}
+	store.Save(t)
 	emitTask(t, to)
 	return nil
 }

@@ -70,24 +70,6 @@ func StateLabel(s State) string {
 	return strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(string(s), "TASK_STATE_"), "_", " "))
 }
 
-// Recent returns copies of up to limit tasks, newest first.
-func (s *Store) Recent(limit int) []*Task {
-	out := []*Task{}
-	if limit <= 0 {
-		return out
-	}
-	s.order.ReverseIterateByOffset(0, limit, func(_ string, v any) bool {
-		if t, ok := s.get(v.(string)); ok {
-			out = append(out, t.clone())
-		}
-		return false
-	})
-	return out
-}
-
-// Size is the number of tasks stored.
-func (s *Store) Size() int { return s.byID.Size() }
-
 // TaskLink is the gnoweb link to the task page of a realm agent at pkgPath.
 func TaskLink(pkgPath, id string) string {
 	return WebPath(pkgPath) + ":task/" + url.PathEscape(id)

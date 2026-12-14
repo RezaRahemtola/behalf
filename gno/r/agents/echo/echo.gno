@@ -80,9 +80,10 @@ func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 			if t.State != a2a.StateInputRequired || t.ContextID != contextID {
 				return "bad_state"
 			}
-			move(t, a2a.StateWorking, "continued", now)
+			step(t, a2a.StateWorking, "continued", now)
 			complete(t, input, "data:text/plain,"+input, now)
-			return GetTaskStatus(taskID)
+			store.Save(t)
+			return t.JSON()
 		}
 	}
 	content, uri, ok := artifact(input)
@@ -96,16 +97,17 @@ func SubmitTask(cur realm, taskID, skillID, contextID, input string) string {
 	emitTask(t, a2a.StateSubmitted)
 	switch {
 	case strings.HasPrefix(input, "fail"):
-		move(t, a2a.StateFailed, "failed as requested", now)
+		step(t, a2a.StateFailed, "failed as requested", now)
 	case strings.HasPrefix(input, "input"):
-		move(t, a2a.StateInputRequired, "more input required", now)
+		step(t, a2a.StateInputRequired, "more input required", now)
 	case strings.HasPrefix(input, "reject"):
-		move(t, a2a.StateRejected, "rejected as requested", now)
+		step(t, a2a.StateRejected, "rejected as requested", now)
 	default:
-		move(t, a2a.StateWorking, "working", now)
+		step(t, a2a.StateWorking, "working", now)
 		complete(t, content, uri, now)
 	}
-	return GetTaskStatus(t.ID)
+	store.Save(t)
+	return t.JSON()
 }
 
 // artifact returns the artifact content and URI for input. Inputs starting
@@ -196,13 +198,14 @@ func isNumber(v string) bool {
 }
 
 func complete(t *a2a.Task, content, uri string, now int64) {
-	store.SetArtifact(t.ID, hashHex(content), uri)
-	move(t, a2a.StateCompleted, "done", now)
+	t.ArtifactHash, t.ArtifactURI = hashHex(content), uri
+	step(t, a2a.StateCompleted, "done", now)
 }
 
-// move is store.Move plus its TaskUpdated event.
-func move(t *a2a.Task, to a2a.State, note string, now int64) error {
-	if err := store.Move(t.ID, to, note, now); err != nil {
+// step applies a transition to t, a task from store.Get, and emits its
+// TaskUpdated event; the caller saves t.
+func step(t *a2a.Task, to a2a.State, note string, now int64) error {
+	if err := t.Move(to, note, now); err != nil {
 		return err
 	}
 	emitTask(t, to)
@@ -242,9 +245,10 @@ func CancelTask(cur realm, taskID string) string {
 	if t.Client != callerID(cur) {
 		return "unauthorized"
 	}
-	if move(t, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
+	if step(t, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
 		return "bad_state"
 	}
+	store.Save(t)
 	return a2a.StatusJSON(taskID, a2a.StateCanceled)
 }
 

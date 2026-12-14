@@ -52,7 +52,7 @@ func capture(cur realm, as address, id string) string {
 	return Capture(cross(cur), id)
 }
 
-func spent(id uint64) int64 { return getGrant(id).Counters.Spent }
+func spent(id uint64) int64 { return getGrant(id).Counters().Spent }
 
 func TestHoldCaptureAddressPayee(cur realm, t *testing.T) {
 	ag := testutils.TestAddress("h-ag1")
@@ -61,8 +61,8 @@ func TestHoldCaptureAddressPayee(cur realm, t *testing.T) {
 	id := hid(t, r)
 	g := getGrant(root)
 	uassert.Equal(t, int64(300), g.Held)
-	uassert.Equal(t, int64(300), g.Counters.Spent)
-	uassert.Equal(t, 1, g.Counters.PeriodCount)
+	uassert.Equal(t, int64(300), g.Counters().Spent)
+	uassert.Equal(t, 1, g.Counters().PeriodCount)
 	j := GetHold(id)
 	uassert.True(t, strings.Contains(j, `"state":"held"`), j)
 	uassert.True(t, strings.Contains(j, `"paymentId":"pay-1"`), j)
@@ -75,7 +75,7 @@ func TestHoldCaptureAddressPayee(cur realm, t *testing.T) {
 	uassert.Equal(t, esc-300, escrow)
 	uassert.Equal(t, int64(0), g.Held)
 	uassert.Equal(t, int64(300), g.Paid)
-	uassert.Equal(t, int64(300), g.Counters.Spent) // capture keeps budget usage
+	uassert.Equal(t, int64(300), g.Counters().Spent) // capture keeps budget usage
 	uassert.True(t, strings.Contains(GetHold(id), `"state":"captured"`))
 	uassert.True(t, strings.Contains(agents.Stats(ag.String()), `"captured":1`))
 
@@ -126,7 +126,7 @@ func TestHoldChildDebitsAncestors(cur realm, t *testing.T) {
 	id := hid(t, auth(cur, k2, gc, payee.String(), 30, "pay-gc"))
 	for _, g := range []uint64{gc, c1, root} {
 		uassert.Equal(t, int64(30), spent(g))
-		uassert.Equal(t, 1, getGrant(g).Counters.PeriodCount)
+		uassert.Equal(t, 1, getGrant(g).Counters().PeriodCount)
 	}
 	uassert.Equal(t, int64(30), getGrant(root).Held)
 	uassert.Equal(t, int64(0), getGrant(gc).Held)
@@ -151,10 +151,10 @@ func TestHoldChildDebitsAncestors(cur realm, t *testing.T) {
 	uassert.Equal(t, int64(700), spent(root))
 	uassert.Equal(t, int64(30), spent(gc))
 	uassert.Equal(t, int64(670), getGrant(root).Held)
-	uassert.Equal(t, 1, getGrant(c1).Counters.PeriodCount)
-	uassert.Equal(t, int64(30), getGrant(c1).Counters.PeriodSpent)
-	uassert.Equal(t, 2, getGrant(root).Counters.PeriodCount)
-	uassert.Equal(t, int64(700), getGrant(root).Counters.PeriodSpent)
+	uassert.Equal(t, 1, getGrant(c1).Counters().PeriodCount)
+	uassert.Equal(t, int64(30), getGrant(c1).Counters().PeriodSpent)
+	uassert.Equal(t, 2, getGrant(root).Counters().PeriodCount)
+	uassert.Equal(t, int64(700), getGrant(root).Counters().PeriodSpent)
 	uassert.True(t, strings.Contains(agents.Stats(k2.String()), `"budget_exceeded":1`))
 	uassert.True(t, strings.Contains(agents.Stats(k1.String()), `"exceeds_parent":1`))
 	uassert.True(t, strings.Contains(agents.Stats(k1.String()), `"voided":1`))
@@ -212,7 +212,7 @@ func TestHoldVoidRestoresOnce(cur realm, t *testing.T) {
 	g := getGrant(root)
 	id := hid(t, auth(cur, ag, root, payee.String(), 100, "pay-v1"))
 	id2 := hid(t, auth(cur, ag, root, payee.String(), 200, "pay-v2"))
-	uassert.Equal(t, int64(300), g.Counters.Spent)
+	uassert.Equal(t, int64(300), g.Counters().Spent)
 
 	for _, who := range []address{ag, other, owner} {
 		testing.SetRealm(testing.NewUserRealm(who))
@@ -223,21 +223,21 @@ func TestHoldVoidRestoresOnce(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(payee))
 	uassert.Equal(t, "ok", Void(cross(cur), id))
-	uassert.Equal(t, int64(200), g.Counters.Spent)
-	uassert.Equal(t, int64(200), g.Counters.PeriodSpent)
-	uassert.Equal(t, 1, g.Counters.PeriodCount)
+	uassert.Equal(t, int64(200), g.Counters().Spent)
+	uassert.Equal(t, int64(200), g.Counters().PeriodSpent)
+	uassert.Equal(t, 1, g.Counters().PeriodCount)
 	uassert.Equal(t, int64(200), g.Held)
 	uassert.Equal(t, "bad_state", Void(cross(cur), id))
 	uassert.Equal(t, "bad_state", Capture(cross(cur), id))
 	uassert.Equal(t, "bad_state", Reclaim(cross(cur), id))
-	uassert.Equal(t, int64(200), g.Counters.Spent)
-	uassert.Equal(t, 1, g.Counters.PeriodCount)
+	uassert.Equal(t, int64(200), g.Counters().Spent)
+	uassert.Equal(t, 1, g.Counters().PeriodCount)
 
 	testing.SetRealm(testing.NewUserRealm(payee))
 	uassert.Equal(t, "ok", Void(cross(cur), id2))
-	uassert.Equal(t, int64(0), g.Counters.Spent)
-	uassert.Equal(t, int64(0), g.Counters.PeriodSpent)
-	uassert.Equal(t, 0, g.Counters.PeriodCount)
+	uassert.Equal(t, int64(0), g.Counters().Spent)
+	uassert.Equal(t, int64(0), g.Counters().PeriodSpent)
+	uassert.Equal(t, 0, g.Counters().PeriodCount)
 	uassert.Equal(t, int64(0), g.Held)
 	uassert.True(t, strings.Contains(GetHold(id2), `"state":"voided"`))
 	uassert.True(t, strings.Contains(agents.Stats(ag.String()), `"voided":2`))
@@ -279,14 +279,14 @@ func TestHoldReclaim(cur realm, t *testing.T) {
 	uassert.Equal(t, "expired", capture(cur, payee, id))
 	testing.SetRealm(testing.NewUserRealm(other))
 	uassert.Equal(t, "ok", Reclaim(cross(cur), id))
-	uassert.Equal(t, int64(0), g.Counters.Spent)
-	uassert.Equal(t, 0, g.Counters.PeriodCount)
+	uassert.Equal(t, int64(0), g.Counters().Spent)
+	uassert.Equal(t, 0, g.Counters().PeriodCount)
 	uassert.Equal(t, int64(0), g.Held)
 	uassert.Equal(t, "bad_state", Reclaim(cross(cur), id))
 	uassert.Equal(t, "bad_state", capture(cur, payee, id))
 	testing.SetRealm(testing.NewUserRealm(payee))
 	uassert.Equal(t, "bad_state", Void(cross(cur), id))
-	uassert.Equal(t, int64(0), g.Counters.Spent)
+	uassert.Equal(t, int64(0), g.Counters().Spent)
 	uassert.True(t, strings.Contains(GetHold(id), `"state":"reclaimed"`))
 	uassert.True(t, strings.Contains(agents.Stats(ag.String()), `"reclaimed":1`))
 	setNow(t0)
@@ -354,7 +354,7 @@ func TestHoldRefusalsRecord(cur realm, t *testing.T) {
 	root2 := openFor(cur, ag, "account", rules(""), 1000)
 	uassert.Equal(t, "budget_exceeded", auth(cur, ag, root2, payee.String(), 1<<62, "pay-big"))
 	uassert.Equal(t, "budget_exceeded", auth(cur, ag, root2, payee.String(), 9223372036854775807, "pay-big"))
-	getGrant(root2).Rules.Expires = now()
+	setExpires(getGrant(root2), now())
 	uassert.Equal(t, "expired", auth(cur, ag, root2, payee.String(), 1, "pay-exp"))
 }
 
@@ -464,18 +464,27 @@ func TestHoldGC(cur realm, t *testing.T) {
 	setNow(t0 + 3600 + settleGrace)
 	// a refused Authorize still collects: up to gcBatch settled holds of this root
 	uassert.Equal(t, "payee_not_allowed", auth(cur, ag, root, other.String(), 10, "gc-x"))
-	for i, id := range settled {
-		uassert.Equal(t, i >= gcBatch, holds.Has(id), id)
+	gone := ""
+	n := 0
+	for _, id := range settled {
+		if getHold(id) == nil {
+			n++
+			gone = id[strings.IndexByte(id, '/')+1:]
+		}
 	}
-	uassert.True(t, holds.Has(held))
-	uassert.True(t, holds.Has(other2))
+	uassert.Equal(t, gcBatch, n)
+	uassert.True(t, getHold(held) != nil)
+	uassert.True(t, getHold(other2) != nil)
 	// a collected paymentID is reusable; the call also collects the rest
-	id := hid(t, auth(cur, ag, root, payee.String(), 10, "gc-0"))
+	id := hid(t, auth(cur, ag, root, payee.String(), 10, gone))
 	uassert.True(t, strings.Contains(GetHold(id), `"state":"held"`))
-	uassert.False(t, holds.Has(settled[4]))
-	uassert.False(t, holds.Has(settled[5]))
+	for _, s := range settled {
+		if s != id {
+			uassert.True(t, getHold(s) == nil, s)
+		}
+	}
 	// held holds are never collected, even long past their deadline
-	uassert.True(t, holds.Has(held))
+	uassert.True(t, getHold(held) != nil)
 	uassert.Equal(t, int64(20), getGrant(root).Held)
 	uassert.Equal(t, 2, getGrant(root).OpenHolds)
 	// a rejected paymentID stays refused

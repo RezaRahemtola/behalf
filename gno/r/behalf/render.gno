@@ -13,8 +13,8 @@ import (
 
 const (
 	openHoldLines = 20 // open holds listed per grant
-	// openHoldScan bounds the holds a grant page visits: the root's range
-	// also holds settled holds and every descendant's holds.
+	// openHoldScan bounds the holds a grant page visits: the root's buckets
+	// also hold settled holds and every descendant's holds.
 	openHoldScan = 128
 	grantLines   = 20 // newest grants listed on the overview
 )
@@ -155,17 +155,19 @@ func renderOverview() string {
 	}
 	b.WriteString("| grant | parent | owner | agent | spent / budget (GNOT) | status |\n|---|---|---|---|---|---|\n")
 	n := 0
-	grants.ReverseIterateByOffset(0, grantLines, func(_ string, v any) bool {
-		g := v.(*Grant)
+	for id := lastID; id > 0 && n < grantLines; id-- {
+		g := getGrant(id)
+		if g == nil {
+			continue
+		}
 		parent := ""
 		if g.Parent != 0 {
 			parent = grantLink(g.Parent)
 		}
 		b.WriteString("| " + grantLink(g.ID) + " | " + parent + " | " + who(g.Owner.String()) + " | " + who(g.Agent.String()) + " | " +
-			a2a.GNOT(g.Counters.Spent) + " / " + a2a.GNOT(g.Rules.Budget) + " | " + status(g, now) + " |\n")
+			a2a.GNOT(g.Counters().Spent) + " / " + a2a.GNOT(g.Rules().Budget) + " | " + status(g, now) + " |\n")
 		n++
-		return false
-	})
+	}
 	if uint64(n) < lastID {
 		b.WriteString("\nShowing the " + strconv.Itoa(n) + " newest of " + u64(lastID) + " grants; open any other at `grant/<id>`.\n")
 	}
@@ -239,13 +241,13 @@ func renderGrant(g *Grant) string {
 	b.WriteString("- Raw JSON: `GetGrant(" + u64(g.ID) + ")`\n")
 
 	b.WriteString("\n## Rules\n\n")
-	rulesMarkdown(&b, g.Rules)
+	rulesMarkdown(&b, g.Rules())
 
 	b.WriteString("\n## Budget\n\n")
-	b.WriteString("- Total: " + bar(g.Counters.Spent, g.Rules.Budget) + "\n")
-	if g.Rules.PeriodBudget > 0 {
-		c := g.Counters.Roll(g.Rules, now)
-		b.WriteString("- Per " + g.Rules.Period + ": " + bar(c.PeriodSpent, g.Rules.PeriodBudget) + "\n")
+	b.WriteString("- Total: " + bar(g.Counters().Spent, g.Rules().Budget) + "\n")
+	if g.Rules().PeriodBudget > 0 {
+		c := g.Counters().Roll(g.Rules(), now)
+		b.WriteString("- Per " + g.Rules().Period + ": " + bar(c.PeriodSpent, g.Rules().PeriodBudget) + "\n")
 	}
 	open := 0
 	for _, k := range g.PendingKeys {
@@ -266,26 +268,32 @@ func renderGrant(g *Grant) string {
 		if c == nil {
 			continue
 		}
-		b.WriteString("| " + grantLink(c.ID) + " | " + who(c.Agent.String()) + " | " + a2a.GNOT(c.Counters.Spent) + " / " +
-			a2a.GNOT(c.Rules.Budget) + " | " + strconv.Itoa(c.OpenHolds) + " | " + status(c, now) + " |\n")
+		b.WriteString("| " + grantLink(c.ID) + " | " + who(c.Agent.String()) + " | " + a2a.GNOT(c.Counters().Spent) + " / " +
+			a2a.GNOT(c.Rules().Budget) + " | " + strconv.Itoa(c.OpenHolds) + " | " + status(c, now) + " |\n")
 	}
 
 	b.WriteString("\n## Open holds\n\n")
 	n, visited := 0, 0
-	holds.Iterate(rootLo(g.Root), rootHi(g.Root), func(k string, v any) bool {
-		visited++
-		h := v.(*Hold)
-		if h.GrantID != g.ID || h.State != stateHeld {
-			return visited >= openHoldScan
+	root := mustGrant(g.Root)
+	for bk := 0; bk < holdBuckets; bk++ {
+		m := root.holds(bk)
+		for pid, v := range m {
+			if n >= openHoldLines || visited >= openHoldScan {
+				break
+			}
+			visited++
+			h := decodeHold(pid, v)
+			if h.GrantID != g.ID || h.State != stateHeld {
+				continue
+			}
+			if n == 0 {
+				b.WriteString("| payment | payee | GNOT | deadline (UTC) |\n|---|---|---|---|\n")
+			}
+			n++
+			b.WriteString("| [" + code(h.PaymentID) + "](" + realmLink("hold/"+payKey(g.Root, pid)+"/receipt") + ") | " +
+				who(h.Payee) + " | " + a2a.GNOT(h.Amount) + " | " + stamp(h.Deadline) + " |\n")
 		}
-		if n == 0 {
-			b.WriteString("| payment | payee | GNOT | deadline (UTC) |\n|---|---|---|---|\n")
-		}
-		n++
-		b.WriteString("| [" + code(h.PaymentID) + "](" + realmLink("hold/"+k+"/receipt") + ") | " +
-			who(h.Payee) + " | " + a2a.GNOT(h.Amount) + " | " + stamp(h.Deadline) + " |\n")
-		return n >= openHoldLines || visited >= openHoldScan
-	})
+	}
 	// The counter, not the scan, says what is missing: a scan cut short by
 	// openHoldScan still reports every unlisted open hold.
 	if g.OpenHolds == 0 {

@@ -26,7 +26,7 @@ func chargeSigned(g *Grant) bool {
 // every child's charge list within its parent's, so the leaf check covers
 // ancestors.
 func inCharge(g *Grant, payee string) bool {
-	for _, p := range g.Rules.Charge {
+	for _, p := range g.Rules().Charge {
 		if p == payee {
 			return true
 		}
@@ -39,8 +39,7 @@ func nextChargeID(root *Grant) string {
 	for {
 		root.ChargeSeq++
 		id := "charge-" + strconv.FormatUint(root.ChargeSeq, 10)
-		pk := payKey(root.ID, id)
-		if !holds.Has(pk) && !pre.Has(pk) {
+		if !hasHold(root, id) && !hasPre(root, id) {
 			return id
 		}
 	}

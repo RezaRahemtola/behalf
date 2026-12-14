@@ -4,8 +4,6 @@ import (
 	"chain"
 	"strconv"
 	"strings"
-
-	"gno.land/p/nt/avl/v0"
 )
 
 const (
@@ -31,54 +29,137 @@ type agent struct {
 	delegated, denied             int
 	volume                        int64
 	byReason                      [12]int
-	// Distinct paid payees (captures only). The first maxInlinePeers live in
-	// peerList; beyond that peers is a set of all of them and peerList is unused.
-	peerList []string
-	peers    *avl.Tree
+	peers                         int // distinct paid payees (captures only), members of peerSet
 	// Captures paid to this agent as payee; counted only, never in peers.
 	earned       int
 	earnedVolume int64
 }
 
-const maxInlinePeers = 8
+func (a *agent) peerCount() int { return a.peers }
 
-func (a *agent) addPeer(p string) {
-	if a.peers != nil {
-		a.peers.Set(p, true)
-		return
+// nBuckets and nPeerBuckets spread agents and peers over that many maps: a
+// map is stored as one object, so a write re-encodes its whole bucket, and a
+// call's gas grows linearly with the records in the buckets it touches. Agents
+// are cheap to add (Register is open to anyone), peers only through paid
+// captures, hence fewer peer buckets. Each empty bucket adds ~370 bytes to the
+// deploy deposit. An agent is one packed string, not a struct in an avl tree:
+// storage deposit is charged per encoded byte, and every object or avl node
+// adds hundreds. init creates the buckets, so the deployer pays for them
+// rather than the first agents.
+const (
+	nBuckets     = 40
+	nPeerBuckets = 8
+)
+
+var (
+	agents  [nBuckets]map[string]string   // id -> encode(agent)
+	peerSet [nPeerBuckets]map[string]bool // peerKey(id, resets, payee)
+	nAgents int
+)
+
+func init() {
+	for i := range agents {
+		agents[i] = map[string]string{}
 	}
-	for _, x := range a.peerList {
-		if x == p {
-			return
-		}
+	for i := range peerSet {
+		peerSet[i] = map[string]bool{}
 	}
-	if len(a.peerList) < maxInlinePeers {
-		a.peerList = append(a.peerList, p)
-		return
-	}
-	a.peers = avl.NewTree()
-	for _, x := range a.peerList {
-		a.peers.Set(x, true)
-	}
-	a.peers.Set(p, true)
-	a.peerList = nil
 }
 
-func (a *agent) peerCount() int {
-	if a.peers != nil {
-		return a.peers.Size()
+func hash(s string) uint32 {
+	h := uint32(2166136261)
+	for i := 0; i < len(s); i++ {
+		h = (h ^ uint32(s[i])) * 16777619
 	}
-	return len(a.peerList)
+	return h
 }
 
-var agents avl.Tree // id -> *agent
+func bucket(s string) int { return int(hash(s) % nBuckets) }
 
 func get(id string) *agent {
-	v := agents.Get(id)
-	if v == nil {
+	s, ok := agents[bucket(id)][id]
+	if !ok {
 		return nil
 	}
-	return v.(*agent)
+	return decode(s)
+}
+
+func put(id string, a *agent) {
+	b := bucket(id)
+	if _, ok := agents[b][id]; !ok {
+		nAgents++
+	}
+	agents[b][id] = encode(a)
+}
+
+// peerKey includes the agent's reset count: a reset starts an empty peer
+// set without deleting the old keys.
+func peerKey(id string, resets int, p string) string {
+	return id + " " + strconv.Itoa(resets) + " " + p
+}
+
+// addPeer reports whether p is a new peer of id since its last reset.
+func addPeer(id string, resets int, p string) bool {
+	k := peerKey(id, resets, p)
+	b := int(hash(k) % nPeerBuckets)
+	if peerSet[b][k] {
+		return false
+	}
+	peerSet[b][k] = true
+	return true
+}
+
+// Record layout: the ints below as 8-byte big-endian (byReason has
+// len(reasons) slots), then name, card, repo and services, each after a
+// 2-byte length.
+func encode(a *agent) string {
+	out := ""
+	for _, v := range []int64{
+		int64(a.resets), int64(a.actions), int64(a.captured), int64(a.voided), int64(a.reclaimed),
+		int64(a.approved), int64(a.rejected), int64(a.delegated), int64(a.denied), a.volume,
+		int64(a.peers), int64(a.earned), a.earnedVolume,
+	} {
+		out += be8(v)
+	}
+	for _, v := range a.byReason {
+		out += be8(int64(v))
+	}
+	for _, f := range []string{a.name, a.card, a.repo, a.services} {
+		out += string([]byte{byte(len(f) >> 8), byte(len(f))}) + f
+	}
+	return out
+}
+
+func decode(s string) *agent {
+	a := &agent{
+		resets: int(at8(s, 0)), actions: int(at8(s, 8)), captured: int(at8(s, 16)), voided: int(at8(s, 24)),
+		reclaimed: int(at8(s, 32)), approved: int(at8(s, 40)), rejected: int(at8(s, 48)), delegated: int(at8(s, 56)),
+		denied: int(at8(s, 64)), volume: at8(s, 72), peers: int(at8(s, 80)), earned: int(at8(s, 88)),
+		earnedVolume: at8(s, 96),
+	}
+	i := 104
+	for r := range a.byReason {
+		a.byReason[r] = int(at8(s, i))
+		i += 8
+	}
+	var f [4]string
+	for k := range f {
+		n := int(s[i])<<8 | int(s[i+1])
+		f[k] = s[i+2 : i+2+n]
+		i += 2 + n
+	}
+	a.name, a.card, a.repo, a.services = f[0], f[1], f[2], f[3]
+	return a
+}
+
+func be8(n int64) string {
+	u := uint64(n)
+	return string([]byte{byte(u >> 56), byte(u >> 48), byte(u >> 40), byte(u >> 32), byte(u >> 24), byte(u >> 16), byte(u >> 8), byte(u)})
+}
+
+func at8(s string, i int) int64 {
+	return int64(uint64(s[i])<<56 | uint64(s[i+1])<<48 | uint64(s[i+2])<<40 | uint64(s[i+3])<<32 |
+		uint64(s[i+4])<<24 | uint64(s[i+5])<<16 | uint64(s[i+6])<<8 | uint64(s[i+7]))
 }
 
 // Register creates or updates the caller's entry. Same repoAtSha keeps stats;
@@ -98,12 +179,12 @@ func Register(cur realm, name, cardURI, repoAtSha, services string) string {
 	a := get(id)
 	if a == nil {
 		a = &agent{}
-		agents.Set(id, a)
 	}
 	if a.repo != "" && a.repo != repoAtSha {
 		*a = agent{resets: a.resets + 1}
 	}
 	a.name, a.card, a.repo, a.services = name, cardURI, repoAtSha, services
+	put(id, a)
 	chain.Emit("AgentRegistered", "id", id, "repoAtSha", repoAtSha)
 	return id
 }
@@ -189,7 +270,7 @@ func reasonIndex(r string) int {
 
 // Record is callable only by the behalf realm. counterparty is used only for
 // "captured": distinctCounterparties counts distinct paid payees, so other
-// events never grow the peers tree. "earned" is a capture seen from the payee
+// events never grow peerSet. "earned" is a capture seen from the payee
 // side: it counts toward earned and earnedVolume only, not actions.
 func Record(cur realm, agentID, event, counterparty string, amount int64) {
 	prev := cur.Previous()
@@ -211,14 +292,18 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 		}
 	}
 	a := get(agentID)
+	if event == "granted" {
+		// Only ensures the entry exists, so the grant's creator pays for it.
+		if a == nil {
+			put(agentID, &agent{})
+		}
+		return
+	}
 	if a == nil {
 		a = &agent{}
-		agents.Set(agentID, a)
 	}
+	defer put(agentID, a)
 	switch event {
-	case "granted":
-		// Only ensures the entry exists, so the grant's creator pays for it.
-		return
 	case "earned":
 		a.earned++
 		a.earnedVolume += amount
@@ -229,8 +314,8 @@ func Record(cur realm, agentID, event, counterparty string, amount int64) {
 	case "captured":
 		a.captured++
 		a.volume += amount
-		if counterparty != "" {
-			a.addPeer(counterparty)
+		if counterparty != "" && addPeer(agentID, a.resets, counterparty) {
+			a.peers++
 		}
 	case "voided":
 		a.voided++

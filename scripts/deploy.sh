@@ -71,12 +71,12 @@ fi
 # Package dirs under gno/, in dependency order, with the storage deposit each
 # may lock: the deposit measured on a local node x1.5, rounded up.
 PKGS=(
-	"p/a2a      a2a/v0             4100000"
+	"p/a2a      a2a/v0             4700000"
 	"p/policy   policy/v0          3100000"
-	"r/agents   agents/v0          3900000"
-	"r/behalf   behalf/v0          16300000"
-	"r/agents/echo      agents/echo/v0      4100000"
-	"r/agents/names     agents/names/v0     3600000"
+	"r/agents   agents/v0          8000000"
+	"r/behalf   behalf/v0          20500000"
+	"r/agents/echo      agents/echo/v0      4400000"
+	"r/agents/names     agents/names/v0     3800000"
 	"r/agents/inference agents/inference/v0 4700000"
 )
 STEPS=(pkg:p/a2a pkg:p/policy pkg:r/agents pkg:r/behalf pkg:r/agents/echo pkg:r/agents/names pkg:r/agents/inference

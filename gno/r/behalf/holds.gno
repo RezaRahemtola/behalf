@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/policy/v0"
-	"gno.land/p/nt/avl/v0"
 	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
 )
 
 // Hold reserves part of a root grant's deposit for one payee until it is
-// captured, voided or reclaimed. It is stored under payKey(root, PaymentID)
-// and is that paymentID's replay tombstone until gcSettled deletes it.
+// captured, voided or reclaimed. It is stored in its root grant's hold
+// buckets under PaymentID, its key is payKey(root, PaymentID), and it is that
+// paymentID's replay tombstone until gcSettled deletes it.
 type Hold struct {
 	GrantID   uint64 // leaf grant that authorized it
 	Payee     string
@@ -54,77 +54,39 @@ const (
 	apprScan = 4
 )
 
-var (
-	holds     avl.Tree // payKey -> *Hold
-	holdCount uint64   // holds ever authorized
-)
+var holdCount uint64 // holds ever authorized
 
 // payKey scopes a paymentID to its root grant: paymentIDs are unique per
-// payer, not chain-wide. It is the hold id. paymentIDs contain no '/', so a
-// root's keys are exactly the range [rootLo, rootHi).
+// payer, not chain-wide. It is the hold id; paymentIDs contain no '/'.
 func payKey(root uint64, paymentID string) string {
 	return strconv.FormatUint(root, 10) + "/" + paymentID
 }
 
-func rootLo(root uint64) string { return strconv.FormatUint(root, 10) + "/" }
-func rootHi(root uint64) string { return strconv.FormatUint(root, 10) + "0" } // '0' follows '/'
-
-func getHold(key string) *Hold {
-	v := holds.Get(key)
-	if v == nil {
-		return nil
-	}
-	return v.(*Hold)
-}
-
 // gcSettled deletes up to gcBatch of root's settled holds whose deadline is
-// more than settleGrace past, examining at most gcScan holds from
-// root.GCCursor, and with each its used approval record. Held holds are never
-// deleted: they carry funds and counters.
+// more than settleGrace past, examining at most gcScan holds from the bucket
+// root.GCCursor on, and with each its used approval record. root.GCSeen of
+// that bucket's holds were examined already: once that reaches its size the
+// scan moves to the next bucket. Held holds are never deleted: they carry
+// funds and counters.
 func gcSettled(root *Grant, now int64) {
-	dead, cursor := gcPass(&holds, root.ID, root.GCCursor, gcScan, func(v any) bool {
-		h := v.(*Hold)
-		return h.State != stateHeld && now >= h.Deadline+settleGrace
-	})
-	if root.GCCursor != cursor {
-		root.GCCursor = cursor
-	}
-	for _, k := range dead {
-		holds.Remove(k)
-		pre.Remove(k)
-	}
-}
-
-// gcPass examines at most scan entries of root's range in t and returns up
-// to gcBatch keys whose value is dead, plus the cursor for the next pass. Keys
-// sort by paymentID, not time, so the scan resumes at cursor and wraps around
-// the range; a fixed start could stall behind live entries forever. The
-// returned cursor is "" after a full pass.
-func gcPass(t *avl.Tree, root uint64, cursor string, scan int, dead func(v any) bool) ([]string, string) {
-	lo, hi := rootLo(root), rootHi(root)
-	start := cursor
-	if start < lo || start >= hi {
-		start = lo
-	}
-	var out []string
-	n := 0
-	last := ""
-	visit := func(k string, v any) bool {
-		if dead(v) {
-			out = append(out, k)
+	scan, n := gcScan, 0
+	for i := 0; i < holdBuckets && scan > 0 && n < gcBatch; i++ {
+		m := root.holds(root.GCCursor)
+		size := len(m)
+		dead, seen := scanRotate(m, scan, gcBatch-n, func(_, v string) bool { return holdDead(v, now) })
+		for _, pid := range dead {
+			delete(m, pid)
+			delete(root.Pre, pid)
 		}
-		last = k
-		n++
-		return len(out) >= gcBatch || n >= scan
+		n += len(dead)
+		scan -= seen
+		if root.GCSeen+seen < size {
+			root.GCSeen += seen
+			return
+		}
+		root.GCCursor = (root.GCCursor + 1) % holdBuckets
+		root.GCSeen = 0
 	}
-	stopped := t.Iterate(start, hi, visit)
-	if !stopped && start != lo {
-		stopped = t.Iterate(lo, start, visit)
-	}
-	if stopped {
-		return out, last + "\x00" // smallest key after last
-	}
-	return out, ""
 }
 
 // freeFunds is the part of a root deposit neither paid out nor held.
@@ -311,7 +273,7 @@ func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID str
 	gcApprovals(gcRoot, now)
 	pk := payKey(leaf.Root, paymentID)
 	pa := getPre(pk)
-	if holds.Has(pk) || pa != nil && pa.State == preRejected {
+	if hasHold(gcRoot, paymentID) || pa != nil && pa.State == preRejected {
 		return deny(cur, leaf, payee, amount, paymentID, reasonSettled)
 	}
 	if pa != nil && pa.live() {
@@ -326,14 +288,14 @@ func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID str
 	}
 
 	req := policy.Request{Payee: payee, Amount: amount, Now: now}
-	r := policy.Evaluate(leaf.Rules, leaf.Counters, req, effectivelyRevoked(leaf))
+	r := policy.Evaluate(leaf.Rules(), leaf.Counters(), req, effectivelyRevoked(leaf))
 	if r != policy.ReasonOK && r != policy.ReasonNeedsApproval {
 		return deny(cur, leaf, payee, amount, paymentID, r)
 	}
 	approval := r == policy.ReasonNeedsApproval
 	anc := ancestors(leaf)
 	for _, a := range anc {
-		ra := policy.Evaluate(a.Rules, a.Counters, req, effectivelyRevoked(a))
+		ra := policy.Evaluate(a.Rules(), a.Counters(), req, effectivelyRevoked(a))
 		if ra == policy.ReasonNeedsApproval {
 			approval = true
 		} else if ra != policy.ReasonOK {
@@ -361,11 +323,12 @@ func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID str
 	}
 	if pa != nil && pa.State == preApproved {
 		pa.State = preUsed
+		savePre(pa)
 	}
 
-	leaf.Counters = policy.Apply(leaf.Rules, leaf.Counters, amount, now)
+	leaf.setCounters(policy.Apply(leaf.Rules(), leaf.Counters(), amount, now))
 	for _, a := range anc {
-		a.Counters = policy.Apply(a.Rules, a.Counters, amount, now)
+		a.setCounters(policy.Apply(a.Rules(), a.Counters(), amount, now))
 	}
 	root.Held += amount
 	holdCount++
@@ -373,7 +336,7 @@ func placeHold(cur realm, leaf *Grant, payee string, amount int64, paymentID str
 		GrantID: leaf.ID, Payee: payee, Amount: amount, PaymentID: paymentID,
 		Deadline: deadline, Ref: ref, State: stateHeld, At: now,
 	}
-	holds.Set(pk, h)
+	saveHold(h)
 	leaf.OpenHolds++
 	chain.Emit("HoldAuthorized", holdAttrs(h, leaf)...)
 	appendLog(leaf.ID, "authorized", "", payee, amount, paymentID)
@@ -415,6 +378,7 @@ func payOut(cur realm, h *Hold) {
 		dest = chain.PackageAddress(h.Payee)
 	}
 	h.State = "captured"
+	saveHold(h)
 	leaf.OpenHolds--
 	root.Held -= h.Amount
 	root.Paid += h.Amount
@@ -435,10 +399,11 @@ func payOut(cur realm, h *Hold) {
 func release(cur realm, h *Hold, state, eventType string) {
 	leaf := mustGrant(h.GrantID)
 	h.State = state
+	saveHold(h)
 	leaf.OpenHolds--
-	leaf.Counters = policy.Release(leaf.Counters, h.Amount, h.At, leaf.Rules)
+	leaf.setCounters(policy.Release(leaf.Counters(), h.Amount, h.At, leaf.Rules()))
 	for _, a := range ancestors(leaf) {
-		a.Counters = policy.Release(a.Counters, h.Amount, h.At, a.Rules)
+		a.setCounters(policy.Release(a.Counters(), h.Amount, h.At, a.Rules()))
 	}
 	root := mustGrant(leaf.Root)
 	root.Held -= h.Amount

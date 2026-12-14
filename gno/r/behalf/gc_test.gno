@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/policy/v0"
 	"gno.land/p/nt/uassert/v0"
 )
 
@@ -15,21 +16,26 @@ const (
 	gcRootB = uint64(9000010)
 )
 
-func putSynth(root uint64, pid, state string, deadline int64) string {
-	k := payKey(root, pid)
-	holds.Set(k, &Hold{GrantID: root, Payee: payee.String(), Amount: 1, PaymentID: pid, Deadline: deadline, State: state})
-	return k
+func synthRoot(id uint64) *Grant {
+	g := &Grant{ID: id, Root: id, OpenHolds: 1}
+	g.setRules(policy.Rules{})
+	putGrant(g)
+	return g
 }
 
-func dropSynth(root uint64) {
-	var ks []string
-	holds.Iterate(rootLo(root), rootHi(root), func(k string, _ any) bool {
-		ks = append(ks, k)
-		return false
-	})
-	for _, k := range ks {
-		holds.Remove(k)
+func dropRoot(g *Grant) { delete(grants[g.ID%grantBuckets], g.ID) }
+
+func putSynth(g *Grant, pid, state string, deadline int64) string {
+	saveHold(&Hold{GrantID: g.ID, Payee: payee.String(), Amount: 1, PaymentID: pid, Deadline: deadline, State: state})
+	return pid
+}
+
+func holdsIn(g *Grant) int {
+	n := 0
+	for b := 0; b < holdBuckets; b++ {
+		n += len(g.holds(b))
 	}
+	return n
 }
 
 func two(i int) string {
@@ -39,86 +45,100 @@ func two(i int) string {
 	return strconv.Itoa(i)
 }
 
-func TestGCCursorPassesInGraceHolds(t *testing.T) {
+func TestGCPassesInGraceHolds(t *testing.T) {
 	t0 := now()
 	old := t0 - settleGrace - 1
-	root := &Grant{ID: gcRootA, Root: gcRootA}
+	root := synthRoot(gcRootA)
 	var young, dead []string
 	for i := 0; i < 40; i++ {
-		young = append(young, putSynth(gcRootA, "a-"+two(i), "captured", t0))
+		young = append(young, putSynth(root, "a-"+two(i), "captured", t0))
 	}
-	held := putSynth(gcRootA, "b-held", stateHeld, old)
+	held := putSynth(root, "b-held", stateHeld, old)
 	for i := 0; i < 6; i++ {
-		dead = append(dead, putSynth(gcRootA, "z-"+strconv.Itoa(i), "voided", old))
+		dead = append(dead, putSynth(root, "z-"+strconv.Itoa(i), "voided", old))
 	}
-	// the low end alone (gcScan in-grace holds) would never yield a deletion
-	gcSettled(root, t0)
-	for _, k := range dead {
-		uassert.True(t, holds.Has(k), k)
-	}
-	uassert.Equal(t, payKey(gcRootA, "a-"+two(gcScan-1))+"\x00", root.GCCursor)
-	for i := 0; i < len(young)/gcScan+2; i++ {
+	// in-grace holds examined first move behind the rest: about two passes
+	// over all holds collect every dead one
+	for i := 0; i < 2*(holdsIn(root)/gcScan+1); i++ {
 		gcSettled(root, t0)
 	}
-	for _, k := range dead {
-		uassert.False(t, holds.Has(k), k)
+	for _, pid := range dead {
+		uassert.False(t, hasHold(root, pid), pid)
 	}
-	for _, k := range young {
-		uassert.True(t, holds.Has(k), k)
+	for _, pid := range young {
+		uassert.True(t, hasHold(root, pid), pid)
 	}
-	uassert.True(t, holds.Has(held))
-	// a full pass with nothing left to stop on resets the cursor
-	dropSynth(gcRootA)
-	putSynth(gcRootA, "c-1", "captured", t0)
-	gcSettled(root, t0)
-	uassert.Equal(t, "", root.GCCursor)
-	dropSynth(gcRootA)
+	uassert.True(t, hasHold(root, held))
+	dropRoot(root)
 }
 
 func TestGCAndRenderStayInRoot(t *testing.T) {
 	t0 := now()
 	old := t0 - settleGrace - 1
-	a := &Grant{ID: gcRootA, Root: gcRootA, OpenHolds: 1}
-	b := &Grant{ID: gcRootB, Root: gcRootB, OpenHolds: 1}
-	var bKeys []string
+	a, b := synthRoot(gcRootA), synthRoot(gcRootB)
 	for i := 0; i < 5; i++ {
-		putSynth(gcRootA, "s-"+strconv.Itoa(i), "captured", old)
-		bKeys = append(bKeys, putSynth(gcRootB, "s-"+strconv.Itoa(i), "captured", old))
+		putSynth(a, "s-"+strconv.Itoa(i), "captured", old)
+		putSynth(b, "s-"+strconv.Itoa(i), "captured", old)
 	}
-	putSynth(gcRootA, "open-a", stateHeld, t0+60)
-	putSynth(gcRootB, "open-b", stateHeld, t0+60)
+	putSynth(a, "open-a", stateHeld, t0+60)
+	putSynth(b, "open-b", stateHeld, t0+60)
 	for i := 0; i < 4; i++ {
 		gcSettled(a, t0)
 	}
-	n := 0
-	holds.Iterate(rootLo(gcRootA), rootHi(gcRootA), func(_ string, _ any) bool {
-		n++
-		return false
-	})
-	uassert.Equal(t, 1, n)
-	for _, k := range bKeys {
-		uassert.True(t, holds.Has(k), k)
-	}
+	uassert.Equal(t, 1, holdsIn(a))
+	uassert.Equal(t, 6, holdsIn(b))
 	da, db := renderGrant(a), renderGrant(b)
 	contains(t, da, "open-a")
 	uassert.False(t, strings.Contains(da, "open-b"), da)
 	contains(t, db, "open-b")
 	uassert.False(t, strings.Contains(db, "open-a"), db)
-	dropSynth(gcRootA)
-	dropSynth(gcRootB)
+	dropRoot(a)
+	dropRoot(b)
+}
+
+// pidIn returns the first prefix-<n> paymentID in bucket b.
+func pidIn(prefix string, b, from int) (string, int) {
+	for i := from; ; i++ {
+		pid := prefix + strconv.Itoa(i)
+		if bucketOf(pid) == b {
+			return pid, i
+		}
+	}
 }
 
 func TestRenderOpenHoldsScanCap(t *testing.T) {
 	t0 := now()
-	g := &Grant{ID: gcRootA, Root: gcRootA, OpenHolds: 1}
+	g := synthRoot(gcRootA)
+	// the page visits buckets in order: fill the first, open in the last
+	first, n := "", 0
 	for i := 0; i < openHoldScan; i++ {
-		putSynth(gcRootA, "a-"+strconv.Itoa(1000+i), "captured", t0)
+		var pid string
+		pid, n = pidIn("a-", 0, n+1)
+		if first == "" {
+			first = pid
+		}
+		putSynth(g, pid, "captured", t0)
 	}
-	putSynth(gcRootA, "z-open", stateHeld, t0+60)
+	open, _ := pidIn("z-open-", holdBuckets-1, 0)
+	putSynth(g, open, stateHeld, t0+60)
 	d := renderGrant(g)
-	uassert.False(t, strings.Contains(d, "z-open"), d)
+	uassert.False(t, strings.Contains(d, open), d)
 	contains(t, d, "… 1 more")
-	holds.Remove(payKey(gcRootA, "a-1000"))
-	contains(t, renderGrant(g), "z-open")
-	dropSynth(gcRootA)
+	delete(g.holds(0), first)
+	contains(t, renderGrant(g), open)
+	dropRoot(g)
+}
+
+func TestHoldAndApprovalCodecs(t *testing.T) {
+	h := &Hold{GrantID: 7, Payee: "gno.land/r/x/y", Amount: 5, PaymentID: "p", Deadline: 9, Ref: "", State: stateHeld, At: 3}
+	uassert.Equal(t, encodeHold(h), encodeHold(decodeHold("p", encodeHold(h))))
+	h.Ref = "r-1"
+	d := decodeHold("p", encodeHold(h))
+	uassert.Equal(t, "r-1", d.Ref)
+	uassert.Equal(t, "gno.land/r/x/y", d.Payee)
+	p := &PreApproval{PaymentID: "q", GrantID: 2, Payee: "g1x", Amount: 4, Deadline: 8, At: 1, Closed: 6, Seq: 11, State: preUsed}
+	e := decodePre("q", encodePre(p))
+	uassert.Equal(t, encodePre(p), encodePre(e))
+	uassert.Equal(t, uint64(11), e.Seq)
+	uassert.Equal(t, "g1x", e.Payee)
 }

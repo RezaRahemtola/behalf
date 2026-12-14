@@ -83,7 +83,7 @@ func TestPagination(cur realm, t *testing.T) {
 	for i := 0; i < 45; i++ {
 		Record(cross(cur), "gno.land/r/pg/a"+strconv.Itoa(1000+i), "voided", "", 0)
 	}
-	total := agents.Size()
+	total := nAgents
 	rows := func(s string) int { return strings.Count(s, "\n| ") - 1 }
 	p1, p2, p3 := Render(""), Render("?page=2"), Render("?page=3")
 	uassert.Equal(t, 20, rows(p1))
@@ -151,7 +151,7 @@ func TestRegistrationJSON(cur realm, t *testing.T) {
 	uassert.True(t, strings.Contains(Render(p), "repo@abc"))
 }
 
-func TestPeersSpillToTree(cur realm, t *testing.T) {
+func TestPeersCounted(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
 	id := "gno.land/r/spill/v0"
 	for i := 0; i < 12; i++ {
@@ -159,7 +159,24 @@ func TestPeersSpillToTree(cur realm, t *testing.T) {
 		Record(cross(cur), id, "captured", "g1p0", 1)
 	}
 	uassert.True(t, strings.Contains(Stats(id), `"distinctCounterparties":12`))
-	uassert.True(t, get(id).peers != nil)
+	uassert.Equal(t, 12, get(id).peers)
+}
+
+func TestPeersAfterReset(cur realm, t *testing.T) {
+	p := "gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/repeer/v0"
+	testing.SetRealm(testing.NewCodeRealm(p))
+	Register(cross(cur), "R", "https://c", "s1", "")
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	Record(cross(cur), p, "captured", "g1a", 1)
+	Record(cross(cur), p, "captured", "g1b", 1)
+	testing.SetRealm(testing.NewCodeRealm(p))
+	Register(cross(cur), "R", "https://c", "s2", "")
+	uassert.True(t, strings.Contains(Stats(p), `"distinctCounterparties":0`))
+	testing.SetRealm(testing.NewCodeRealm(BehalfPath))
+	Record(cross(cur), p, "captured", "g1a", 1)
+	Record(cross(cur), p, "captured", "g1a", 1)
+	Record(cross(cur), p, "captured", "g1c", 1)
+	uassert.True(t, strings.Contains(Stats(p), `"distinctCounterparties":2`))
 }
 
 func TestRecordGranted(cur realm, t *testing.T) {
@@ -202,12 +219,15 @@ func TestEarned(cur realm, t *testing.T) {
 	uassert.Equal(t, 12, a.earned)
 	uassert.Equal(t, int64(3000000), a.earnedVolume)
 	uassert.Equal(t, 0, a.actions)
-	uassert.Equal(t, 0, len(a.peerList))
-	uassert.True(t, a.peers == nil)
+	uassert.Equal(t, 0, a.peers)
 	uassert.True(t, strings.HasSuffix(Stats(p), `,"distinctCounterparties":0,"earned":12,"earnedVolume":3000000}`), Stats(p))
 	has(t, Render(p), "| **Earned** (captured, as payee) | 12 | 3 |")
 	has(t, Render(p), "| **Paid** (captured, as payer) | 0 | 0 |")
-	has(t, Render(""), "| [Earner]("+ProfileLink(p)+") | realm | 0 | 3 | 0 | 0 |")
+	all := ""
+	for pg := 1; pg <= nAgents/pageSize+1; pg++ {
+		all += Render("?page=" + strconv.Itoa(pg))
+	}
+	has(t, all, "| [Earner]("+ProfileLink(p)+") | realm | 0 | 3 | 0 | 0 |")
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("mallory")))
 	uassert.AbortsWithMessage(t, cur, "agents: unauthorized", func() { Record(cross(cur), p, "earned", "", 1) })
 	testing.SetRealm(testing.NewCodeRealm(p))
@@ -251,7 +271,11 @@ func TestNavAndEscapedNames(cur realm, t *testing.T) {
 	Record(cross(cur), "gno.land/r/nav/x", "voided", "", 0)
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/nav/x"))
 	Register(cross(cur), "**b**_i_|p", "", "r", "")
-	has(t, Render(""), "| [\\*\\*b\\*\\*\\_i\\_\\|p](")
+	all := ""
+	for p := 1; p <= nAgents/pageSize+1; p++ {
+		all += Render("?page=" + strconv.Itoa(p))
+	}
+	has(t, all, "| [\\*\\*b\\*\\*\\_i\\_\\|p](")
 	has(t, Render(""), "[Behalf overview](/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/behalf/v0)")
 	uassert.False(t, strings.Contains(Render(""), "[Agents]("))
 	prof := Render("gno.land/r/nav/x")

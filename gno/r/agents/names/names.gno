@@ -76,9 +76,8 @@ func SubmitTask(cur realm, taskID, skill, contextID, input string) string {
 	if err != nil {
 		return "bad_request"
 	}
-	id := t.ID
 	emitTask(t, a2a.StateSubmitted)
-	move(t, a2a.StateWorking, "working", now)
+	step(t, a2a.StateWorking, "working", now)
 	var text, failure string
 	switch skill {
 	case "lookup":
@@ -87,8 +86,9 @@ func SubmitTask(cur realm, taskID, skill, contextID, input string) string {
 		text, failure = available(input)
 	}
 	if failure != "" {
-		move(t, a2a.StateFailed, failure, now)
-		return GetTaskStatus(id)
+		step(t, a2a.StateFailed, failure, now)
+		store.Save(t)
+		return t.JSON()
 	}
 	artifact := text
 	note := "done"
@@ -96,14 +96,16 @@ func SubmitTask(cur realm, taskID, skill, contextID, input string) string {
 		artifact = "available"
 		note = "available; register: " + txlink.Realm(nameregPath).NewLink("Register").AddArgs("username", input).URL()
 	}
-	store.SetArtifact(id, hashHex(artifact), "data:text/plain,"+artifact)
-	move(t, a2a.StateCompleted, note, now)
-	return GetTaskStatus(id)
+	t.ArtifactHash, t.ArtifactURI = hashHex(artifact), "data:text/plain,"+artifact
+	step(t, a2a.StateCompleted, note, now)
+	store.Save(t)
+	return t.JSON()
 }
 
-// move is store.Move plus its TaskUpdated event.
-func move(t *a2a.Task, to a2a.State, note string, now int64) error {
-	if err := store.Move(t.ID, to, note, now); err != nil {
+// step applies a transition to t, a task from store.Get, and emits its
+// TaskUpdated event; the caller saves t.
+func step(t *a2a.Task, to a2a.State, note string, now int64) error {
+	if err := t.Move(to, note, now); err != nil {
 		return err
 	}
 	emitTask(t, to)
@@ -159,9 +161,10 @@ func CancelTask(cur realm, taskID string) string {
 	if t.Client != callerID(cur) {
 		return "unauthorized"
 	}
-	if move(t, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
+	if step(t, a2a.StateCanceled, "canceled by client", time.Now().Unix()) != nil {
 		return "bad_state"
 	}
+	store.Save(t)
 	return a2a.StatusJSON(taskID, a2a.StateCanceled)
 }
 

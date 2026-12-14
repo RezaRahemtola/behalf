@@ -114,10 +114,11 @@ func TestSetArtifactTerminal(t *testing.T) {
 func TestSetPayment(t *testing.T) {
 	s := NewStore()
 	s.Submit("a", "c", "p", "s", "", "", "", 0, 10)
-	urequire.NoError(t, s.SetPayment("a", "pay"))
+	urequire.NoError(t, s.SetPayment("a", "pay", "1/pay"))
 	task, _ := s.Get("a")
 	uassert.Equal(t, "pay", task.PaymentID)
-	uassert.Error(t, s.SetPayment("zz", "pay"))
+	uassert.Equal(t, "1/pay", task.Hold)
+	uassert.Error(t, s.SetPayment("zz", "pay", ""))
 }
 
 func TestReturnedTasksAreCopies(t *testing.T) {
@@ -139,4 +140,39 @@ func TestReturnedTasksAreCopies(t *testing.T) {
 	uassert.Equal(t, 1, len(again.History))
 	uassert.Equal(t, "", again.History[0].Note)
 	urequire.NoError(t, s.Move("a", StateWorking, "", 11))
+}
+
+func TestRecordFieldsRoundTrip(t *testing.T) {
+	s := NewStore()
+	s.Submit("a", "c", "prov", "sk", "ctx", "h", "u", 7, 10)
+	s.Submit("b", "c2", "other", "", "", "", "", 0, 11)
+	urequire.NoError(t, s.Move("b", StateWorking, "~1:x:\x00", 12))
+	urequire.NoError(t, s.SetArtifact("b", "", "~"))
+	a, _ := s.Get("a")
+	uassert.Equal(t, "prov", a.Provider)
+	uassert.Equal(t, "sk", a.Skill)
+	uassert.Equal(t, "ctx", a.ContextID)
+	uassert.Equal(t, int64(7), a.Deadline)
+	b, _ := s.Get("b")
+	uassert.Equal(t, "other", b.Provider)
+	uassert.Equal(t, "", b.Skill)
+	uassert.Equal(t, "~1:x:\x00", b.Message)
+	uassert.Equal(t, "~", b.ArtifactURI)
+	uassert.Equal(t, string(StateWorking), string(b.State))
+}
+
+func TestRecentWindow(t *testing.T) {
+	s := NewStore()
+	for i := 0; i < RecentCap+3; i++ {
+		s.Submit("", "c", "p", "s", "", "", "", 0, int64(i))
+	}
+	uassert.Equal(t, RecentCap+3, s.Size())
+	r := s.Recent(100)
+	uassert.Equal(t, RecentCap, len(r))
+	uassert.Equal(t, "t-19", r[0].ID)
+	uassert.Equal(t, "t-4", r[RecentCap-1].ID)
+	l := s.List(0, 2)
+	uassert.Equal(t, "t-4", l[0].ID)
+	_, ok := s.Get("t-1")
+	uassert.True(t, ok)
 }

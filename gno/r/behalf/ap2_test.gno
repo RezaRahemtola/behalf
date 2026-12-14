@@ -204,7 +204,7 @@ func TestAP2LivePresentation(cur realm, t *testing.T) {
 	uassert.Equal(t, "ok", Reclaim(cross(cur), "7001/ap2-3"))
 	uassert.Equal(t, "ok:7001/ap2-4", ap2(cur, ag, gid, shop, 100, "ap2-4", ap2T+7200, "", closed4, sigV4))
 	uassert.Equal(t, "7001/ap2-4", g.AP2Live)
-	uassert.Equal(t, int64(200), g.Counters.Spent) // captured 100 + held 100
+	uassert.Equal(t, int64(200), g.Counters().Spent) // captured 100 + held 100
 }
 
 func TestAP2BadAttestation(cur realm, t *testing.T) {
@@ -344,7 +344,7 @@ func TestAP2SharedCounters(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewCodeRealm(shop))
 	uassert.Equal(t, "ok", Void(cross(cur), "7008/plain-1"))
 	uassert.Equal(t, "ok:7008/ap2-c", ap2(cur, k, gid, shop, 100, "ap2-c", ap2D, "", closed1, sigC))
-	uassert.Equal(t, int64(100), getGrant(root).Counters.Spent)
+	uassert.Equal(t, int64(100), getGrant(root).Counters().Spent)
 }
 
 // Binding a grant closes Authorize and Charge on it and its descendants;

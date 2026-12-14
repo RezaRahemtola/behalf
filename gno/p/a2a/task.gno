@@ -13,6 +13,18 @@ type Task struct {
 	State                                         State
 	InputHash, InputURI                           string
 	ArtifactHash, ArtifactURI, PaymentID, Message string
+	Hold                                          string // Behalf hold key paying for the task; not in JSON
 	Deadline                                      int64
 	History                                       []Event
+}
+
+// Move applies a legal transition to t, recording note as status message and
+// history entry; Store.Save persists it. On error t is unchanged.
+func (t *Task) Move(to State, note string, now int64) error {
+	if err := Transition(t.State, to); err != nil {
+		return err
+	}
+	t.State, t.Message = to, note
+	t.History = append(t.History, Event{State: to, At: now, Note: note})
+	return nil
 }

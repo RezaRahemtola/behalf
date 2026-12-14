@@ -23,7 +23,7 @@ func TestTaskJSONCompleted(t *testing.T) {
 	s.Submit("t-1", "g1c", "g1p", "echo", "ctx1", "hash1", "ipfs://in", 5, 1234567890)
 	urequire.NoError(t, s.SetArtifact("t-1", "ah", "ipfs://out"))
 	urequire.NoError(t, s.Move("t-1", StateCompleted, "done", 1234567891))
-	urequire.NoError(t, s.SetPayment("t-1", "pay-1"))
+	urequire.NoError(t, s.SetPayment("t-1", "pay-1", ""))
 	task, _ := s.Get("t-1")
 	want := `{"id":"t-1","contextId":"ctx1","status":{"state":"TASK_STATE_COMPLETED","timestamp":"2009-02-13T23:31:31Z","message":"done"},"artifacts":[{"artifactId":"t-1-artifact","parts":[{"kind":"text","text":"ipfs://out"}],"metadata":{"hash":"ah"}}],"history":[{"state":"TASK_STATE_SUBMITTED","timestamp":"2009-02-13T23:31:30Z","note":""},{"state":"TASK_STATE_COMPLETED","timestamp":"2009-02-13T23:31:31Z","note":"done"}],"metadata":{"gno":{"client":"g1c","provider":"g1p","skill":"echo","inputHash":"hash1","inputURI":"ipfs://in","paymentId":"pay-1","deadline":5}}}`
 	uassert.Equal(t, want, task.JSON())

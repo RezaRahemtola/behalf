@@ -19,10 +19,9 @@ type LogEntry struct {
 	PaymentID string
 }
 
-// encode packs e into one space-separated string. Grant.Recent stores entries
-// this way because an array of strings is a single object, while each struct
-// element would be its own. No field contains a space: kinds and reasons are
-// codes, payees are addresses or realm paths, paymentIDs are tokens.
+// encode packs e into one space-separated string. No field contains a space:
+// kinds and reasons are codes, payees are addresses or realm paths, paymentIDs
+// are tokens.
 func (e LogEntry) encode() string {
 	return strconv.FormatInt(e.At, 10) + " " + e.Kind + " " + e.Reason + " " + e.Payee + " " +
 		strconv.FormatInt(e.Amount, 10) + " " + e.PaymentID
@@ -40,11 +39,17 @@ func decodeLog(s string) LogEntry {
 
 func appendLog(gid uint64, kind, reason, payee string, amount int64, paymentID string) {
 	g := mustGrant(gid)
-	g.Recent[g.RecentN%recentSize] = LogEntry{
-		At: time.Now().Unix(), Kind: kind, Reason: reason, Payee: payee, Amount: amount, PaymentID: paymentID,
-	}.encode()
+	rec := g.Recent
+	cut := 0
+	for n := 0; cut < len(rec) && n < recentSize-1; n++ {
+		cut += 2 + entryLen(rec, cut)
+	}
+	e := LogEntry{At: time.Now().Unix(), Kind: kind, Reason: reason, Payee: payee, Amount: amount, PaymentID: paymentID}.encode()
+	g.Recent = string([]byte{byte(len(e) >> 8), byte(len(e))}) + e + rec[:cut]
 	g.RecentN++
 }
+
+func entryLen(rec string, i int) int { return int(rec[i])<<8 | int(rec[i+1]) }
 
 // lastLog returns up to n newest entries of grant gid, newest first.
 func lastLog(gid uint64, n int) []LogEntry {
@@ -53,8 +58,10 @@ func lastLog(gid uint64, n int) []LogEntry {
 	if g == nil {
 		return out
 	}
-	for i := uint64(0); i < g.RecentN && i < recentSize && len(out) < n; i++ {
-		out = append(out, decodeLog(g.Recent[(g.RecentN-1-i)%recentSize]))
+	for i := 0; i < len(g.Recent) && len(out) < n; {
+		l := entryLen(g.Recent, i)
+		out = append(out, decodeLog(g.Recent[i+2:i+2+l]))
+		i += 2 + l
 	}
 	return out
 }

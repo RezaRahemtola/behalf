@@ -8,12 +8,12 @@ import (
 
 	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/a2a/v0"
 	"gno.land/p/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/policy/v0"
-	"gno.land/p/nt/avl/v0"
 	"gno.land/r/g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5/agents/v0"
 )
 
 // PreApproval is a human decision on one payment that exceeded approve_above,
-// stored under payKey(root, PaymentID). Approved, it lets exactly one Authorize
+// stored in its root grant's Pre under PaymentID; its key is
+// payKey(root, PaymentID). Approved, it lets exactly one Authorize
 // with the same paymentID, grant, payee and amount skip approve_above before
 // Deadline. It is also the whole state of its A2A task (see approvalTask).
 type PreApproval struct {
@@ -44,7 +44,6 @@ const (
 )
 
 var (
-	pre avl.Tree // payKey -> *PreApproval
 	// pendingCount counts pending pre-approvals realm-wide; like
 	// Grant.PendingKeys it includes requests past their deadline until something
 	// expires them.
@@ -54,14 +53,6 @@ var (
 
 // live reports a pre-approval that still governs its paymentID.
 func (p *PreApproval) live() bool { return p.State == prePending || p.State == preApproved }
-
-func getPre(pk string) *PreApproval {
-	v := pre.Get(pk)
-	if v == nil {
-		return nil
-	}
-	return v.(*PreApproval)
-}
 
 // taskID is "<root>.<paymentID>.<seq>". The root has no '.' and the seq is
 // always last, so parseTask recovers the payKey although paymentIDs may
@@ -169,7 +160,7 @@ func requestApproval(leaf, root *Grant, payee string, amount int64, paymentID st
 		Deadline: deadline, At: now, Seq: approvalSeq, State: prePending,
 	}
 	pk := payKey(root.ID, paymentID)
-	pre.Set(pk, p)
+	savePre(p)
 	leaf.PendingKeys = append(leaf.PendingKeys, pk)
 	pendingCount++
 	id := taskID(root.ID, p)
@@ -203,6 +194,7 @@ func closePre(p *PreApproval, state string, now int64) {
 		pendingCount--
 	}
 	p.State = state
+	savePre(p)
 }
 
 // expirePre ends a live pre-approval at its deadline: a pending one's task is
@@ -220,23 +212,22 @@ func expirePre(p *PreApproval) {
 }
 
 // gcApprovals deletes up to gcBatch of root's approval records whose deadline
-// is more than settleGrace past, examining at most apprScan from
-// root.ApprCursor. A pending one is expired first. Rejected records are
-// paymentID tombstones and used ones go with their hold in gcSettled, so
-// neither is deleted here.
+// is more than settleGrace past, examining at most apprScan of them. A pending
+// one is expired first. Rejected records are paymentID tombstones and used
+// ones go with their hold in gcSettled, so neither is deleted here.
 func gcApprovals(root *Grant, now int64) {
-	dead, cursor := gcPass(&pre, root.ID, root.ApprCursor, apprScan, func(v any) bool {
-		p := v.(*PreApproval)
+	if len(root.Pre) == 0 {
+		return
+	}
+	dead, _ := scanRotate(root.Pre, apprScan, gcBatch, func(pid, v string) bool {
+		p := decodePre(pid, v)
 		return now >= p.Deadline+settleGrace && p.State != preRejected && p.State != preUsed
 	})
-	if root.ApprCursor != cursor {
-		root.ApprCursor = cursor
-	}
-	for _, k := range dead {
-		if p := getPre(k); p != nil && p.State == prePending {
+	for _, pid := range dead {
+		if p := decodePre(pid, root.Pre[pid]); p.State == prePending {
 			expirePre(p)
 		}
-		pre.Remove(k)
+		delete(root.Pre, pid)
 	}
 }
 

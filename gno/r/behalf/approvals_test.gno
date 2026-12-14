@@ -131,7 +131,7 @@ func TestApprovalExpiredRead(cur realm, t *testing.T) {
 	// the tx that expires it leaves the task as it read
 	setNow(p.Deadline + 5)
 	uassert.Equal(t, "expired", approve(cur, owner, task))
-	uassert.Equal(t, preExpired, p.State)
+	uassert.Equal(t, preExpired, getPre(payKey(root, "ap-er")).State)
 	uassert.Equal(t, 0, pendingFor(root))
 	uassert.Equal(t, st, GetTaskStatus(task))
 }
@@ -145,7 +145,7 @@ func TestApprovalCancelAfterDeadline(cur realm, t *testing.T) {
 	st := GetTaskStatus(task)
 	testing.SetRealm(testing.NewUserRealm(ag))
 	uassert.Equal(t, "expired", CancelTask(cross(cur), task))
-	uassert.Equal(t, preExpired, p.State)
+	uassert.Equal(t, preExpired, getPre(payKey(root, "ap-cd")).State)
 	uassert.Equal(t, 0, pendingFor(root))
 	uassert.Equal(t, st, GetTaskStatus(task))
 	uassert.Equal(t, "bad_state", CancelTask(cross(cur), task))
@@ -166,12 +166,11 @@ func TestApprovalApprovedExpires(cur realm, t *testing.T) {
 func pendingFor(gid uint64) int {
 	g := getGrant(gid)
 	n := 0
-	pre.Iterate(rootLo(g.Root), rootHi(g.Root), func(_ string, v any) bool {
-		if p := v.(*PreApproval); p.GrantID == gid && p.State == prePending {
+	for pid, v := range getGrant(g.Root).Pre {
+		if p := decodePre(pid, v); p.GrantID == gid && p.State == prePending {
 			n++
 		}
-		return false
-	})
+	}
 	if n != len(g.PendingKeys) {
 		panic("pending keys " + strconv.Itoa(len(g.PendingKeys)) + " != records " + strconv.Itoa(n))
 	}
@@ -181,12 +180,15 @@ func pendingFor(gid uint64) int {
 // pendingAll counts pending records realm-wide.
 func pendingAll() int {
 	n := 0
-	pre.Iterate("", "", func(_ string, v any) bool {
-		if v.(*PreApproval).State == prePending {
-			n++
+	for _, m := range grants {
+		for _, g := range m {
+			for pid, v := range g.Pre {
+				if decodePre(pid, v).State == prePending {
+					n++
+				}
+			}
 		}
-		return false
-	})
+	}
 	return n
 }
 
@@ -442,7 +444,7 @@ func TestApprovalGC(cur realm, t *testing.T) {
 	setNow(t0 + 3600 + settleGrace - 1)
 	hid(t, auth(cur, ag, root, payee.String(), 10, "gc-x1"))
 	for _, pid := range []string{"gc-c", "gc-a", "gc-r", "gc-u", "gc-p"} {
-		uassert.True(t, pre.Has(payKey(root, pid)), pid)
+		uassert.True(t, getPre(payKey(root, pid)) != nil, pid)
 	}
 	uassert.Equal(t, "TASK_STATE_CANCELED", taskState(tp))
 	uassert.Equal(t, prePending, getPre(payKey(root, "gc-p")).State)
@@ -451,9 +453,9 @@ func TestApprovalGC(cur realm, t *testing.T) {
 	hid(t, auth(cur, ag, root, payee.String(), 10, "gc-x2"))
 	hid(t, auth(cur, ag, root, payee.String(), 10, "gc-x3"))
 	for _, pid := range []string{"gc-c", "gc-a", "gc-u", "gc-p"} {
-		uassert.False(t, pre.Has(payKey(root, pid)), pid)
+		uassert.True(t, getPre(payKey(root, pid)) == nil, pid)
 	}
-	uassert.False(t, holds.Has(payKey(root, "gc-u")))
+	uassert.True(t, getHold(payKey(root, "gc-u")) == nil)
 	for _, id := range []string{tc, ta, tu, tp} {
 		uassert.Equal(t, "{}", GetTaskStatus(id), id)
 	}
@@ -474,7 +476,7 @@ func TestApprovalsBehindTombstones(cur realm, t *testing.T) {
 	// 140 rejected tombstones sort before every "z-" request
 	for i := 0; i < 140; i++ {
 		pid := "a-" + strconv.Itoa(1000+i)
-		pre.Set(payKey(root, pid), &PreApproval{PaymentID: pid, GrantID: root, Payee: payee.String(), Amount: 300, Deadline: t0 + 60, State: preRejected})
+		savePre(&PreApproval{PaymentID: pid, GrantID: root, Payee: payee.String(), Amount: 300, Deadline: t0 + 60, State: preRejected})
 	}
 	var tasks []string
 	for i := 0; i < maxPending; i++ {

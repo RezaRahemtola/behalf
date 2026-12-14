@@ -121,18 +121,33 @@ func navFooter(list bool) string {
 	return s + "[Behalf overview](" + a2a.WebPath(BehalfPath) + ")\n"
 }
 
+// eachAgent visits agents in bucket order, then registration order, until f
+// returns true.
+func eachAgent(f func(id string, a *agent) bool) {
+	for _, m := range agents {
+		for id, v := range m {
+			if f(id, decode(v)) {
+				return
+			}
+		}
+	}
+}
+
 func renderList(page int) string {
 	var b strings.Builder
 	b.WriteString("# Agents\n\nAgents that pay through Behalf grants or get paid by them. Paid and earned count captured holds; refusals are payments Behalf denied.\n\n")
 	b.WriteString("| agent | kind | paid (GNOT) | earned (GNOT) | actions | refused |\n|---|---|---|---|---|---|\n")
-	shown, more := 0, false
-	agents.IterateByOffset((page-1)*pageSize, pageSize+1, func(k string, v any) bool {
+	shown, more, skip := 0, false, (page-1)*pageSize
+	eachAgent(func(k string, a *agent) bool {
+		if skip > 0 {
+			skip--
+			return false
+		}
 		if shown == pageSize {
 			more = true
 			return true
 		}
 		shown++
-		a := v.(*agent)
 		label := a.name
 		if label == "" {
 			label = shortID(k)

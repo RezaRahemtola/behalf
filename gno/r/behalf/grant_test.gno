@@ -68,7 +68,7 @@ func TestOpenExpires(cur realm, t *testing.T) {
 	fund(cur, 1000)
 	id := OpenGrant(cross(cur), agent, "account", rules(""), other, 1234567890+100)
 	g := getGrant(id)
-	uassert.Equal(t, int64(1234567990), g.Rules.Expires)
+	uassert.Equal(t, int64(1234567990), g.Rules().Expires)
 	uassert.Equal(t, other, g.Approver)
 	fund(cur, 1000)
 	uassert.AbortsContains(t, cur, "expires must be in the future", func() {
@@ -173,7 +173,7 @@ func TestDelegateInheritsExpiry(cur realm, t *testing.T) {
 	root := OpenGrant(cross(cur), agent, "account", rules(";sub_max=500"), "", 1234567890+100)
 	testing.SetRealm(testing.NewUserRealm(agent))
 	c := DelegateGrant(cross(cur), root, kid, "account", "budget=10;payees="+payee.String())
-	uassert.Equal(t, int64(1234567990), getGrant(c).Rules.Expires)
+	uassert.Equal(t, int64(1234567990), getGrant(c).Rules().Expires)
 }
 
 func TestDelegateNotAllowed(cur realm, t *testing.T) {
@@ -221,7 +221,7 @@ func TestDelegateToSessionKey(cur realm, t *testing.T) {
 	// the child's session key, signing for the root owner, authorizes
 	testing.SetRealm(testing.NewUserRealm(owner))
 	withSession(sk, func() { hid(t, Authorize(cross(cur), child, payee.String(), 10, "dsk-1", now()+60, "")) })
-	uassert.Equal(t, int64(10), getGrant(child).Counters.Spent)
+	uassert.Equal(t, int64(10), getGrant(child).Counters().Spent)
 	// the key signing directly, or for another account, is refused
 	uassert.Equal(t, "unauthorized", auth(cur, sk, child, payee.String(), 10, "dsk-2"))
 	testing.SetRealm(testing.NewUserRealm(other))
@@ -245,7 +245,7 @@ func TestDelegateRevokedParent(cur realm, t *testing.T) {
 
 func TestDelegateExpiredParent(cur realm, t *testing.T) {
 	root := openAs(cur, owner, "account", rules(";sub_max=500"), 1000)
-	getGrant(root).Rules.Expires = 1234567890
+	setExpires(getGrant(root), 1234567890)
 	testing.SetRealm(testing.NewUserRealm(agent))
 	uassert.AbortsContains(t, cur, "parent expired", func() {
 		DelegateGrant(cross(cur), root, kid, "account", "budget=10;payees="+payee.String())
@@ -315,7 +315,7 @@ func TestWithdraw(cur realm, t *testing.T) {
 	g := getGrant(root)
 	g.Paid = 300
 	g.Held = 200
-	g.Counters.Spent = 900 // budget usage does not lock funds
+	g.Spent = 900 // budget usage does not lock funds
 
 	testing.SetRealm(testing.NewUserRealm(owner))
 	Withdraw(cross(cur), root, 1000)
@@ -400,4 +400,10 @@ func TestGrantCreatesAgentEntry(cur realm, t *testing.T) {
 	delegate(cur, ag, root, child, "budget=100;max=100;payees="+payee.String())
 	contains(t, agents.Stats(child.String()), `"actions":0`)
 	contains(t, agents.Stats(ag.String()), `"actions":1`, `"delegated":1`)
+}
+
+func setExpires(g *Grant, ts int64) {
+	r := g.Rules()
+	r.Expires = ts
+	g.setRules(r)
 }

@@ -175,8 +175,8 @@ func gaslineCmd(ts *testscript.TestScript, neg bool, args []string) {
 }
 
 // storagemax LABEL MAX logs the last tx's storage delta in bytes (negative
-// for a refund) as a "STORAGE" log line and fails if it exceeds MAX or the tx
-// reported none.
+// for a refund) as a "STORAGE" log line and fails if it exceeds MAX. gnokey
+// prints no STORAGE DELTA line for a zero delta.
 func storagemaxCmd(ts *testscript.TestScript, neg bool, args []string) {
 	if len(args) != 2 {
 		ts.Fatalf("usage: storagemax LABEL MAX")
@@ -187,12 +187,11 @@ func storagemaxCmd(ts *testscript.TestScript, neg bool, args []string) {
 	if !gasRe.MatchString(out) {
 		ts.Fatalf("storagemax %s: no GAS USED in stdout", args[0])
 	}
-	m := storageRe.FindStringSubmatch(out)
-	if m == nil {
-		ts.Fatalf("storagemax %s: no STORAGE DELTA in stdout", args[0])
+	delta := int64(0)
+	if m := storageRe.FindStringSubmatch(out); m != nil {
+		delta, err = strconv.ParseInt(m[1], 10, 64)
+		ts.Check(err)
 	}
-	delta, err := strconv.ParseInt(m[1], 10, 64)
-	ts.Check(err)
 	ts.Logf("STORAGE %s delta=%d max=%d", args[0], delta, limit)
 	if delta > limit {
 		ts.Fatalf("storagemax %s: delta %d > %d bytes", args[0], delta, limit)

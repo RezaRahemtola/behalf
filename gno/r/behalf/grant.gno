@@ -15,26 +15,37 @@ import (
 // Grant is an owner's signed spending permission for an agent. Root grants
 // hold the deposit; children draw from their root's vault.
 type Grant struct {
-	ID          uint64
-	Owner       address
-	Agent       address
-	KeyType     string // session | account
-	Approver    address
-	Parent      uint64 // 0 for a root grant
-	Root        uint64 // own ID for a root grant
-	Rules       policy.Rules
-	Counters    policy.Counters
-	Deposit     int64    // root only: deposited minus withdrawn
-	Paid        int64    // root only: captured total
-	Held        int64    // root only: sum of open holds; Paid+Held <= Deposit
-	ChargeSeq   uint64   // root only: last generated charge-<n> payment id
-	GCCursor    string   // root only: holds key where gcSettled resumes; "" is the range start
-	ApprCursor  string   // root only: approval key where gcApprovals resumes
-	OpenHolds   int      // held holds authorized by this grant
-	PendingKeys []string // payKeys of this grant's pending approval requests, oldest first; len <= maxPending
-	Revoked     bool
-	Recent      [recentSize]string // encoded LogEntry ring; slot RecentN%recentSize is next
-	RecentN     uint64             // entries ever appended
+	ID       uint64
+	Owner    address
+	Agent    address
+	KeyType  string // session | account
+	Approver address
+	Parent   uint64 // 0 for a root grant
+	Root     uint64 // own ID for a root grant
+	// policy.Rules and policy.Counters, flattened: each nested struct is one
+	// more stored object, and each field adds to the Grant's. Rules() and
+	// Counters() rebuild them.
+	RulesBin                        string // setRules
+	Spent, PeriodSpent, PeriodStart int64
+	PeriodCount                     int
+	Deposit                         int64  // root only: deposited minus withdrawn
+	Paid                            int64  // root only: captured total
+	Held                            int64  // root only: sum of open holds; Paid+Held <= Deposit
+	ChargeSeq                       uint64 // root only: last generated charge-<n> payment id
+	GCCursor                        int    // root only: hold bucket gcSettled scans next
+	GCSeen                          int    // root only: holds of that bucket gcSettled examined
+	// Hold buckets (holdBuckets), root only, each from its first hold:
+	// paymentID -> encodeHold. Fields, not an array: an array is one more
+	// stored object.
+	H0, H1, H2, H3 map[string]string
+	Pre            map[string]string // root only: paymentID -> encodePre
+	OpenHolds      int               // held holds authorized by this grant
+	PendingKeys    []string          // payKeys of this grant's pending approval requests, oldest first; len <= maxPending
+	Revoked        bool
+	// Newest recentSize encoded LogEntries, newest first, each after its
+	// 2-byte length; one string, as an array is one more stored object.
+	Recent      string
+	RecentN     uint64 // entries ever appended
 	Children    []uint64
 	CreatedAt   int64
 	AP2Mandate  string // sha256 of the open AP2 mandate, lowercase hex; "" if unbound
@@ -46,6 +57,65 @@ const (
 	maxChildren = 16
 	maxDepth    = 4 // root is depth 0; a grant at maxDepth cannot delegate
 )
+
+// Rules decodes RulesBin: the 9 rule ints as 8 bytes each (expires relies on
+// the offsets), then period, payees and charge payees, each string and each
+// list's count after 2 bytes.
+func (g *Grant) Rules() policy.Rules {
+	n := g.RulesBin
+	r := policy.Rules{
+		Budget: at8(n, 0), PeriodBudget: at8(n, 8), Min: at8(n, 16), Max: at8(n, 24), ApproveAbove: at8(n, 32),
+		SubMax: at8(n, 40), Recurrence: int(at8(n, 48)), NotBefore: at8(n, 56), Expires: at8(n, 64),
+	}
+	i := 72
+	u16 := func() int {
+		i += 2
+		return int(n[i-2])<<8 | int(n[i-1])
+	}
+	str := func() string {
+		l := u16()
+		i += l
+		return n[i-l : i]
+	}
+	list := func() []string {
+		c := u16()
+		if c == 0 {
+			return nil
+		}
+		out := make([]string, c)
+		for k := range out {
+			out[k] = str()
+		}
+		return out
+	}
+	r.Period = str()
+	r.Payees = list()
+	r.Charge = list()
+	return r
+}
+
+// expires is Rules().Expires without decoding the rest.
+func (g *Grant) expires() int64 { return at8(g.RulesBin, 64) }
+
+func (g *Grant) setRules(r policy.Rules) {
+	s := be8(r.Budget) + be8(r.PeriodBudget) + be8(r.Min) + be8(r.Max) + be8(r.ApproveAbove) +
+		be8(r.SubMax) + be8(int64(r.Recurrence)) + be8(r.NotBefore) + be8(r.Expires) + be2(len(r.Period)) + r.Period
+	for _, l := range [][]string{r.Payees, r.Charge} {
+		s += be2(len(l))
+		for _, p := range l {
+			s += be2(len(p)) + p
+		}
+	}
+	g.RulesBin = s
+}
+
+func (g *Grant) Counters() policy.Counters {
+	return policy.Counters{Spent: g.Spent, PeriodSpent: g.PeriodSpent, PeriodCount: g.PeriodCount, PeriodStart: g.PeriodStart}
+}
+
+func (g *Grant) setCounters(c policy.Counters) {
+	g.Spent, g.PeriodSpent, g.PeriodCount, g.PeriodStart = c.Spent, c.PeriodSpent, c.PeriodCount, c.PeriodStart
+}
 
 // effectivelyRevoked reports whether g or any ancestor is revoked. Revocation
 // marks only the target grant; descendants inherit it through this walk.
@@ -63,7 +133,8 @@ func effectivelyRevoked(g *Grant) bool {
 }
 
 func expired(g *Grant, now int64) bool {
-	return g.Rules.Expires > 0 && now >= g.Rules.Expires
+	e := g.expires()
+	return e > 0 && now >= e
 }
 
 // OpenGrant creates a root grant funded by the ugnot sent with the call.
@@ -121,8 +192,9 @@ func OpenGrant(cur realm, agent address, keyType, constraints string, approver a
 	id := nextID()
 	g := &Grant{
 		ID: id, Owner: owner, Agent: agent, KeyType: keyType, Approver: approver,
-		Root: id, Rules: rules, Deposit: deposit, CreatedAt: now,
+		Root: id, Deposit: deposit, CreatedAt: now,
 	}
+	g.setRules(rules)
 	putGrant(g)
 	agents.Record(cross(cur), agent.String(), "granted", "", 0)
 	chain.Emit("GrantOpened", "id", strconv.FormatUint(id, 10), "owner", owner.String(), "agent", agent.String())
@@ -170,16 +242,17 @@ func DelegateGrant(cur realm, parentID uint64, child address, keyType, constrain
 		panic("behalf: " + err.Error())
 	}
 	if rules.Expires == 0 {
-		rules.Expires = p.Rules.Expires
+		rules.Expires = p.Rules().Expires
 	}
-	if err := policy.Narrow(p.Rules, rules); err != nil {
+	if err := policy.Narrow(p.Rules(), rules); err != nil {
 		panic("behalf: " + err.Error())
 	}
 	id := nextID()
 	g := &Grant{
 		ID: id, Owner: p.Owner, Agent: child, KeyType: keyType, Approver: p.Approver,
-		Parent: parentID, Root: p.Root, Rules: rules, CreatedAt: now,
+		Parent: parentID, Root: p.Root, CreatedAt: now,
 	}
+	g.setRules(rules)
 	putGrant(g)
 	p.Children = append(p.Children, id)
 	actor := p.Owner.String()
@@ -288,16 +361,16 @@ func GetGrant(id uint64) string {
 		`","approver":"` + g.Approver.String() +
 		`","parent":` + u(g.Parent) +
 		`,"root":` + u(g.Root) +
-		`,"rules":"` + g.Rules.String() +
-		`","spent":` + i(g.Counters.Spent) +
-		`,"periodSpent":` + i(g.Counters.PeriodSpent) +
-		`,"periodCount":` + strconv.Itoa(g.Counters.PeriodCount) +
+		`,"rules":"` + g.Rules().String() +
+		`","spent":` + i(g.Counters().Spent) +
+		`,"periodSpent":` + i(g.Counters().PeriodSpent) +
+		`,"periodCount":` + strconv.Itoa(g.Counters().PeriodCount) +
 		`,"deposit":` + i(g.Deposit) +
 		`,"paid":` + i(g.Paid) +
 		`,"held":` + i(g.Held) +
 		`,"revoked":` + strconv.FormatBool(effectivelyRevoked(g)) +
 		`,"children":[` + strings.Join(kids, ",") + `]` +
-		`,"expires":` + i(g.Rules.Expires) +
+		`,"expires":` + i(g.expires()) +
 		`,"ap2Mandate":"` + g.AP2Mandate +
 		`","ap2Verifier":"` + g.AP2Verifier +
 		`","ap2Live":"` + g.AP2Live + `"}`

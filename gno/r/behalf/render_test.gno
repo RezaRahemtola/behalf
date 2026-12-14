@@ -180,9 +180,15 @@ func TestRenderOpenHoldsCap(cur realm, t *testing.T) {
 	uassert.Equal(t, "ok", capture(cur, payee, gs+"/"+pid(0)))
 	row := func(i int) string { return "hold/" + gs + "/" + pid(i) + "/receipt)" }
 	d := Render("grant/" + gs)
-	contains(t, d, row(1), row(openHoldLines), "… 2 more")
+	contains(t, d, "… 2 more")
 	uassert.False(t, strings.Contains(d, row(0)), d)
-	uassert.False(t, strings.Contains(d, row(openHoldLines+1)), d)
+	listed := 0
+	for i := 1; i < openHoldLines+3; i++ {
+		if strings.Contains(d, row(i)) {
+			listed++
+		}
+	}
+	uassert.Equal(t, openHoldLines, listed)
 	uassert.Equal(t, openHoldLines+2, getGrant(root).OpenHolds)
 	contains(t, Render("hold/"+gs+"/"+pid(0)+"/receipt.json"), `"status":"captured"`)
 }
