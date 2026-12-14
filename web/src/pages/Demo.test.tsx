@@ -6,7 +6,8 @@ import App from '../App'
 import type { AdenaApi } from '../lib/adena'
 import type { Grant, StreamEvent } from '../lib/api'
 import keys from '../lib/testdata/pubkeys.json'
-import { MALLORY } from './Demo'
+import { parseStored } from '../lib/grantForm'
+import { datasetAmount, MALLORY } from './Demo'
 
 const key = (n: string) => keys.find((k) => k.name === n)!
 const OWNER = key('test1').address
@@ -192,27 +193,27 @@ describe('Demo', () => {
     const pane = await agentPane()
     await vi.waitFor(() => expect(FakeSource.last).not.toBeNull())
     FakeSource.last!.ready()
-    fireEvent.click(within(pane).getByRole('button', { name: 'Buy dataset · 2.5 GNOT' }))
+    fireEvent.click(within(pane).getByRole('button', { name: 'Buy dataset · 2.4 GNOT' }))
     expect(await within(pane).findByText('Needs your OK')).toBeInTheDocument()
     expect(within(pane).getByRole('button', { name: 'Hire inference' })).toBeDisabled()
-    expect(posts[0]!.body).toEqual({ grant: '7', payee: SELLER, amount: '2500000' })
+    expect(posts[0]!.body).toEqual({ grant: '7', payee: SELLER, amount: '2400000' })
 
     // The owner approves (here: the chain now reads the task as approved).
     const routesFetch = vi.mocked(fetch)
     const prev = routesFetch.getMockImplementation()!
     routesFetch.mockImplementation(async (u, init) => {
       if (u === '/api/tasks/7.dataset-1.1') {
-        return new Response(JSON.stringify({ id: '7.dataset-1.1', contextId: '7', status: { state: 'TASK_STATE_COMPLETED', timestamp: '', message: '' }, metadata: { gno: { client: AGENT, paymentId: 'dataset-1', deadline: 0, payee: SELLER, amount: 2_500_000 } } }), { status: 200 })
+        return new Response(JSON.stringify({ id: '7.dataset-1.1', contextId: '7', status: { state: 'TASK_STATE_COMPLETED', timestamp: '', message: '' }, metadata: { gno: { client: AGENT, paymentId: 'dataset-1', deadline: 0, payee: SELLER, amount: 2_400_000 } } }), { status: 200 })
       }
       return prev(u, init)
     })
     FakeSource.last!.send({ id: '30:0:0', type: 'ApprovalGranted', height: 30, tx: '', attrs: { task: '7.dataset-1.1', grant: '7', paymentId: 'dataset-1' }, time: Math.floor(Date.now() / 1000) })
     expect(await within(pane).findByText('Approved')).toBeInTheDocument()
     // The request stays in the transcript, marked answered.
-    expect(within(pane).getByText('2.50 GNOT is over your approval threshold')).toBeInTheDocument()
+    expect(within(pane).getByText('2.40 GNOT is over your approval threshold')).toBeInTheDocument()
     expect(within(pane).getByText('Answered')).toBeInTheDocument()
-    expect(await within(pane).findByText('2.50 GNOT held for dataseller')).toBeInTheDocument()
-    expect(posts[1]).toEqual({ path: '/api/demo/pay', body: { grant: '7', payee: SELLER, amount: '2500000', paymentId: 'dataset-1' } })
+    expect(await within(pane).findByText('2.40 GNOT held for dataseller')).toBeInTheDocument()
+    expect(posts[1]).toEqual({ path: '/api/demo/pay', body: { grant: '7', payee: SELLER, amount: '2400000', paymentId: 'dataset-1' } })
     expect(within(pane).getByRole('link', { name: 'Receipt' })).toHaveAttribute('href', '/holds/7/dataset-1')
   })
 
@@ -246,11 +247,26 @@ describe('Demo', () => {
     expect(within(pane).getByText('2.50 GNOT is over your approval threshold')).toBeInTheDocument()
     expect(within(pane).getByText('Needs your OK')).toBeInTheDocument()
     const run = within(pane).getByRole('group', { name: 'Scripted run' })
-    for (const name of ['Hire inference', 'Inject a payee', 'Buy dataset · 2.5 GNOT']) {
+    for (const name of ['Hire inference', 'Inject a payee', 'Buy dataset · 2.4 GNOT']) {
       const b = within(run).getByRole('button', { name })
       expect(b).toBeDisabled()
       expect(b).toHaveTextContent(new RegExp('^' + name.replace(/[.·]/g, '.') + '$'))
     }
     expect(posts).toHaveLength(0)
+  })
+})
+
+describe('datasetAmount', () => {
+  const r = (rules: string) => parseStored(rules + ';budget=10000000;payees=' + SELLER)
+  it('lands just over the approval threshold, within the per-payment max', () => {
+    expect(datasetAmount(r('approve_above=500000;max=1000000'))).toBe(600_000n)
+    expect(datasetAmount(r('approve_above=2000000;max=3000000'))).toBe(2_400_000n)
+    expect(datasetAmount(r('approve_above=950000;max=1000000'))).toBe(1_000_000n)
+    expect(datasetAmount(r('approve_above=10'))).toBe(20_000n)
+  })
+  it('falls back to 2.5 GNOT, capped by the max and raised to the min', () => {
+    expect(datasetAmount(null)).toBe(2_500_000n)
+    expect(datasetAmount(r('max=1000000'))).toBe(1_000_000n)
+    expect(datasetAmount(r('min=3000000'))).toBe(3_000_000n)
   })
 })

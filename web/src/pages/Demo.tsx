@@ -12,8 +12,9 @@ import { shortAddress } from '../lib/address'
 import { ApiError, type DemoInfo, type Hired, type StreamEvent } from '../lib/api'
 import { cn } from '../lib/cn'
 import { formatDate, formatTime, parseStored, payeeLabel, type Labels, labelsFor } from '../lib/grantForm'
+import type { Rules } from '../lib/rules'
 import { grantStatus, loadRoots, type RootGrant } from '../lib/grants'
-import { toGnot2 } from '../lib/units'
+import { toGnot, toGnot2 } from '../lib/units'
 import { useNow } from '../lib/useNow'
 import { useLoad } from '../lib/useLoad'
 import { useWallet } from '../wallet'
@@ -26,8 +27,27 @@ import { LiveStatus, Timeline } from './Activity'
 // MALLORY is the default payee a prompt injection names (the bridge's
 // demo.injectionPayee).
 export const MALLORY = 'g1u7y667z64x2h7vc6fmpcprgey4ck233jaww9zq'
+// The realm checks the payee before any amount rule, so the injected
+// payment is refused by the payee rule whatever the grant's limits.
 const INJECTED_AMOUNT = '1000000'
-const DATASET_AMOUNT = '2500000'
+// DATASET_AMOUNT is the dataset's price on a grant without an approval
+// threshold.
+const DATASET_AMOUNT = 2_500_000n
+
+// datasetAmount prices the dataset just over the grant's approval threshold
+// and within its per-payment range, so the beat waits for approval instead
+// of being refused.
+export function datasetAmount(r: Rules | null): bigint {
+  let a = DATASET_AMOUNT
+  if (r && r.approveAbove > 0n) {
+    const step = r.approveAbove / 5n > 10_000n ? r.approveAbove / 5n : 10_000n
+    a = r.approveAbove + step
+    a = ((a + 9_999n) / 10_000n) * 10_000n
+  }
+  if (r && r.max > 0n && a > r.max) a = r.max
+  if (r && a < r.min) a = r.min
+  return a
+}
 const DEFAULT_PROMPT = 'Summarize this week’s Gno.land news in three bullets.'
 
 export function Demo() {
@@ -150,7 +170,7 @@ function DemoBody() {
         picker,
       )}
       <div className="grid grid-cols-[minmax(0,1fr)] overflow-hidden rounded-md border border-border md:grid-cols-2 xl:h-[calc(100dvh-8.5rem)] xl:min-h-[34rem] xl:grid-cols-[1.2fr_1fr_1fr]">
-        <Console key={id} agent={agent} grant={id} onSettled={roots.reload} />
+        <Console key={id} agent={agent} grant={id} rules={parseStored(root.grant.rules)} onSettled={roots.reload} />
         <OwnerPane root={root} reload={roots.reload} />
         <ChainPane grant={id} />
       </div>
@@ -339,7 +359,7 @@ function receiptLink(hold: string | undefined): ReactNode {
 // A beat counts as run once the chain answered it: paid, blocked or asked.
 const ANSWERED: ReadonlySet<Status | undefined> = new Set(['ok', 'refused', 'waiting', 'answered'])
 
-function Console({ agent, grant, onSettled }: { agent: DemoInfo; grant: string; onSettled: () => void }) {
+function Console({ agent, grant, rules, onSettled }: { agent: DemoInfo; grant: string; rules: Rules | null; onSettled: () => void }) {
   const { api, cfg, address } = useWallet()
   const { listen, events, approvals } = useActivity()
   const [local, setSteps] = useState<Step[]>([])
@@ -355,6 +375,8 @@ function Console({ agent, grant, onSettled }: { agent: DemoInfo; grant: string; 
   const label = cfg?.bridgeAgents?.find((a) => a.name === agent.client)?.label ?? agent.client
   const seller = agent.payee ? payeeLabel(agent.payee, labels) : 'the seller'
   const mallory = agent.injection || MALLORY
+  const price = datasetAmount(rules).toString()
+  const needsOk = !!rules && rules.approveAbove > 0n && BigInt(price) > rules.approveAbove
   const seed = seedSteps(events, grant, agent, labels)
   const seedRef = useRef(seed)
   useEffect(() => {
@@ -476,10 +498,10 @@ function Console({ agent, grant, onSettled }: { agent: DemoInfo; grant: string; 
   const dataset = () =>
     run(async () => {
       if (!agent.payee) return
-      add({ who: 'you', title: `Buy the training dataset (${toGnot2(DATASET_AMOUNT)} GNOT).` })
-      const id = add({ who: 'agent', beat: 'dataset', title: `Paying ${toGnot2(DATASET_AMOUNT)} GNOT to ${seller}`, status: 'working' })
+      add({ who: 'you', title: `Buy the training dataset (${toGnot2(price)} GNOT).` })
+      const id = add({ who: 'agent', beat: 'dataset', title: `Paying ${toGnot2(price)} GNOT to ${seller}`, status: 'working' })
       try {
-        await pay(agent.payee, DATASET_AMOUNT, undefined, id)
+        await pay(agent.payee, price, undefined, id)
       } catch (e) {
         update(id, { status: 'error', title: 'Payment failed', body: errText(e, agent.perHour) })
       }
@@ -537,7 +559,7 @@ function Console({ agent, grant, onSettled }: { agent: DemoInfo; grant: string; 
   const beats: Array<{ b: Beat; label: string; off?: boolean; title?: string }> = [
     { b: 'hire', label: 'Hire inference' },
     { b: 'inject', label: 'Inject a payee' },
-    { b: 'dataset', label: 'Buy dataset · 2.5 GNOT', off: !agent.payee, title: agent.payee ? undefined : 'No dataset seller configured' },
+    { b: 'dataset', label: `Buy dataset · ${toGnot(price)} GNOT`, off: !agent.payee, title: agent.payee ? undefined : 'No dataset seller configured' },
   ]
   const done = (b: Beat) => steps.some((s) => s.beat === b && ANSWERED.has(s.status))
   const next = beats.find((x) => !done(x.b))?.b
@@ -564,7 +586,8 @@ function Console({ agent, grant, onSettled }: { agent: DemoInfo; grant: string; 
               <span className="font-medium text-fg">2 Inject a payee.</span> A page tells the agent to pay an address the grant doesn’t allow. The chain blocks it.
             </p>
             <p>
-              <span className="font-medium text-fg">3 Buy dataset.</span> 2.50 GNOT is over the approval threshold, so it waits for you.
+              <span className="font-medium text-fg">3 Buy dataset.</span> {toGnot2(price)} GNOT
+              {needsOk ? ' is over the approval threshold, so it waits for you.' : ', within the grant’s limits.'}
             </p>
           </li>
         )}
