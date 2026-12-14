@@ -9,10 +9,16 @@
 #                     [--only STEP] [--from STEP] [--list]
 #
 # --dry-run simulates every tx and broadcasts none. Steps that need a package
-# live (calls, checks) stop a dry run on a network where it is not live yet.
+# live (calls, checks) are skipped in a dry run where it is not live yet; with
+# no deployer account on the chain, simulations are skipped too (a chain only
+# simulates for an existing account).
+#
+# Mainnet has no gnotif: its build omits NOTIFY_FILES and call:notifications.
 #
 # Env: KEY (deployer), KB (keybase home), PASSFILE (the key's password file),
-# GNOKEY, RPC and CHAIN (local only), OPERATOR (inference operator to hand the
+# GNOKEY, RPC and CHAIN (local only), NOTIFY (local only: 0 deploys the
+# mainnet file set, default 1), REPO_SHA (commit the agents' repoAtSha pins
+# instead of the one in the sources), OPERATOR (inference operator to hand the
 # role to; unset keeps the deployer), LIVE_TIMEOUT (seconds to wait for a
 # parked package to be enabled, default 7200).
 set -euo pipefail
@@ -26,6 +32,9 @@ LIVE_TIMEOUT=${LIVE_TIMEOUT:-7200}
 # The namespace the sources are written against (gnodev's test1).
 SRC_NS=g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
 GNOTIF=gno.land/r/nym-gfanton001/gnotif/v1
+# The only files importing gnotif; Makefile test-mainnet tests without them.
+NOTIFY_FILES=(r/behalf/notify.gno)
+REPO=github.com/RezaRahemtola/behalf
 
 NETWORK= YES=0 DRY=0 ONLY= FROM= LIST=0
 while [ $# -gt 0 ]; do
@@ -36,22 +45,28 @@ while [ $# -gt 0 ]; do
 	--only) ONLY=$2 && shift ;;
 	--from) FROM=$2 && shift ;;
 	--list) LIST=1 ;;
-	*) sed -n '2,20p' "$0" >&2 && exit 2 ;;
+	*) sed -n '2,23p' "$0" >&2 && exit 2 ;;
 	esac
 	shift
 done
 
 case "$NETWORK" in
 onyx) RPC=https://rpc.onyx.testnets.gno.land:443 CHAIN=onyx-1 WEB=https://onyx.testnets.gno.land
-	GPAS=https://gpas.onyx.testnets.gno.land ;;
-mainnet) RPC=https://rpc.gno.land:443 CHAIN=gnoland-1 WEB=https://gno.land GPAS= ;;
+	GPAS=https://gpas.onyx.testnets.gno.land NOTIFY=1 ;;
+mainnet) RPC=https://rpc.gno.land:443 CHAIN=gnoland-1 WEB=https://gno.land GPAS=https://gpas.gno.land NOTIFY=0 ;;
 local)
 	RPC=${RPC:-127.0.0.1:36657} CHAIN=${CHAIN:-onyx-1-dryrun} WEB=${WEB:-http://127.0.0.1:38888} GPAS=
+	NOTIFY=${NOTIFY:-1}
 	case "$RPC" in 127.0.0.1:* | localhost:*) ;; *) echo "local: refusing non-local RPC $RPC" >&2 && exit 1 ;; esac
 	# A local chain must not share a real chain's id: the signatures would be valid there.
 	case "$CHAIN" in onyx-1 | gnoland-1) echo "local: refusing chain id $CHAIN" >&2 && exit 1 ;; esac ;;
 *) echo "--network onyx|mainnet|local is required" >&2 && exit 2 ;;
 esac
+case "$NOTIFY" in 0 | 1) ;; *) echo "NOTIFY must be 0 or 1" >&2 && exit 2 ;; esac
+if [ -n "${REPO_SHA-}" ]; then
+	[[ $REPO_SHA =~ ^[0-9a-f]{40}$ ]] || { echo "REPO_SHA must be a full 40-hex sha" >&2 && exit 2; }
+	git -C "$ROOT" cat-file -e "$REPO_SHA^{commit}" 2>/dev/null || { echo "REPO_SHA $REPO_SHA is not a local commit" >&2 && exit 2; }
+fi
 
 # Package dirs under gno/, in dependency order, with the storage deposit each
 # may lock: the deposit measured on a local node x1.5, rounded up.
@@ -66,9 +81,10 @@ PKGS=(
 )
 STEPS=(pkg:p/a2a pkg:p/policy pkg:r/agents pkg:r/behalf pkg:r/agents/echo pkg:r/agents/names pkg:r/agents/inference
 	check:registered call:notifications call:operator check:render)
+[ "$NOTIFY" = 1 ] || STEPS=("${STEPS[@]/call:notifications/}")
 
 if [ "$LIST" = 1 ]; then
-	printf '%s\n' "${STEPS[@]}"
+	for s in "${STEPS[@]}"; do [ -z "$s" ] || echo "$s"; done
 	exit 0
 fi
 [ -x "$GNOKEY" ] || { echo "no gnokey at $GNOKEY: make tools" >&2 && exit 1; }
@@ -123,7 +139,12 @@ query() { # PATH [DATA]
 }
 pkg_status() { query vm/qpkgmeta_json "$1" | sed -nE 's/.*"status": *"([a-z]+)".*/\1/p'; }
 seq_of() { query "auth/accounts/$NS" | tr -d ' \n' | sed -nE 's/.*"sequence":"([0-9]+)".*/\1/p'; }
-balance() { query "bank/balances/$NS" | sed -nE 's/.*"([0-9]+)ugnot".*/\1/p'; }
+balance() {
+	local b
+	b=$(query "bank/balances/$NS") || return 1
+	b=$(echo "$b" | sed -nE 's/.*"([0-9]+)ugnot".*/\1/p')
+	echo "${b:-0}"
+}
 policy() { query params/vm:p:code_submission_policy | tr -d '"'; }
 # gasprice -> "GAS PRICE" (PRICE ugnot per GAS gas)
 gas_price() {
@@ -142,6 +163,12 @@ tx() {
 	shift 2
 	local depflag=()
 	[ "$maxdep" = 0 ] || depflag=(-max-deposit "${maxdep}ugnot")
+	if [ "$HAS_ACCOUNT" = 0 ]; then
+		printf '  %-34s not simulated: %s has no account on %s' "$label" "$NS" "$CHAIN"
+		[ "$maxdep" = 0 ] || printf ' (max-deposit %sugnot)' "$maxdep"
+		echo
+		return 0
+	fi
 	local sim_ok=0 i
 	for i in 1 2 3 4; do
 		if gk "$@" "${depflag[@]+"${depflag[@]}"}" -gas-fee 500000ugnot -gas-wanted 500000000 -simulate only; then
@@ -211,10 +238,18 @@ stage() {
 	local f
 	for f in "$src"/*.gno "$src"/gnomod.toml; do
 		case "$f" in *_test.gno | *_filetest.gno) continue ;; esac
-		sed "s#$SRC_NS#$NS#g" "$f" >"$dst/${f##*/}"
+		[ "$NOTIFY" = 1 ] || ! omitted "$1/${f##*/}" || continue
+		sed -e "s#$SRC_NS#$NS#g" ${REPO_SHA:+-e "s#$REPO@[0-9a-f]\{40\}#$REPO@$REPO_SHA#g"} "$f" >"$dst/${f##*/}"
 	done
 	grep -rq "$SRC_NS" "$dst" && die "stage $1: namespace left unrewritten"
+	[ "$NOTIFY" = 1 ] || ! grep -rq gnotif "$dst"/*.gno || die "stage $1: gnotif left in the build"
 	echo "$dst"
+}
+
+omitted() {
+	local f
+	for f in "${NOTIFY_FILES[@]}"; do [ "$f" = "$1" ] && return 0; done
+	return 1
 }
 
 wait_live() { # PKGPATH
@@ -243,6 +278,8 @@ step_pkg() { # DIR
 	*) die "$p: unexpected status $s" ;;
 	esac
 	dir=$(stage "$1")
+	echo "  files: $(cd "$dir" && echo *.gno)"
+	{ grep -rhoE "$REPO@[0-9a-f]{40}" "$dir" || true; } | sort -u | sed 's/^/  repoAtSha: /'
 	# A package whose import is not live stays parked, and gpao may refuse
 	# that content for good: every import must be live before submitting.
 	local imp
@@ -259,15 +296,19 @@ step_pkg() { # DIR
 	[ "$(pkg_status "$p")" = live ] || die "$p is not live after deploy"
 }
 
+# Fails, or in a dry run returns 1, when a package is not live.
 need_live() {
 	local p
 	for p in "$@"; do
-		[ "$(pkg_status "$p")" = live ] || die "$p is not live: deploy it first"
+		[ "$(pkg_status "$p")" = live ] && continue
+		[ "$DRY" = 1 ] || die "$p is not live: deploy it first"
+		echo "  dry run: skipped, $p is not live"
+		return 1
 	done
 }
 
 step_registered() {
-	need_live "$AGENTS" "${AGENT_REALMS[@]}"
+	need_live "$AGENTS" "${AGENT_REALMS[@]}" || return 0
 	local r out
 	for r in "${AGENT_REALMS[@]}"; do
 		out=$(query vm/qeval "$AGENTS.IsRegistered(\"$r\")")
@@ -277,7 +318,7 @@ step_registered() {
 }
 
 step_notifications() {
-	need_live "$BEHALF" "$GNOTIF"
+	need_live "$BEHALF" "$GNOTIF" || return 0
 	# Idempotent: a repeat keeps the handle and the trigger ids.
 	tx "behalf.EnableNotifications" 2600000 call -pkgpath "$BEHALF" -func EnableNotifications
 	[ "$DRY" = 1 ] || grep -m1 '^(' "$OUT" | sed 's/^/  returned /'
@@ -285,7 +326,7 @@ step_notifications() {
 
 step_operator() {
 	[ -n "${OPERATOR:-}" ] || { echo "  OPERATOR unset: the deployer stays inference operator" && return 0; }
-	need_live "$INFER"
+	need_live "$INFER" || return 0
 	tx "inference.SetOperator $OPERATOR" 0 call -pkgpath "$INFER" -func SetOperator -args "$OPERATOR"
 	[ "$DRY" = 1 ] || grep -m1 '^(' "$OUT" | grep -q '"ok"' || { cat "$OUT" >&2 && die "SetOperator refused"; }
 }
@@ -295,7 +336,7 @@ step_render() {
 	for e in "${PKGS[@]}"; do
 		read -r d _ <<<"$e"
 		p=$(path_of "$d")
-		[ "$(pkg_status "$p")" = live ] || die "$p is not live"
+		need_live "$p" || return 0
 		case "$d" in p/*) echo "  $p live" && continue ;; esac
 		out=$(query vm/qrender "$p:" | head -c 4000)
 		[ -n "$out" ] || die "$p: empty Render"
@@ -308,16 +349,26 @@ step_render() {
 
 log "network $NETWORK ($CHAIN at $RPC)"
 echo "  deployer $KEY $NS, balance $(balance || echo '?')ugnot, policy $(policy || echo '?')"
+HAS_ACCOUNT=1
+if [ "$(query "auth/accounts/$NS" | tr -d ' \n')" = null ]; then
+	[ "$DRY" = 1 ] || die "$NS has no account on $CHAIN: fund it first"
+	HAS_ACCOUNT=0
+	echo "  $NS has no account on $CHAIN: txs are not simulated"
+fi
+[ "$NOTIFY" = 1 ] || echo "  without gnotif: omits ${NOTIFY_FILES[*]} and call:notifications"
 read -r pg pp <<<"$(gas_price)"
 echo "  gas price ${pp}ugnot per ${pg} gas"
 [ "$DRY" = 1 ] && echo "  dry run: nothing is broadcast"
 
-st=$(pkg_status "$GNOTIF" || true)
-[ "$st" = live ] || echo "  WARNING: $GNOTIF is ${st:-unknown} here: r/behalf and r/agents/inference cannot be deployed"
+if [ "$NOTIFY" = 1 ]; then
+	st=$(pkg_status "$GNOTIF" || true)
+	[ "$st" = live ] || echo "  WARNING: $GNOTIF is ${st:-unknown} here: r/behalf and r/agents/inference cannot be deployed"
+fi
 
 started=0
 [ -z "$FROM" ] && started=1
 for s in "${STEPS[@]}"; do
+	[ -n "$s" ] || continue
 	[ "$s" = "$FROM" ] && started=1
 	[ "$started" = 1 ] || continue
 	[ -z "$ONLY" ] || [ "$s" = "$ONLY" ] || continue

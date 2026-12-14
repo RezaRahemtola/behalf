@@ -39,7 +39,7 @@ E2E_ENV = BEHALF_E2E=1 BEHALF_RPC=http://$(DEV_RPC) BEHALF_INDEXER_WS=ws://$(IND
 	BEHALF_GNOTIFD=$(GNOTIFD) BEHALF_FACILITATOR=http://$(FACILITATOR_ADDR) BEHALF_APPROVAL_ORIGIN=$(APPROVAL_ORIGIN)
 
 # gno workspace discovery does not follow directory symlinks; deps are copied.
-.PHONY: deps test itest tools dev indexer bridge bridge-test facilitator e2e-up e2e-down e2e tck gnotifd gnotif-js-check \
+.PHONY: deps test test-mainnet itest tools dev indexer bridge bridge-test facilitator e2e-up e2e-down e2e tck gnotifd gnotif-js-check \
 	demo-adk demo-approval demo-e2e clients-test erc8004-fork-test web web-test adena web-e2e
 deps:
 	@test -d .cache/gno || git clone --depth 1 --branch v1.8.0 https://github.com/gnolang/gno .cache/gno
@@ -68,6 +68,15 @@ deps:
 
 test: deps
 	cd gno && GNOHOME=$(ROOT)/.cache/gnohome $(GNO) test ./p/... ./r/...
+
+# The mainnet build (scripts/deploy.sh NOTIFY_FILES): mainnet has no gnotif.
+MAINNET_OMIT := r/behalf/notify.gno r/behalf/notify_test.gno
+MAINNET_WS := $(ROOT)/.cache/mainnet-ws
+test-mainnet: deps
+	@rm -rf $(MAINNET_WS) && mkdir -p $(MAINNET_WS) && cp -R gno/gnowork.toml gno/deps gno/p gno/r $(MAINNET_WS)/
+	@cd $(MAINNET_WS) && rm $(MAINNET_OMIT) && ! grep -rl gnotif p r
+	cd $(MAINNET_WS) && GNOHOME=$(ROOT)/.cache/gnohome $(GNO) lint ./p/... ./r/... && \
+		GNOHOME=$(ROOT)/.cache/gnohome $(GNO) test ./p/... ./r/...
 
 itest: deps
 	cd tests/integration && GOTOOLCHAIN=auto go test -count=1 ./...
