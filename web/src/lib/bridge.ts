@@ -32,6 +32,17 @@ export function bridgeExpiry(maxTtlSeconds: number | undefined, nowSeconds = Mat
   return nowSeconds + (maxTtlSeconds ?? 86_400) - BRIDGE_TTL_MARGIN
 }
 
+// ownerPicksEnd: owner may bind a for longer than everyone else (the
+// bridge's demo owners), so the wizard lets them pick the grant's end.
+export function ownerPicksEnd(a: BridgeAgent | undefined, owner: string): boolean {
+  return !!a?.ownerMaxTtlSeconds && !!a.owners?.includes(owner)
+}
+
+// bridgeTtlFor is the longest key a takes from owner, in seconds.
+export function bridgeTtlFor(a: BridgeAgent | undefined, owner: string): number | undefined {
+  return ownerPicksEnd(a, owner) ? a!.ownerMaxTtlSeconds : a?.maxTtlSeconds
+}
+
 export function stale(k: BridgeKey, nowMs = Date.now()): boolean {
   return !k.reuse && nowMs - k.preparedAt > KEY_MAX_AGE_MS
 }

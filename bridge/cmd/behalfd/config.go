@@ -16,6 +16,7 @@ import (
 
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/keys"
+	"github.com/gnolang/gno/tm2/pkg/std"
 	x402http "github.com/x402-foundation/x402/go/v2/http"
 
 	"github.com/gnolang/x402/server/authcapture"
@@ -120,6 +121,9 @@ type demoConfig struct {
 	PerHour int    `json:"perHour"` // actions an hour over all grants; default demoagent.DefaultPerHour
 	// Owners are the grant owners the agent acts for; empty acts for none.
 	Owners []string `json:"owners"`
+	// KeyTTL is the longest key Owners may bind the client to; default the
+	// 24h every owner gets.
+	KeyTTL duration `json:"keyTTL"`
 	// InjectionPayee is the payee the prompt-injection beat tries; default
 	// demoagent.DefaultInjection.
 	InjectionPayee string `json:"injectionPayee"`
@@ -752,7 +756,11 @@ func (c *config) sessionManager(ch session.Chain, bind func(string, chain.Signer
 	var agents []session.ManagedAgent
 	for _, cc := range c.Clients {
 		if sc := c.Signers[cc.Signer]; sc.Managed {
-			agents = append(agents, session.ManagedAgent{Name: cc.Name, Label: cc.Label, File: c.path(sc.SessionFile)})
+			a := session.ManagedAgent{Name: cc.Name, Label: cc.Label, File: c.path(sc.SessionFile)}
+			if d := c.Demo; d != nil && d.Enabled && d.Client == cc.Name {
+				a.OwnerMaxTTL, a.Owners = time.Duration(d.KeyTTL), d.Owners
+			}
+			agents = append(agents, a)
 		}
 	}
 	if len(agents) == 0 {
@@ -903,6 +911,8 @@ func (c *config) validateDemo() error {
 		return fmt.Errorf("demo.payee %q: want a g1 address or a gno.land/r/ realm path", d.Payee)
 	case d.InjectionPayee != "" && !validAddress(d.InjectionPayee):
 		return fmt.Errorf("demo.injectionPayee %q: want a g1 address", d.InjectionPayee)
+	case d.KeyTTL < 0 || time.Duration(d.KeyTTL) > time.Duration(std.MaxSessionDuration)*time.Second:
+		return fmt.Errorf("demo.keyTTL %v: want at most the chain's %v", time.Duration(d.KeyTTL), time.Duration(std.MaxSessionDuration)*time.Second)
 	}
 	for _, o := range d.Owners {
 		if !validAddress(o) {

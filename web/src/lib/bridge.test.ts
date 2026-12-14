@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApi, type AppConfig } from './api'
 import { ApiError } from './api'
-import { bridgeError, bridgeExpiry, bridgeKey, commitBridge, KEY_MAX_AGE_MS, stale, type BridgeKey } from './bridge'
+import { bridgeError, bridgeExpiry, bridgeKey, bridgeTtlFor, commitBridge, KEY_MAX_AGE_MS, ownerPicksEnd, stale, type BridgeKey } from './bridge'
 import { parsePubKey } from './pubkey'
 import keys from './testdata/pubkeys.json'
 
@@ -107,6 +107,15 @@ describe('bridge key terms', () => {
     expect(stale(k, KEY_MAX_AGE_MS)).toBe(false)
     expect(stale(k, KEY_MAX_AGE_MS + 1)).toBe(true)
     expect(stale({ ...k, reuse: true }, KEY_MAX_AGE_MS + 1)).toBe(false)
+  })
+
+  it('gives the demo owners the longer key', () => {
+    const a = { name: 'bot', label: '', bound: false, maxTtlSeconds: 86_400, ownerMaxTtlSeconds: 1_209_600, owners: [OWNER] }
+    expect(ownerPicksEnd(a, OWNER)).toBe(true)
+    expect(bridgeTtlFor(a, OWNER)).toBe(1_209_600)
+    expect(ownerPicksEnd(a, 'g1other')).toBe(false)
+    expect(bridgeTtlFor(a, 'g1other')).toBe(86_400)
+    expect(bridgeTtlFor({ ...a, owners: undefined }, OWNER)).toBe(86_400)
   })
 
   it('says a lost key in plain words', () => {

@@ -31,6 +31,7 @@ services:
       DEMO_OWNERS: ${DEMO_OWNERS:-}
       DEMO_PAYEE: ${DEMO_PAYEE:-}
       DEMO_PER_HOUR: ${DEMO_PER_HOUR:-4}
+      DEMO_KEY_TTL: ${DEMO_KEY_TTL:-}
     volumes:
       - behalf-data:/data
     tmpfs:

@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import type { AdenaApi } from '../lib/adena'
+import { dateInput, dayEnd } from '../lib/grantForm'
 import keys from '../lib/testdata/pubkeys.json'
 
 const key = (n: string) => keys.find((k) => k.name === n)!
@@ -98,7 +99,7 @@ async function fillToReview() {
 
 // bridgeWorld serves a free bridge agent whose prepares draw AGENT's key
 // (then, when keys is given, those addresses in turn).
-function bridgeWorld(chain: Chain) {
+function bridgeWorld(chain: Chain, agent: Record<string, unknown> = {}) {
   const posts: Array<{ path: string; body: Record<string, unknown> }> = []
   const any = { type_url: '/tm.PubKeySecp256k1', value: btoa(String.fromCharCode(0x0a, 0x21, ...Uint8Array.from(atob(AGENT.pubkey), (c) => c.charCodeAt(0)))) }
   vi.stubGlobal(
@@ -113,7 +114,7 @@ function bridgeWorld(chain: Chain) {
         }
         if (u === '/api/sessions/commit') return json({ name: 'app-agent', label: 'Behalf demo agent', bound: true, address: AGENT.address, master: OWNER })
       }
-      if (u === '/api/config') return json({ ...config, bridgeAgents: [{ name: 'app-agent', label: 'Behalf demo agent', bound: false, maxTtlSeconds: 86400 }] })
+      if (u === '/api/config') return json({ ...config, bridgeAgents: [{ name: 'app-agent', label: 'Behalf demo agent', bound: false, maxTtlSeconds: 86400, ...agent }] })
       if (u === '/api/grants/7') return json({ id: 7, owner: OWNER, agent: AGENT.address, keyType: 'session', deposit: 12000000, rules: chain.stored })
       if (u === '/api/sessions?account=' + OWNER) return json({ sessions: chain.session ? [{ address: AGENT.address, expired: false }] : [] })
       if (u === '/api/grants?owner=' + OWNER) return json({ grants: chain.listed ? [{ id: '7', root: '7', parent: '0', depth: 0 }] : [] })
@@ -291,6 +292,29 @@ describe('GrantNew', () => {
     })
     expect(posts[1]).toEqual({ path: '/api/sessions/commit', body: { agent: 'app-agent', address: AGENT.address } })
   }, 10000)
+
+  it('lets a demo owner pick the end of a longer bridge key', async () => {
+    const chain = { stored: '', listed: true, session: false }
+    const { posts } = bridgeWorld(chain, { ownerMaxTtlSeconds: 14 * 86400, owners: [OWNER] })
+    adena({}, () => (chain.session = true))
+    render(
+      <MemoryRouter initialEntries={['/grants/new']}>
+        <App />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('radio', { name: /^Hosted agent/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.queryByText(/when the hosted agent’s key expires/)).toBeNull()
+    const end = new Date()
+    end.setDate(end.getDate() + 10)
+    const day = dateInput(end)
+    fireEvent.change(screen.getByLabelText('Ends on'), { target: { value: day } })
+    fireEvent.change(screen.getByLabelText('Spend up to'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: /\+ inference/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    await screen.findByRole('button', { name: 'Sign in Adena' })
+    expect(posts).toEqual([{ path: '/api/sessions/prepare', body: { agent: 'app-agent', master: OWNER, expiresAt: dayEnd(day) } }])
+  })
 
   it('draws a fresh key when the waiting one is over 10 minutes old', async () => {
     const chain = { stored: '', listed: true, session: false }

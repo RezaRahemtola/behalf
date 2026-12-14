@@ -217,8 +217,11 @@ type Request struct {
 	// std.MaxSessionDuration.
 	MaxTTL     time.Duration
 	SpendLimit int64 // ugnot
-	Out        string
-	TxOpts     chain.TxOpts
+	// SpendPer, when set, makes SpendLimit an allowance per SpendPer of
+	// the key's life (rounded up): the chain's limit is a lifetime cap.
+	SpendPer time.Duration
+	Out      string
+	TxOpts   chain.TxOpts
 }
 
 var (
@@ -278,6 +281,10 @@ func Prepare(ctx context.Context, c Chain, master crypto.Address, req Request) (
 	if expires <= now.Unix() || expires > now.Add(maxTTL).Unix() {
 		return nil, fmt.Errorf("%w: expiresAt %d: want after the block time %d and at most %v later", ErrInvalid, expires, now.Unix(), maxTTL)
 	}
+	limit := req.SpendLimit
+	if per := int64(req.SpendPer / time.Second); per > 0 {
+		limit *= (expires - now.Unix() + per - 1) / per
+	}
 	existing, err := c.Sessions(ctx, master)
 	if err != nil {
 		return nil, fmt.Errorf("sessions of %s: %w", master, err)
@@ -305,7 +312,7 @@ func Prepare(ctx context.Context, c Chain, master crypto.Address, req Request) (
 		Name: req.Name, ChainID: req.ChainID, Master: master.String(), Address: key.Key().String(),
 		PubKey: crypto.PubKeyToBech32(pub), ExpiresAt: expires,
 		AllowPaths: []string{"vm/exec:gno.land/r/" + req.Namespace},
-		SpendLimit: std.Coins{std.NewCoin("ugnot", req.SpendLimit)}.String(),
+		SpendLimit: std.Coins{std.NewCoin("ugnot", limit)}.String(),
 		CreatedAt:  now.Unix(), Mnemonic: mnemonic,
 	}
 	if err := writeKeyFile(PendingPath(req.Out, kf.Address), kf); err != nil {

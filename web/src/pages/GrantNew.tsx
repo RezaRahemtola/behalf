@@ -13,6 +13,7 @@ import type { GasKey } from '../lib/api'
 import { cn } from '../lib/cn'
 import {
   checkGrant,
+  dayEnd,
   formatDate,
   labelsFor,
   newGrantForm,
@@ -25,7 +26,7 @@ import {
 } from '../lib/grantForm'
 import { shortAddress } from '../lib/address'
 import { findNewGrant, grantIds } from '../lib/grants'
-import { bridgeError, bridgeKey, commitBridge, stale, type BridgeKey } from '../lib/bridge'
+import { bridgeError, bridgeExpiry, bridgeKey, bridgeTtlFor, commitBridge, ownerPicksEnd, stale, type BridgeKey } from '../lib/bridge'
 import type { BridgeAgent } from '../lib/api'
 import { addSession, openGrant } from '../lib/owner'
 import { DEFAULT_PAYMENTS, sessionLimitGnot, storagePerPayment } from '../lib/sizing'
@@ -78,7 +79,9 @@ function Wizard() {
   const [bridgeBusy, setBridgeBusy] = useState(false)
   const [bridgeErr, setBridgeErr] = useState('')
   const key = form.agentKind === 'bridge' && bridge && bridge.agent === form.bridgeAgent ? bridge : null
-  const bridgeTtl = cfg?.bridgeAgents?.find((a) => a.name === form.bridgeAgent)?.maxTtlSeconds
+  const bridgeAgent = cfg?.bridgeAgents?.find((a) => a.name === form.bridgeAgent)
+  const bridgeTtl = bridgeTtlFor(bridgeAgent, me)
+  const pickEnd = ownerPicksEnd(bridgeAgent, me)
 
   useEffect(() => {
     if (!wallet) return
@@ -96,7 +99,7 @@ function Wizard() {
     setBridgeErr('')
     setStep(0)
   }
-  const checked = useMemo(() => checkGrant(form, me, undefined, key, bridgeTtl), [form, me, key, bridgeTtl])
+  const checked = useMemo(() => checkGrant(form, me, undefined, key, bridgeTtl, pickEnd), [form, me, key, bridgeTtl, pickEnd])
   const labels: Labels = labelsFor(me, cfg)
 
   const set = <K extends keyof GrantForm>(k: K, v: GrantForm[K]) =>
@@ -115,9 +118,9 @@ function Wizard() {
     setBridgeErr('')
     setBridgeBusy(true)
     try {
-      const k = await bridgeKey(api, cfg!, form.bridgeAgent, owner, undefined, bridge)
+      const k = await bridgeKey(api, cfg!, form.bridgeAgent, owner, pickEnd ? (dayEnd(form.expiry) ?? undefined) : undefined, bridge)
       setBridge(k)
-      const errs = STEP_FIELDS[1]!.filter((f) => checkGrant(form, me, undefined, k, bridgeTtl).errors[f])
+      const errs = STEP_FIELDS[1]!.filter((f) => checkGrant(form, me, undefined, k, bridgeTtl, pickEnd).errors[f])
       if (errs.length > 0) {
         showErrors(1, errs)
         return false
@@ -141,7 +144,7 @@ function Wizard() {
       showErrors(step, stepErrors(step))
       return
     }
-    if (step === 1 && form.agentKind === 'bridge' && (!key || stale(key))) {
+    if (step === 1 && form.agentKind === 'bridge' && (!key || stale(key) || (!key.reuse && key.expiresAt !== checked.expires))) {
       if (!(await drawKey())) return
     }
     setStep(step + 1)
@@ -445,7 +448,9 @@ function LimitsStep({
 }) {
   const { cfg } = useWallet()
   const agents = cfg?.agents ?? []
-  const bridgeTtl = cfg?.bridgeAgents?.find((a) => a.name === form.bridgeAgent)?.maxTtlSeconds
+  const bridgeAgent = cfg?.bridgeAgents?.find((a) => a.name === form.bridgeAgent)
+  const bridgeTtl = bridgeTtlFor(bridgeAgent, me)
+  const pickEnd = ownerPicksEnd(bridgeAgent, me)
   const [otherApprover, setOtherApprover] = useState(form.approver !== '')
   const gas = (form.agentKind === 'account' ? ['OpenGrant'] : ['OpenGrant', 'CreateSession']).reduce((s, k) => s + BigInt(cfg?.gas[k as GasKey]?.fee ?? 0), 0n)
 
@@ -562,14 +567,18 @@ function LimitsStep({
         <Section title="End date and sub-grants">
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2">
             <div data-field="expiry">
-              {form.agentKind === 'bridge' ? (
+              {form.agentKind === 'bridge' && !pickEnd ? (
                 <div className="flex flex-col gap-1.5 text-sm">
                   <span className="font-medium">Ends</span>
                   <p className="text-muted">In {Math.round((bridgeTtl ?? 86400) / 3600)} h, when the hosted agent’s key expires.</p>
                   {err('expiry') && <p className="text-13 text-danger">{err('expiry')}</p>}
                 </div>
               ) : (
-                <Field label="Ends on" hint="Grant and key expire at end of day." error={err('expiry')}>
+                <Field
+                  label="Ends on"
+                  hint={pickEnd ? `Grant and the hosted agent’s key expire at end of day, by ${formatDate(bridgeExpiry(bridgeTtl))}.` : 'Grant and key expire at end of day.'}
+                  error={err('expiry')}
+                >
                   {(p) => <TextInput {...p} type="date" value={form.expiry} onChange={(e) => set('expiry', e.target.value)} />}
                 </Field>
               )}

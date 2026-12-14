@@ -62,8 +62,10 @@ one in the Behalf app".
    fresh key, writes it to `sessions/<client>.pending/<address>.json` (0600)
    and answers its address and public key (`any`), `allowPaths`
    (`vm/exec:gno.land/r/<namespace>`), `spendLimit` (10 holds, 2 approval
-   requests and 20 other calls at `gas.fee`, +20 %) and `expiresAt` (at most
-   24 hours: bridge agents are short-lived, so no owner holds one for long).
+   requests and 20 other calls at `gas.fee`, +20 %, per started 24 hours of
+   the key's life) and `expiresAt` (at most 24 hours: bridge agents are
+   short-lived, so no owner holds one for long; the demo's `owners` may bind
+   its client up to `demo.keyTTL`).
    The mnemonic never leaves the file. An optional `replaces: <address>`
    drops a key the same IP drew for the same master that is still unsigned
    (the app's redraw of a stale key), so redraws never fill the per-IP cap.
@@ -108,7 +110,7 @@ and keep `sessions/` on persistent storage with mode 0700.
 ### Demo agent
 
 `"demo": {"enabled": true, "client": "<managed client>", "owners": ["g1…"],
-"payee": "<g1… or realm>", "injectionPayee": "g1…", "perHour": 8}` (off by
+"payee": "<g1… or realm>", "injectionPayee": "g1…", "perHour": 8, "keyTTL": "336h"}` (off by
 default; needs `inference` and `web.app`) lets the app's Demo page drive that
 bridge agent:
 
@@ -144,10 +146,13 @@ such a grant, which is the demo's point; the agent takes `perHour` actions
 an hour over all grants (default 8), one at a time per grant, and each IP
 has its own bucket. Every action spends its session key's fees and storage,
 so behalfd refuses a `perHour` above what a managed session's spend limit
-pays for (10 actions); that limit stays the hard stop over the key's life. Holds placed by `pay`
+pays for (10 actions a day of the key's life); that limit stays the hard
+stop, a lifetime cap on chain. Holds placed by `pay`
 to a payee nobody captures go back to the grant at their deadline
 (`behalfd reclaim`). The hold window is the inference service's
-(`inference.holdWindow`, default 1h).
+(`inference.holdWindow`, default 1h). `keyTTL` (default 24h) lets `owners`
+bind the agent for longer, so a hosted demo outlives a day without a rebind;
+the app then offers them an end date for its grant.
 
 The app's GET `/api` reads have their own per-IP bucket, `web.app.readLimit`
 (default 20/s, burst 60), apart from `web.rateLimit`, which keeps guarding the
@@ -469,7 +474,7 @@ the key files from the environment into a tmpfs (`/run/behalf`), then runs
 | `BEHALF_OPERATOR_MNEMONIC` | **required**: the inference operator's mnemonic (the key `SetOperator` named; a plain account with GNOT for its `MarkPaid`/`Complete`/`Fail`) |
 | `BEHALF_RECEIPT_KEY` | **required**: base64 ed25519 seed, the content of `behalfd receipt-keygen -out receipt.key`. Keep it: receipts are checked against its public key |
 | `BEHALF_TOKEN_APP_AGENT` | the managed app-agent's bearer token (≥ 16 chars); default: a random one per start |
-| `DEMO_ENABLED`, `DEMO_OWNERS`, `DEMO_PAYEE`, `DEMO_PER_HOUR` | demo agent: on by default; owners comma-separated `g1…` (empty acts for nobody); the dataset seller; actions an hour (default 4, at most 10) |
+| `DEMO_ENABLED`, `DEMO_OWNERS`, `DEMO_PAYEE`, `DEMO_PER_HOUR`, `DEMO_KEY_TTL` | demo agent: on by default; owners comma-separated `g1…` (empty acts for nobody); the dataset seller; actions an hour (default 4, at most 10); longest key the owners may bind it to (Go duration, default `24h`) |
 | `BEHALF_LLM_BASE_URL`, `BEHALF_LLM_MODEL`, `BEHALF_LLM_API_KEY` | OpenAI-compatible LLM; unset: `fake-llm` answers `answer: <prompt>` |
 | `BEHALF_VAPID_PUBLIC_KEY`, `BEHALF_VAPID_PRIVATE_KEY`, `BEHALF_PUSH_SUBJECT` | backup Web Push, the two fields of `behalfd vapid-keygen`'s file; both unset disables it. Subject: `mailto:` or `https:`, default `BEHALF_BASE_URL` |
 | `BEHALF_OFFER_SECRET` | offer HMAC key (≥ 32 bytes); unset, a new one each start (open offers die on restart) |

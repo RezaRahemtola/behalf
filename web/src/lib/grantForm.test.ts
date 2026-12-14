@@ -80,6 +80,21 @@ describe('checkGrant', () => {
   })
 })
 
+describe('checkGrant for a bridge agent', () => {
+  const bridge = { bridgeAgent: 'app-agent', agentKind: 'bridge' as const }
+  it('ends with the bridge’s key unless the owner may pick the end', () => {
+    expect(checkGrant(form({ ...bridge, expiry: '2026-12-20' }), OWNER, NOW, null, 86_400).expires).toBe(NOW + 86_400 - 600)
+    const c = checkGrant(form({ ...bridge, expiry: '2026-12-20' }), OWNER, NOW, null, 14 * 86_400, true)
+    expect(c.errors.expiry).toBeUndefined()
+    expect(c.expires).toBe(dayEnd('2026-12-20'))
+  })
+  it('refuses an end past the owner’s longest key, and keeps a reused key’s end', () => {
+    expect(checkGrant(form({ ...bridge, expiry: '2026-12-30' }), OWNER, NOW, null, 14 * 86_400, true).errors.expiry).toMatch(/at most/)
+    const reused = { agent: 'app-agent', label: '', address: key('agent').address, spendLimit: 1n, expiresAt: NOW + 3600, reuse: true, preparedAt: 0 }
+    expect(checkGrant(form({ ...bridge, expiry: '2026-12-30' }), OWNER, NOW, reused, 14 * 86_400, true).expires).toBe(NOW + 3600)
+  })
+})
+
 describe('summary', () => {
   const c = checkGrant(form(), OWNER, NOW)
   const labels = { me: OWNER, agents: [{ name: 'inference', realm: INFER }] }

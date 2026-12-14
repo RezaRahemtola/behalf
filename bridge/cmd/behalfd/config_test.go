@@ -449,6 +449,7 @@ func TestDemoConfig(t *testing.T) {
 		"overBudget":  cfg(`{"enabled":true,"client":"bot","perHour":11}`, inf, app),
 		"badOwner":    cfg(`{"enabled":true,"client":"bot","owners":["bob"]}`, inf, app),
 		"badInject":   cfg(`{"enabled":true,"client":"bot","injectionPayee":"gno.land/r/x"}`, inf, app),
+		"longKey":     cfg(`{"enabled":true,"client":"bot","keyTTL":"35100h"}`, inf, app),
 	} {
 		if _, err := loadConfig(writeConfig(t, bad)); err == nil {
 			t.Errorf("%s accepted", name)
@@ -461,5 +462,16 @@ func TestDemoConfig(t *testing.T) {
 		if _, err := loadConfig(writeConfig(t, ok)); err != nil {
 			t.Errorf("rejected: %v", err)
 		}
+	}
+	c, err := loadConfig(writeConfig(t, cfg(`{"enabled":true,"client":"bot","owners":["`+ns+`"],"keyTTL":"336h"}`, inf, app)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := c.sessionManager(nil, nil, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ag := mgr.Agents(); len(ag) != 1 || ag[0].OwnerMaxTTLSeconds != 336*3600 || len(ag[0].Owners) != 1 || ag[0].Owners[0] != ns || ag[0].MaxTTLSeconds != 86400 {
+		t.Fatalf("%+v", ag)
 	}
 }

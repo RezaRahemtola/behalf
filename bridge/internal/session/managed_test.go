@@ -437,3 +437,38 @@ func TestManagedPrepareRedrawsUnderCap(t *testing.T) {
 		prev = p.Address
 	}
 }
+
+// A demo owner may bind the agent past MaxTTL; its key's spend limit grows
+// with each MaxTTL it lasts. Anyone else stays within MaxTTL.
+func TestManagedOwnerMaxTTL(t *testing.T) {
+	c := &multiChain{now: time.Unix(1_800_000_000, 0), sessions: map[crypto.Address][]chain.Session{}}
+	owner := master(t).Caller()
+	m, err := NewManager(ManagerConfig{
+		Chain: c, ChainID: "dev", Namespace: "g1ns", SpendLimit: 3_000_000,
+		Agents: []ManagedAgent{{Name: "bridge-agent", File: filepath.Join(t.TempDir(), "bridge-agent.json"),
+			OwnerMaxTTL: 14 * 24 * time.Hour, Owners: []string{owner.String()}}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ag := m.Agents()[0]; ag.MaxTTLSeconds != 86400 || ag.OwnerMaxTTLSeconds != 14*86400 || ag.Owners[0] != owner.String() {
+		t.Fatalf("%+v", ag)
+	}
+	ctx := context.Background()
+	long := c.now.Add(10*24*time.Hour + time.Hour).Unix()
+	other := addrOf(t, "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
+	if _, err := m.Prepare(ctx, "bridge-agent", other, long, 0, "", ""); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("other master past MaxTTL: %v", err)
+	}
+	if _, err := m.Prepare(ctx, "bridge-agent", owner, c.now.Add(15*24*time.Hour).Unix(), 0, "", ""); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("owner past OwnerMaxTTL: %v", err)
+	}
+	p, err := m.Prepare(ctx, "bridge-agent", owner, long, 0, "", "")
+	if err != nil || p.ExpiresAt != long || p.SpendLimit != "33000000ugnot" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if p, err := m.Prepare(ctx, "bridge-agent", other, c.now.Add(24*time.Hour).Unix(), 0, "", ""); err != nil || p.SpendLimit != "3000000ugnot" {
+		t.Fatalf("%+v %v", p, err)
+	}
+}

@@ -28,6 +28,17 @@ type ManagedAgent struct {
 	Name  string // A2A client name
 	Label string
 	File  string // its key file; missing while unbound
+	// OwnerMaxTTL replaces the manager's MaxTTL for keys of Owners.
+	OwnerMaxTTL time.Duration
+	Owners      []string
+}
+
+// maxTTL is the longest key a may take from master.
+func (a ManagedAgent) maxTTL(def time.Duration, master string) time.Duration {
+	if a.OwnerMaxTTL > 0 && slices.Contains(a.Owners, master) {
+		return a.OwnerMaxTTL
+	}
+	return def
 }
 
 // AgentInfo is a managed agent's public state.
@@ -38,8 +49,11 @@ type AgentInfo struct {
 	Address   string `json:"address,omitempty"`
 	Master    string `json:"master,omitempty"`
 	ExpiresAt int64  `json:"expiresAt,omitempty"`
-	// MaxTTLSeconds is the longest session the agent takes.
-	MaxTTLSeconds int64 `json:"maxTtlSeconds"`
+	// MaxTTLSeconds is the longest session the agent takes; masters in
+	// Owners get OwnerMaxTTLSeconds instead.
+	MaxTTLSeconds      int64    `json:"maxTtlSeconds"`
+	OwnerMaxTTLSeconds int64    `json:"ownerMaxTtlSeconds,omitempty"`
+	Owners             []string `json:"owners,omitempty"`
 }
 
 // Prepared is a pending key as the owner signs it; it holds no secret.
@@ -185,6 +199,9 @@ func (m *Manager) info(a ManagedAgent, kf *KeyFile) AgentInfo {
 		label = a.Name
 	}
 	out := AgentInfo{Name: a.Name, Label: label, MaxTTLSeconds: int64(m.cfg.MaxTTL / time.Second)}
+	if a.OwnerMaxTTL > 0 && len(a.Owners) > 0 {
+		out.OwnerMaxTTLSeconds, out.Owners = int64(a.OwnerMaxTTL/time.Second), a.Owners
+	}
 	if kf != nil {
 		out.Bound, out.Address, out.Master, out.ExpiresAt = true, kf.Address, kf.Master, kf.ExpiresAt
 	}
@@ -274,7 +291,8 @@ func (m *Manager) Prepare(ctx context.Context, agent string, master crypto.Addre
 	}
 	kf, err := Prepare(ctx, m.cfg.Chain, master, Request{
 		Name: agent, ChainID: m.cfg.ChainID, Namespace: m.cfg.Namespace,
-		TTL: ttl, ExpiresAt: expiresAt, MaxTTL: m.cfg.MaxTTL, SpendLimit: m.cfg.SpendLimit, Out: a.File,
+		TTL: ttl, ExpiresAt: expiresAt, MaxTTL: a.maxTTL(m.cfg.MaxTTL, master.String()),
+		SpendLimit: m.cfg.SpendLimit, SpendPer: m.cfg.MaxTTL, Out: a.File,
 	})
 	if err != nil {
 		return nil, err

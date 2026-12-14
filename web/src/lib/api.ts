@@ -130,6 +130,8 @@ export interface BridgeAgent {
   master?: string
   expiresAt?: number
   maxTtlSeconds?: number // longest key it takes
+  ownerMaxTtlSeconds?: number // longest key it takes from owners
+  owners?: string[]
 }
 
 // PreparedSession is a key the bridge drew for a bridge agent, waiting for

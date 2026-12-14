@@ -94,13 +94,15 @@ const POLICY_FIELD: Record<string, Field> = {
 const AMOUNT_ERR = 'Enter a GNOT amount, up to 6 decimals.'
 
 // bridge is the key of the chosen bridge agent, once the bridge drew it.
-// bridgeTtl is the chosen bridge agent's longest key, in seconds.
+// bridgeTtl is the chosen bridge agent's longest key for owner, in
+// seconds. pickEnd: owner picks the end of a fresh bridge key (f.expiry).
 export function checkGrant(
   f: GrantForm,
   owner: string,
   nowSeconds = Math.floor(Date.now() / 1000),
   bridge?: BridgeKey | null,
   bridgeTtl?: number,
+  pickEnd = false,
 ): CheckedGrant {
   const errors: Partial<Record<Field, string>> = {}
   const out: CheckedGrant = {
@@ -176,12 +178,16 @@ export function checkGrant(
 
   if (f.payees.length === 0) errors.payees = 'Add at least one payee.'
 
-  // A bridge agent's grant ends with its key, which the bridge keeps short.
-  const exp = f.agentKind === 'bridge' ? (bridge?.expiresAt ?? bridgeExpiry(bridgeTtl, nowSeconds)) : dayEnd(f.expiry)
+  // A bridge agent's grant ends with its key, which the bridge keeps short
+  // unless the owner may pick its end. A reused key keeps its own end.
+  const picked = f.agentKind === 'bridge' && pickEnd && !bridge?.reuse
+  const exp = f.agentKind === 'bridge' && !picked ? (bridge?.expiresAt ?? bridgeExpiry(bridgeTtl, nowSeconds)) : dayEnd(f.expiry)
   if (exp === null) errors.expiry = 'Pick an end date.'
   else if (exp <= nowSeconds) errors.expiry = 'The end date must be in the future.'
   else if (f.agentKind === 'session' && exp > nowSeconds + MAX_SESSION_SECONDS) {
     errors.expiry = 'Session keys last 90 days max. Pick an earlier date.'
+  } else if (picked && exp > bridgeExpiry(bridgeTtl, nowSeconds)) {
+    errors.expiry = `The hosted agent’s key lasts until ${formatDate(bridgeExpiry(bridgeTtl, nowSeconds))} at most. Pick an earlier date.`
   } else out.expires = exp
 
   if (rf.budget !== '' && !errors.budget) {

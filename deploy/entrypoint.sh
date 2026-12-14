@@ -76,7 +76,7 @@ jq -n \
 	--arg llmBase "$llmBase" --arg llmModel "$llmModel" --arg apiKeyFile "$apiKeyFile" \
 	--argjson maxTokens "${BEHALF_LLM_MAX_TOKENS:-256}" \
 	--argjson demo "${DEMO_ENABLED:-true}" --argjson owners "$owners" --arg payee "${DEMO_PAYEE:-}" \
-	--argjson perHour "${DEMO_PER_HOUR:-4}" \
+	--argjson perHour "${DEMO_PER_HOUR:-4}" --arg keyTTL "${DEMO_KEY_TTL:-}" \
 	--argjson rpcRate "${BEHALF_RPC_RATE:-5}" --arg feedPoll "${BEHALF_FEED_POLL_INTERVAL:-5s}" \
 	'{
 	listen: $listen, baseURL: $base, rpc: $rpc, chainId: $chain, indexerWS: $indexer,
@@ -106,7 +106,8 @@ jq -n \
 		trustForwardedFor: $trustXFF
 	} + (if $push == null then {} else {push: $push} end)),
 	demo: ({enabled: $demo, client: "app-agent", owners: $owners, perHour: $perHour}
-		+ (if $payee == "" then {} else {payee: $payee} end)),
+		+ (if $payee == "" then {} else {payee: $payee} end)
+		+ (if $keyTTL == "" then {} else {keyTTL: $keyTTL} end)),
 	inference: ({
 		operator: "operator", facilitator: $facilitator, receiptKeyFile: "\($run)/receipt.key",
 		llm: ({baseURL: $llmBase, model: $llmModel, maxTokens: $maxTokens}
