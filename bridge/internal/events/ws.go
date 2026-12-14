@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,13 +20,11 @@ const (
 
 var errStall = errors.New("indexer stream stalled")
 
-// txQuery selects successful txs holding a GnoEvent of pkg with one of types.
-// The selection keeps every event (by __typename) so positions match the
-// node's event indexes.
-func txQuery(pkg string, types []string) string {
-	return `subscription { getTransactions(where:{success:{eq:true}, response:{events:{GnoEvent:{` + eventFilter(pkg, types) + `}}}}) ` +
-		`{ hash index block_height response { events { __typename ... on GnoEvent { type pkg_path attrs { key value } } } } } }`
-}
+// txQuery selects every successful tx. The selection keeps every event (by
+// __typename) so positions match the node's event indexes.
+const txQuery = `subscription { getTransactions(where:{success:{eq:true}}) ` + txFields + ` }`
+
+const txFields = `{ hash index block_height response { events { __typename ... on GnoEvent { type pkg_path attrs { key value } } } } }`
 
 // eventFilter is the GnoEvent where-clause for pkg and types.
 func eventFilter(pkg string, types []string) string {
@@ -93,18 +92,19 @@ type item struct {
 	events []Event
 }
 
-// stream follows the indexer until the WebSocket fails. It backfills by
-// polling up to the first block the indexer reports, so nothing between s.next
-// and the live stream is lost; on failure it rewinds s.next to just before the
-// last block heartbeat.
-func (s *sub) stream(ctx context.Context) error {
+// stream follows the indexer until the WebSocket fails; live reports whether
+// it got past the backfill. The backfill reads the indexer's GraphQL up to
+// the first block the stream reports, so nothing between h.next and the live
+// stream is lost; on failure h.next rewinds to just before the last block
+// heartbeat.
+func (h *hub) stream(ctx context.Context) (live bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	d := websocket.Dialer{Subprotocols: []string{"graphql-transport-ws"}, HandshakeTimeout: 10 * time.Second}
-	conn, _, err := d.DialContext(ctx, s.cfg.IndexerWS, nil)
+	conn, _, err := d.DialContext(ctx, h.cfg.IndexerWS, nil)
 	if err != nil {
-		return fmt.Errorf("dial: %w", err)
+		return false, fmt.Errorf("dial: %w", err)
 	}
 	go func() {
 		<-ctx.Done()
@@ -112,14 +112,14 @@ func (s *sub) stream(ctx context.Context) error {
 	}()
 
 	if err := handshake(conn); err != nil {
-		return err
+		return false, err
 	}
 	// The tx subscription goes first so it is live no later than the block
 	// heartbeat that bounds the backfill.
-	for _, sb := range []struct{ id, q string }{{idTx, txQuery(s.match.pkg, typeList(s.match))}, {idBlock, blockQuery}} {
+	for _, sb := range []struct{ id, q string }{{idTx, txQuery}, {idBlock, blockQuery}} {
 		p, _ := json.Marshal(map[string]string{"query": sb.q})
 		if err := conn.WriteJSON(wsMsg{ID: sb.id, Type: "subscribe", Payload: p}); err != nil {
-			return fmt.Errorf("subscribe: %w", err)
+			return false, fmt.Errorf("subscribe: %w", err)
 		}
 	}
 
@@ -133,7 +133,7 @@ func (s *sub) stream(ctx context.Context) error {
 		lastTx  int64 // highest tx item height, or the first streamed height
 		pending []Event
 	)
-	stall := time.NewTimer(s.cfg.StallTimeout)
+	stall := time.NewTimer(h.cfg.StallTimeout)
 	defer stall.Stop()
 	// rewind sets where polling resumes: never past the last tx the stream
 	// delivered (later txs of its block may be lost) nor closer than
@@ -142,20 +142,20 @@ func (s *sub) stream(ctx context.Context) error {
 		if !started {
 			return
 		}
-		if to := min(last-resumeMargin, lastTx); to > s.next {
-			s.next = to
+		if to := min(last-resumeMargin, lastTx); to > h.next {
+			h.next = to
 		}
 	}
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return started, ctx.Err()
 		case err := <-errc:
 			rewind()
-			return err
+			return started, err
 		case <-stall.C:
 			rewind()
-			return errStall
+			return started, errStall
 		case it := <-items:
 			if !it.block {
 				if !started {
@@ -164,33 +164,30 @@ func (s *sub) stream(ctx context.Context) error {
 				}
 				lastTx = max(lastTx, it.height)
 				for _, e := range it.events {
-					if s.match.ok(e.PkgPath, e.Type) && !s.emit(ctx, e) {
-						return ctx.Err()
-					}
+					h.emit(e)
 				}
 				continue
 			}
-			stall.Reset(s.cfg.StallTimeout)
+			stall.Reset(h.cfg.StallTimeout)
 			if !started {
-				if err := s.scanTo(ctx, it.height); err != nil {
-					return fmt.Errorf("backfill: %w", err)
+				if err := h.fillIndexed(ctx, it.height); err != nil {
+					return false, fmt.Errorf("backfill: %w", err)
 				}
 				started = true
-				lastTx = s.next
+				lastTx = h.next
 				for _, e := range pending {
 					lastTx = max(lastTx, e.Height)
 				}
-				s.log.Info("indexer stream live", "height", it.height)
+				h.log.Info("indexer stream live", "height", it.height)
 				for _, e := range pending {
-					if s.match.ok(e.PkgPath, e.Type) && !s.emit(ctx, e) {
-						return ctx.Err()
-					}
+					h.emit(e)
 				}
 				pending = nil
 			}
 			if it.height > last {
 				last = it.height
-				s.prune(min(last-keepBlocks, lastTx))
+				h.sawIndexed(last)
+				h.prune(min(last-keepBlocks, lastTx))
 			}
 		}
 	}
@@ -201,6 +198,7 @@ func typeList(m matcher) []string {
 	for t := range m.types {
 		ts = append(ts, t)
 	}
+	slices.Sort(ts)
 	return ts
 }
 

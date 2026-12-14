@@ -77,11 +77,13 @@ jq -n \
 	--argjson maxTokens "${BEHALF_LLM_MAX_TOKENS:-256}" \
 	--argjson demo "${DEMO_ENABLED:-true}" --argjson owners "$owners" --arg payee "${DEMO_PAYEE:-}" \
 	--argjson perHour "${DEMO_PER_HOUR:-4}" \
+	--argjson rpcRate "${BEHALF_RPC_RATE:-5}" --arg feedPoll "${BEHALF_FEED_POLL_INTERVAL:-5s}" \
 	'{
 	listen: $listen, baseURL: $base, rpc: $rpc, chainId: $chain, indexerWS: $indexer,
 	namespace: $ns, escrow: "gno.land/r/{ns}/behalf/v0", default: "names",
 	gas: {fee: "100000ugnot", wanted: 50000000},
 	pollInterval: "2s", rateLimit: {perSecond: 5, burst: 20}, maxOpenTasks: 32,
+	rpcRateLimit: {perSecond: $rpcRate}, feed: {pollInterval: $feedPoll},
 	cache: {taskTTL: "1h", maxTasks: 10000}, approvalsLookback: 50000,
 	signers: {
 		operator: {mnemonicFile: "\($run)/operator.mnemonic"},

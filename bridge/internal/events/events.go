@@ -1,14 +1,16 @@
-// Package events streams a realm's gno events from the tx-indexer's
-// getTransactions subscription, falling back to polling node blocks over RPC
-// while the indexer WebSocket is down.
+// Package events streams gno events from the tx-indexer's getTransactions
+// subscription, falling back to polling (the indexer's GraphQL, else node
+// blocks over RPC) while the indexer WebSocket is down. A Feed runs one
+// upstream for all its subscriptions, whatever their realm.
 package events
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -29,16 +31,22 @@ func (e Event) Key() string { return e.TxHash + "#" + strconv.Itoa(e.Index) }
 // Config configures a Feed.
 type Config struct {
 	// IndexerWS is the indexer GraphQL endpoint, e.g.
-	// "ws://127.0.0.1:8546/graphql/query". Empty means poll only.
+	// "ws://127.0.0.1:8546/graphql/query"; its http(s) form serves queries.
+	// Empty means poll node blocks only.
 	IndexerWS string
-	// Blocks reads node blocks for backfill and the poll fallback.
+	// Blocks reads node blocks: the poll fallback while the indexer is
+	// unreachable, and History without an indexer.
 	Blocks BlockSource
 	// FromHeight is the first height delivered; 0 starts after the current
 	// head. Resuming at a stored height may repeat events of that block.
 	FromHeight int64
-	// PollInterval paces the poll fallback (default 1s).
+	// PollInterval paces the poll fallback (default 5s).
 	PollInterval time.Duration
-	// RetryInterval paces WebSocket reconnects while polling (default 5s).
+	// MaxBackoff caps the delay after failed polls and reconnects (default
+	// 60s).
+	MaxBackoff time.Duration
+	// RetryInterval is the first WebSocket reconnect delay while polling
+	// (default 5s); it doubles up to MaxBackoff while reconnects keep failing.
 	RetryInterval time.Duration
 	// StallTimeout drops a WebSocket that delivers no block for this long
 	// (default 30s).
@@ -46,8 +54,17 @@ type Config struct {
 	Logger       *slog.Logger
 }
 
-// Feed opens event subscriptions.
-type Feed struct{ cfg Config }
+// Feed opens event subscriptions, all served by one upstream that runs while
+// any subscription is open.
+type Feed struct {
+	cfg Config
+	hc  *http.Client // indexer queries
+
+	mu  sync.Mutex
+	hub *hub
+
+	head, indexed cached
+}
 
 // New returns a Feed; cfg.Blocks is required.
 func New(cfg Config) (*Feed, error) {
@@ -55,8 +72,12 @@ func New(cfg Config) (*Feed, error) {
 		return nil, errors.New("events: Blocks is required")
 	}
 	if cfg.PollInterval <= 0 {
-		cfg.PollInterval = time.Second
+		cfg.PollInterval = 5 * time.Second
 	}
+	if cfg.MaxBackoff <= 0 {
+		cfg.MaxBackoff = time.Minute
+	}
+	cfg.MaxBackoff = max(cfg.MaxBackoff, cfg.PollInterval)
 	if cfg.RetryInterval <= 0 {
 		cfg.RetryInterval = 5 * time.Second
 	}
@@ -66,7 +87,7 @@ func New(cfg Config) (*Feed, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Feed{cfg: cfg}, nil
+	return &Feed{cfg: cfg, hc: &http.Client{Timeout: time.Minute}}, nil
 }
 
 // Subscribe streams events emitted by pkgPath whose type is in types (all
@@ -75,24 +96,56 @@ func (f *Feed) Subscribe(ctx context.Context, pkgPath string, types []string) (<
 	if pkgPath == "" {
 		return nil, errors.New("events: empty pkgPath")
 	}
-	next := f.cfg.FromHeight
-	if next <= 0 {
-		head, err := f.cfg.Blocks.Head(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("events: head: %w", err)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hub == nil {
+		start := f.cfg.FromHeight
+		if start <= 0 {
+			head, err := f.startHead(ctx)
+			if err != nil {
+				return nil, err
+			}
+			start = head + 1
 		}
-		next = head + 1
+		hctx, cancel := context.WithCancel(context.Background())
+		f.hub = newHub(f, start, cancel)
+		go f.hub.run(hctx)
 	}
-	s := &sub{
-		cfg:   f.cfg,
-		log:   f.cfg.Logger.With("pkg", pkgPath),
-		match: newMatcher(pkgPath, types),
-		out:   make(chan Event, 64),
-		seen:  map[string]int64{},
-		next:  next,
-	}
-	go s.run(ctx)
+	s := f.hub.add(newMatcher(pkgPath, types))
+	go f.pump(ctx, f.hub, s)
 	return s.out, nil
+}
+
+// pump hands s's queue to its channel until ctx ends, then drops s, stopping
+// the hub with its last subscription.
+func (f *Feed) pump(ctx context.Context, h *hub, s *sub) {
+	defer func() {
+		f.mu.Lock()
+		if h.remove(s) == 0 && f.hub == h {
+			f.hub = nil
+			h.cancel()
+		}
+		f.mu.Unlock()
+		close(s.out)
+	}()
+	for {
+		s.mu.Lock()
+		q := s.q
+		s.q = nil
+		s.mu.Unlock()
+		for _, e := range q {
+			select {
+			case s.out <- e:
+			case <-ctx.Done():
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.wake:
+		}
+	}
 }
 
 type matcher struct {
@@ -111,121 +164,29 @@ func newMatcher(pkg string, types []string) matcher {
 	return m
 }
 
+// ok reports whether an event matches; the zero matcher matches all.
 func (m matcher) ok(pkg, typ string) bool {
-	return pkg == m.pkg && (m.types == nil || m.types[typ])
+	return (m.pkg == "" || pkg == m.pkg) && (m.types == nil || m.types[typ])
 }
 
-const (
-	// resumeMargin is how many blocks before the last WebSocket block
-	// heartbeat a poll resumes from at the latest: the tx and block
-	// subscriptions run independently, so the tx stream may trail the
-	// heartbeat. Rescanned events are deduped, so a wide margin is cheap.
-	resumeMargin = 20
-	// keepBlocks bounds how far behind the heartbeat emitted keys are kept
-	// while streaming (never past the last streamed tx); it must exceed
-	// resumeMargin.
-	keepBlocks = 100
-)
-
+// sub is one subscription: events from height from on that match.
 type sub struct {
-	cfg   Config
-	log   *slog.Logger
 	match matcher
+	from  int64
 	out   chan Event
 
-	// seen holds emitted keys at heights >= floor; sources re-scan at most
-	// back to floor, so older keys cannot repeat.
-	seen  map[string]int64
-	floor int64
-	// next is the first height not yet fully scanned by polling.
-	next int64
+	mu   sync.Mutex
+	q    []Event
+	wake chan struct{}
 }
 
-func (s *sub) run(ctx context.Context) {
-	defer close(s.out)
-	for ctx.Err() == nil {
-		if s.cfg.IndexerWS != "" {
-			err := s.stream(ctx)
-			if ctx.Err() != nil {
-				return
-			}
-			s.log.Warn("indexer stream down, polling", "err", err, "from", s.next)
-		}
-		s.pollUntil(ctx, time.Now().Add(s.cfg.RetryInterval))
-	}
-}
-
-// pollUntil scans blocks from s.next to the head until deadline (forever
-// without an indexer).
-func (s *sub) pollUntil(ctx context.Context, deadline time.Time) {
-	for {
-		if err := s.pollOnce(ctx); err != nil && ctx.Err() == nil {
-			s.log.Warn("poll", "err", err, "at", s.next)
-		}
-		if s.cfg.IndexerWS != "" && !time.Now().Before(deadline) {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(s.cfg.PollInterval):
-		}
-	}
-}
-
-// pollOnce scans s.next..head.
-func (s *sub) pollOnce(ctx context.Context) error {
-	head, err := s.cfg.Blocks.Head(ctx)
-	if err != nil {
-		return err
-	}
-	return s.scanTo(ctx, head)
-}
-
-func (s *sub) scanTo(ctx context.Context, head int64) error {
-	for ; s.next <= head; s.next++ {
-		evs, err := s.cfg.Blocks.Events(ctx, s.next)
-		if err != nil {
-			return fmt.Errorf("height %d: %w", s.next, err)
-		}
-		for _, e := range evs {
-			if s.match.ok(e.PkgPath, e.Type) {
-				if !s.emit(ctx, e) {
-					return ctx.Err()
-				}
-			}
-		}
-	}
-	s.prune(s.next - 1)
-	return nil
-}
-
-// emit sends e unless already sent; false when ctx ended.
-func (s *sub) emit(ctx context.Context, e Event) bool {
-	if e.Height < s.floor {
-		return true
-	}
-	k := e.Key()
-	if _, dup := s.seen[k]; dup {
-		return true
-	}
+// push queues e without blocking the hub.
+func (s *sub) push(e Event) {
+	s.mu.Lock()
+	s.q = append(s.q, e)
+	s.mu.Unlock()
 	select {
-	case s.out <- e:
-		s.seen[k] = e.Height
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
-func (s *sub) prune(floor int64) {
-	if floor <= s.floor {
-		return
-	}
-	s.floor = floor
-	for k, h := range s.seen {
-		if h < floor {
-			delete(s.seen, k)
-		}
+	case s.wake <- struct{}{}:
+	default:
 	}
 }

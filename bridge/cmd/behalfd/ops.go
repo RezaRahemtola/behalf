@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -28,7 +29,16 @@ func (c *config) chainClient() (*chain.Client, error) {
 	if c.Gas.Fee != "" {
 		opts = append(opts, chain.WithGas(c.Gas.Fee, c.Gas.Wanted))
 	}
+	opts = append(opts, chain.WithLimiter(chain.NewLimiter(c.RPCRateLimit.PerSecond, c.RPCRateLimit.Burst, time.Duration(c.Feed.MaxBackoff))))
 	return chain.New(c.RPC, c.ChainID, opts...)
+}
+
+// eventFeed is the process's chain event feed.
+func (c *config) eventFeed(cl *chain.Client, log *slog.Logger) (*events.Feed, error) {
+	return events.New(events.Config{
+		IndexerWS: c.IndexerWS, Blocks: events.RPCBlocks{RPC: cl.RPC()}, Logger: log,
+		PollInterval: time.Duration(c.Feed.PollInterval), MaxBackoff: time.Duration(c.Feed.MaxBackoff),
+	})
 }
 
 // gasFee is the ugnot fee of one tx signed by the bridge's defaults.
@@ -455,7 +465,7 @@ func reclaimCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer c.Close()
-	feed, err := events.New(events.Config{IndexerWS: cfg.IndexerWS, Blocks: events.RPCBlocks{RPC: c.RPC()}})
+	feed, err := cfg.eventFeed(c, nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

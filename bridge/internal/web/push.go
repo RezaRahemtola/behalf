@@ -43,20 +43,33 @@ type pushJob struct {
 
 const queueSize = 256
 
+// pushLoop resubscribes a failed feed with capped backoff until ctx ends.
 func (s *Server) pushLoop(ctx context.Context) error {
-	ch, err := s.feed.Subscribe(ctx, s.cfg.Escrow, []string{"ApprovalRequested"})
-	if err != nil {
-		return err
-	}
 	workers := make([]chan pushJob, s.cfg.Push.Workers)
 	for i := range workers {
 		workers[i] = make(chan pushJob, queueSize)
 		go s.pushWorker(ctx, workers[i])
 	}
-	for ev := range ch {
-		s.dispatch(ev, workers)
+	delay := time.Second
+	for {
+		ch, err := s.feed.Subscribe(ctx, s.cfg.Escrow, []string{"ApprovalRequested"})
+		if err == nil {
+			delay = time.Second
+			for ev := range ch {
+				s.dispatch(ev, workers)
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		s.cfg.Logger.Warn("backup push feed down", "err", err, "retry_in", delay)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, time.Minute)
 	}
-	return ctx.Err()
 }
 
 func (s *Server) dispatch(ev events.Event, workers []chan pushJob) {

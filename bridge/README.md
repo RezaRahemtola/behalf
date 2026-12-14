@@ -34,6 +34,8 @@ fields are errors. `"{ns}"` in `escrow` and agent `realm` is replaced by
 | `default` | agent also served at `/.well-known/agent-card.json` |
 | `gas` | `{"fee": "100000ugnot", "wanted": 50000000}`: fee and gas of every bridge tx |
 | `pollInterval`, `rateLimit`, `maxOpenTasks` | realm task polling (2s); per-client rate limit (5/s, burst 20); open tasks per client and agent (32) |
+| `rpcRateLimit` | `{"perSecond": 5, "burst": 20}`: every node RPC request of the process goes through this token bucket; an HTTP 429 pauses them all for its `Retry-After` (else 2s, doubling up to `feed.maxBackoff`) |
+| `feed` | the one chain event feed all subscriptions share: `pollInterval` (5s) paces polling while the indexer WebSocket is down (indexer GraphQL first, node blocks over RPC only when the indexer cannot be queried); `maxBackoff` (60s) caps the delay after failures and 429s |
 | `cache` | `taskTTL` (1h): terminal tasks forgotten after this long unchanged; `maxTasks` (10000) per agent, least recently updated first (terminal ones first). A forgotten task is re-read from the chain when asked for; it just drops out of ListTasks. Its push configs go with it |
 | `approvalsLookback` | blocks searched at start for approval tasks still pending (50000), so a restart does not lose them |
 | `signers` | named keys: `{"sessionFile": …}` (written by `session create`), `{"mnemonicFile": …}` or `{"keybase": {"home", "name", "passwordFile"}}`; a mnemonic or keybase key with `"master": "g1…"` signs as that account's session; `{"sessionFile": …, "managed": true}` is a bridge agent's key that an owner gives through the web app (see [Bridge agents](#bridge-agents)) |
@@ -482,6 +484,7 @@ the key files from the environment into a tmpfs (`/run/behalf`), then runs
 | `BEHALF_VAPID_PUBLIC_KEY`, `BEHALF_VAPID_PRIVATE_KEY`, `BEHALF_PUSH_SUBJECT` | backup Web Push, the two fields of `behalfd vapid-keygen`'s file; both unset disables it. Subject: `mailto:` or `https:`, default `BEHALF_BASE_URL` |
 | `BEHALF_OFFER_SECRET` | offer HMAC key (≥ 32 bytes); unset, a new one each start (open offers die on restart) |
 | `BEHALF_BASE_URL`, `BEHALF_NAMESPACE`, `BEHALF_RPC` | default `https://behalf.reza.dev`, the onyx deployer `g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4`, the onyx RPC; the facilitator's `-escrow-realm` and `-approval-url` follow them |
+| `BEHALF_RPC_RATE`, `BEHALF_FEED_POLL_INTERVAL` | node RPC requests per second over the whole process (`rpcRateLimit.perSecond`, default 5) and the event feed's poll interval while the indexer stream is down (`feed.pollInterval`, default `5s`) |
 | `BEHALF_TRUST_FORWARDED_FOR` | default `true`: behalfd must sit behind exactly one proxy that appends `X-Forwarded-For` (Traefik). Set `false` with a CDN in front, or per-IP limits see the CDN |
 
 Keys and secrets for the env: `docker run --rm --entrypoint sh <behalfd image> -c
@@ -521,9 +524,13 @@ Dokploy:
   agent's session key.
 - **Startup needs the RPC** (agent cards are read from chain). Config files with
   secrets (session, mnemonic, password files) must be mode 0600.
-- **A web feed failure exits the process.** Run behalfd under a restart policy
+- **A fatal error exits the process.** Run behalfd under a restart policy
   (systemd `Restart=on-failure`, Docker `restart: unless-stopped`).
-- **Indexer or gnotif down.** The approvals event feed resubscribes with
+- **Indexer or gnotif down.** All event subscriptions share one feed: while
+  the indexer WebSocket is down it polls the indexer's GraphQL every
+  `feed.pollInterval`, falling back to node blocks over RPC (batched, within
+  `rpcRateLimit`) only when the indexer cannot be queried; failures and 429s
+  back off up to `feed.maxBackoff`. The approvals event feed resubscribes with
   capped backoff and re-imports the pending window; with `indexerWS` unset it
   polls blocks over RPC (slow for a large `approvalsLookback`; a warning is
   logged at start). Realm agent tasks follow their `TaskUpdated` events, and

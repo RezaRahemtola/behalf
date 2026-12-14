@@ -121,6 +121,10 @@ func TestIndexedHeight(t *testing.T) {
 		t.Fatalf("indexer: %d %v", h, err)
 	}
 	body = `{"errors":[{"message":"x"}]}`
+	if h, err := f.IndexedHeight(context.Background()); err != nil || h != 5 {
+		t.Fatalf("not cached: %d %v", h, err)
+	}
+	f, _ = New(Config{Blocks: c, IndexerWS: "ws" + strings.TrimPrefix(srv.URL, "http") + "/graphql/query"})
 	if _, err := f.IndexedHeight(context.Background()); err == nil {
 		t.Fatal("no height accepted")
 	}

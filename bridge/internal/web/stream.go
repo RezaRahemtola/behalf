@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strconv"
@@ -140,20 +141,28 @@ func (h *hub) run(ctx context.Context) {
 	defer close(h.done)
 	wake := make(chan struct{}, 1)
 	go h.subscribe(ctx, wake)
-	t := time.NewTicker(h.tick)
-	defer t.Stop()
+	delay := h.tick
 	for {
 		if err := h.refresh(ctx); err != nil && ctx.Err() == nil {
-			h.s.cfg.Logger.Warn("activity feed refresh", "err", err)
+			delay = min(max(2*delay, h.tick), maxRefreshBackoff)
+			delay += rand.N(delay/5 + 1)
+			h.s.cfg.Logger.Warn("activity feed refresh", "err", err, "retry_in", delay.Round(time.Millisecond))
+		} else {
+			delay = h.tick
 		}
+		t := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			return
 		case <-t.C:
 		case <-wake:
+			t.Stop()
 		}
 	}
 }
+
+const maxRefreshBackoff = time.Minute
 
 // subscribe turns live escrow events into refresh wake-ups; the log itself
 // is only ever filled from History, in chain order.

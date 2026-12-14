@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,6 +78,8 @@ type Client struct {
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
+
+	lim *Limiter
 }
 
 // Option configures a Client.
@@ -87,15 +90,56 @@ func WithGas(fee string, wanted int64) Option {
 	return func(c *Client) { c.def.GasFee, c.def.GasWanted = fee, wanted }
 }
 
+// WithLimiter paces the client's node requests through l; without it New
+// uses NewLimiter(DefaultRPCRate, DefaultRPCBurst, 0).
+func WithLimiter(l *Limiter) Option { return func(c *Client) { c.lim = l } }
+
+// Default node request rate of a Client.
+const (
+	DefaultRPCRate  = 5
+	DefaultRPCBurst = 20
+)
+
 // New connects to the node RPC at remote (e.g. "http://127.0.0.1:26657").
+// Every request over http(s) goes through the client's Limiter.
 func New(remote, chainID string, opts ...Option) (*Client, error) {
-	rpc, err := rpcclient.NewHTTPClient(remote)
-	if err != nil {
-		return nil, fmt.Errorf("rpc client: %w", err)
+	c := newClient(nil, chainID, opts...)
+	if c.lim == nil {
+		c.lim = NewLimiter(DefaultRPCRate, DefaultRPCBurst, 0)
 	}
-	c := newClient(rpc, chainID, opts...)
-	c.http = rpc
+	var rpc *rpcclient.RPCClient
+	if u, ok := httpURL(remote); ok {
+		rpc = rpcclient.NewRPCClient(&limitedCaller{url: u, lim: c.lim, hc: &http.Client{
+			Transport: &http.Transport{DisableCompression: true, Proxy: http.ProxyFromEnvironment, MaxIdleConnsPerHost: 16},
+		}})
+	} else {
+		var err error
+		if rpc, err = rpcclient.NewHTTPClient(remote); err != nil {
+			return nil, fmt.Errorf("rpc client: %w", err)
+		}
+	}
+	c.rpc, c.http = rpc, rpc
 	return c, nil
+}
+
+// httpURL is remote as an http(s) URL; tcp:// and scheme-less host:port mean
+// http. Unix sockets are not.
+func httpURL(remote string) (string, bool) {
+	scheme, rest, found := strings.Cut(remote, "://")
+	if !found {
+		scheme, rest = "tcp", remote
+	}
+	host, _, _ := strings.Cut(rest, "/")
+	if host == "" {
+		return "", false
+	}
+	switch scheme {
+	case "http", "https":
+		return remote, true
+	case "tcp":
+		return "http://" + rest, true
+	}
+	return "", false
 }
 
 func newClient(rpc rpcclient.Client, chainID string, opts ...Option) *Client {

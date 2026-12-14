@@ -107,7 +107,7 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 	if cfg.IndexerWS == "" && (cfg.ApprovalsLookback == 0 || cfg.ApprovalsLookback > 10000) {
 		log.Warn("indexerWS is empty: the approvals backlog is scanned block by block over RPC; set indexerWS or lower approvalsLookback", "approvalsLookback", max(cfg.ApprovalsLookback, 50000))
 	}
-	feed, err := events.New(events.Config{IndexerWS: cfg.IndexerWS, Blocks: events.RPCBlocks{RPC: c.RPC()}, Logger: log})
+	feed, err := cfg.eventFeed(c, log)
 	if err != nil {
 		return err
 	}
@@ -184,7 +184,7 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 				log.Warn("demo agent enabled: anyone reaching the app can have it spend from the listed owners' grants naming its key, within their rules", "client", d.Client, "owners", d.Owners)
 			}
 		}
-		if pages, err = web.New(c, feed, *wc); err != nil {
+		if pages, err = web.New(feedHeight{c, feed}, feed, *wc); err != nil {
 			return err
 		}
 		pages.Register(root)
@@ -361,3 +361,12 @@ func localURL(u string) bool {
 	ip, err := netip.ParseAddr(h)
 	return err == nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
 }
+
+// feedHeight is the chain client with Height served by the shared feed,
+// which already follows the chain.
+type feedHeight struct {
+	*chain.Client
+	feed *events.Feed
+}
+
+func (f feedHeight) Height(ctx context.Context) (int64, error) { return f.feed.Head(ctx) }

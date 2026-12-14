@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +23,7 @@ type fakeChain struct {
 	mu     sync.Mutex
 	blocks [][]Event // blocks[h-1]
 	subs   []chan int64
+	reads  int // Events calls
 }
 
 func (c *fakeChain) Head(context.Context) (int64, error) {
@@ -32,6 +35,7 @@ func (c *fakeChain) Head(context.Context) (int64, error) {
 func (c *fakeChain) Events(_ context.Context, h int64) ([]Event, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.reads++
 	if h < 1 || h > int64(len(c.blocks)) {
 		return nil, fmt.Errorf("no block %d", h)
 	}
@@ -104,6 +108,45 @@ type fakeIndexer struct {
 	mute  bool  // accept but send nothing
 	lag   int64 // txs of block h are sent with the heartbeat of h+lag
 	srv   *httptest.Server
+
+	wsConns, queries int
+}
+
+var rangeRE = regexp.MustCompile(`block_height:\{gt:(-?\d+), lt:(\d+)\}`)
+
+// query serves latestBlockHeight and unfiltered getTransactions ranges.
+func (f *fakeIndexer) query(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Query string }
+	json.NewDecoder(r.Body).Decode(&req)
+	head, _ := f.chain.Head(r.Context())
+	if req.Query == "{ latestBlockHeight }" {
+		fmt.Fprintf(w, `{"data":{"latestBlockHeight":%d}}`, head)
+		return
+	}
+	m := rangeRE.FindStringSubmatch(req.Query)
+	if m == nil || strings.Contains(req.Query, "GnoEvent:{") {
+		http.Error(w, "bad query", 400)
+		return
+	}
+	gt, _ := strconv.ParseInt(m[1], 10, 64)
+	lt, _ := strconv.ParseInt(m[2], 10, 64)
+	txs := []json.RawMessage{}
+	for h := gt + 1; h < lt && h <= head; h++ {
+		for _, tx := range groupTxs(f.chain.block(h)) {
+			var p struct {
+				Data struct{ GetTransactions json.RawMessage }
+			}
+			json.Unmarshal(txJSON(tx), &p)
+			txs = append(txs, p.Data.GetTransactions)
+		}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"getTransactions": txs}})
+}
+
+func (f *fakeIndexer) counts() (ws, queries int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.wsConns, f.queries
 }
 
 func newFakeIndexer(t *testing.T, c *fakeChain) *fakeIndexer {
@@ -133,9 +176,15 @@ func (f *fakeIndexer) set(down, mute bool) {
 func (f *fakeIndexer) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	down, mute := f.down, f.mute
+	f.wsConns += map[bool]int{true: 1}[websocket.IsWebSocketUpgrade(r)]
+	f.queries += map[bool]int{true: 1}[r.Method == http.MethodPost]
 	f.mu.Unlock()
 	if down {
 		http.Error(w, "down", http.StatusServiceUnavailable)
+		return
+	}
+	if r.Method == http.MethodPost {
+		f.query(w, r)
 		return
 	}
 	up := websocket.Upgrader{Subprotocols: []string{"graphql-transport-ws"}}
@@ -159,18 +208,14 @@ func (f *fakeIndexer) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	send(wsMsg{Type: "connection_ack"})
-	var txPkg string
 	for i := 0; i < 2; i++ {
 		if conn.ReadJSON(&m) != nil || m.Type != "subscribe" {
 			return
 		}
 		var p struct{ Query string }
 		json.Unmarshal(m.Payload, &p)
-		if m.ID == idTx {
-			if !strings.Contains(p.Query, `pkg_path:{eq:"`+pkgA+`"}`) {
-				return
-			}
-			txPkg = pkgA
+		if m.ID == idTx && p.Query != txQuery {
+			return
 		}
 	}
 	if mute {
@@ -197,9 +242,6 @@ func (f *fakeIndexer) serve(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		for _, tx := range groupTxs(f.chain.block(th)) {
-			if !hasPkg(tx, txPkg) {
-				continue
-			}
 			if send(wsMsg{ID: idTx, Type: "next", Payload: txJSON(tx)}) != nil {
 				return
 			}
@@ -410,13 +452,17 @@ func TestSubscribeClosesOnCancel(t *testing.T) {
 	}
 }
 
-func TestTxQuery(t *testing.T) {
-	q := txQuery(pkgA, []string{"A"})
-	if !strings.Contains(q, `GnoEvent:{pkg_path:{eq:"gno.land/r/test/a"}, type:{eq:"A"}}`) || !strings.Contains(q, "success:{eq:true}") {
+func TestHistoryQuery(t *testing.T) {
+	q := historyQuery(newMatcher(pkgA, []string{"A"}), 3, 9)
+	if !strings.Contains(q, `GnoEvent:{pkg_path:{eq:"gno.land/r/test/a"}, type:{eq:"A"}}`) || !strings.Contains(q, "success:{eq:true}") ||
+		!strings.Contains(q, "block_height:{gt:2, lt:10}") {
 		t.Fatal(q)
 	}
-	q = txQuery(pkgA, []string{"A", `B"`})
+	q = historyQuery(newMatcher(pkgA, []string{"A", `B"`}), 1, 1)
 	if !strings.Contains(q, `_or:[{type:{eq:"A"}},{type:{eq:"B\""}}]`) {
+		t.Fatal(q)
+	}
+	if q = historyQuery(matcher{}, 1, 1); strings.Contains(q, "GnoEvent:{") {
 		t.Fatal(q)
 	}
 }

@@ -55,6 +55,16 @@ type config struct {
 		Burst     int     `json:"burst"`
 	} `json:"rateLimit"`
 	MaxOpenTasks int `json:"maxOpenTasks"`
+	// RPCRateLimit paces every node RPC request of the process.
+	RPCRateLimit struct {
+		PerSecond float64 `json:"perSecond"` // default 5
+		Burst     int     `json:"burst"`     // default 20
+	} `json:"rpcRateLimit"`
+	// Feed is the shared chain event feed.
+	Feed struct {
+		PollInterval duration `json:"pollInterval"` // while the indexer stream is down; default 5s
+		MaxBackoff   duration `json:"maxBackoff"`   // after failures and 429s; default 60s
+	} `json:"feed"`
 
 	Cache struct {
 		TaskTTL  duration `json:"taskTTL"`  // terminal tasks; default 1h
@@ -337,6 +347,18 @@ func (c *config) validate() error {
 		return fmt.Errorf("rateLimit must not be negative")
 	case c.RateLimit.Burst == 0:
 		c.RateLimit.Burst = int(math.Max(1, math.Ceil(c.RateLimit.PerSecond)))
+	}
+	if c.RPCRateLimit.PerSecond < 0 || c.RPCRateLimit.Burst < 0 {
+		return fmt.Errorf("rpcRateLimit must not be negative")
+	}
+	if c.RPCRateLimit.PerSecond == 0 {
+		c.RPCRateLimit.PerSecond = chain.DefaultRPCRate
+	}
+	if c.RPCRateLimit.Burst == 0 {
+		c.RPCRateLimit.Burst = chain.DefaultRPCBurst
+	}
+	if c.Feed.PollInterval < 0 || c.Feed.MaxBackoff < 0 {
+		return fmt.Errorf("feed durations must not be negative")
 	}
 	if c.MaxOpenTasks < 0 || c.Cache.TaskTTL < 0 || c.Cache.MaxTasks < 0 || c.ApprovalsLookback < 0 ||
 		c.Reclaim.Lookback < 0 || c.Reclaim.Max < 0 || c.PollInterval < 0 {
