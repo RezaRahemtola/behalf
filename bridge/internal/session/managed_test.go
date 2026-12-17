@@ -66,7 +66,7 @@ func newManager(t *testing.T, c Chain, dir string) (*Manager, *bindLog) {
 	m, err := NewManager(ManagerConfig{
 		Chain: c, ChainID: "dev", Namespace: "g1ns", SpendLimit: 3_000_000,
 		Agents: []ManagedAgent{{Name: "bridge-agent", Label: "Bridge agent", File: filepath.Join(dir, "bridge-agent.json")}},
-		Bind: func(n string, s chain.Signer) error {
+		Bind: func(n string, s, _ chain.Signer) error {
 			b.binds[n] = s
 			k := ""
 			if !s.Key().IsZero() {
@@ -110,7 +110,7 @@ func TestManagedBindAndRestart(t *testing.T) {
 	c := &multiChain{now: time.Unix(1_800_000_000, 0), sessions: map[crypto.Address][]chain.Session{}}
 	dir := t.TempDir()
 	m, b := newManager(t, c, dir)
-	if ag := m.Agents(); len(ag) != 1 || ag[0].Bound || ag[0].Label != "Bridge agent" {
+	if ag := m.Agents(""); len(ag) != 1 || ag[0].Bound || ag[0].Label != "Bridge agent" {
 		t.Fatalf("%+v", ag)
 	}
 	if _, ok, _ := m.Signer("bridge-agent"); ok {
@@ -128,7 +128,7 @@ func TestManagedBindAndRestart(t *testing.T) {
 	if s.Key().String() != p.Address || s.Caller() != owner || !s.IsSession() || !m.Managed(p.Address) {
 		t.Fatalf("bound %v", s)
 	}
-	ag := m.Agents()[0]
+	ag := m.Agents("")[0]
 	if !ag.Bound || ag.Address != p.Address || ag.Master != owner.String() || ag.ExpiresAt != p.ExpiresAt {
 		t.Fatalf("%+v", ag)
 	}
@@ -452,7 +452,7 @@ func TestManagedOwnerMaxTTL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ag := m.Agents()[0]; ag.MaxTTLSeconds != 86400 || ag.OwnerMaxTTLSeconds != 14*86400 || ag.Owners[0] != owner.String() {
+	if ag := m.Agents("")[0]; ag.MaxTTLSeconds != 86400 || ag.OwnerMaxTTLSeconds != 14*86400 || ag.Owners[0] != owner.String() {
 		t.Fatalf("%+v", ag)
 	}
 	ctx := context.Background()
@@ -470,5 +470,124 @@ func TestManagedOwnerMaxTTL(t *testing.T) {
 	}
 	if p, err := m.Prepare(ctx, "bridge-agent", other, c.now.Add(24*time.Hour).Unix(), 0, "", ""); err != nil || p.SpendLimit != "3000000ugnot" {
 		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// newPerOwner is newManager with a PerOwner agent; binds logs "key<-prev".
+func newPerOwner(t *testing.T, c Chain, dir string, owners []string, only bool) (*Manager, *[]string) {
+	t.Helper()
+	var binds []string
+	k := func(s chain.Signer) string {
+		if s.Key().IsZero() {
+			return ""
+		}
+		return s.Key().String()
+	}
+	m, err := NewManager(ManagerConfig{
+		Chain: c, ChainID: "dev", Namespace: "g1ns", SpendLimit: 3_000_000,
+		Agents: []ManagedAgent{{Name: "bridge-agent", File: filepath.Join(dir, "bridge-agent.json"), PerOwner: true, OwnersOnly: only, Owners: owners}},
+		Bind: func(_ string, s, prev chain.Signer) error {
+			binds = append(binds, k(s)+"<-"+k(prev))
+			return nil
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, &binds
+}
+
+// A PerOwner agent holds one key per owner at once, each in its own file,
+// and reports the asking owner's.
+func TestManagedPerOwner(t *testing.T) {
+	ctx := context.Background()
+	c := &multiChain{now: time.Unix(1_800_000_000, 0), sessions: map[crypto.Address][]chain.Session{}}
+	dir := t.TempDir()
+	m, binds := newPerOwner(t, c, dir, nil, false)
+	alice, bob := master(t).Caller(), master(t).Caller()
+	pa := bindTo(t, m, c, alice)
+	pb := bindTo(t, m, c, bob)
+	if want := []string{pa.Address + "<-", pb.Address + "<-"}; len(*binds) != 2 || (*binds)[0] != want[0] || (*binds)[1] != want[1] {
+		t.Fatalf("binds %v", *binds)
+	}
+	for _, o := range []struct {
+		master crypto.Address
+		key    string
+	}{{alice, pa.Address}, {bob, pb.Address}} {
+		if s, ok, err := m.SignerFor("bridge-agent", o.master.String()); !ok || err != nil || s.Key().String() != o.key || s.Caller() != o.master {
+			t.Fatalf("signer of %s: %v %v %v", o.master, s.Key(), ok, err)
+		}
+		if a := m.Agents(o.master.String())[0]; !a.Bound || a.Address != o.key || !a.PerOwner || len(a.Keys) != 2 {
+			t.Fatalf("info for %s: %+v", o.master, a)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "bridge-agent.owners", o.master.String()+".json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a := m.Agents("")[0]; a.Bound || a.Address != "" {
+		t.Fatalf("info for nobody: %+v", a)
+	}
+	var be *BoundError
+	if _, err := m.Prepare(ctx, "bridge-agent", alice, 0, time.Hour, "", ""); !errors.As(err, &be) || be.Master != alice.String() {
+		t.Fatalf("alice while bound: %v", err)
+	}
+	// Alice's next key replaces her own only.
+	c.revoke(alice, pa.Address)
+	pa2 := bindTo(t, m, c, alice)
+	if last := (*binds)[len(*binds)-1]; last != pa2.Address+"<-"+pa.Address {
+		t.Fatalf("rebind %v", *binds)
+	}
+	if s, _, _ := m.SignerFor("bridge-agent", bob.String()); s.Key().String() != pb.Address || m.Managed(pa.Address) || !m.Managed(pb.Address) {
+		t.Fatal("bob's key changed")
+	}
+	m2, _ := newPerOwner(t, c, dir, nil, false)
+	if ss, err := m2.Signers("bridge-agent"); err != nil || len(ss) != 2 {
+		t.Fatalf("restart: %d %v", len(ss), err)
+	}
+}
+
+// OwnersOnly takes keys from its owners only; a PerOwner agent's single
+// key file moves to its owner's file.
+func TestManagedPerOwnerOnlyAndMigration(t *testing.T) {
+	ctx := context.Background()
+	c := &multiChain{now: time.Unix(1_800_000_000, 0), sessions: map[crypto.Address][]chain.Session{}}
+	dir := t.TempDir()
+	alice, bob := master(t).Caller(), master(t).Caller()
+	single, _ := newManager(t, c, dir)
+	p := bindTo(t, single, c, alice)
+
+	m, _ := newPerOwner(t, c, dir, []string{alice.String()}, true)
+	if s, ok, _ := m.SignerFor("bridge-agent", alice.String()); !ok || s.Key().String() != p.Address {
+		t.Fatal("single key not carried over")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bridge-agent.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("single key file left: %v", err)
+	}
+	if _, err := m.Prepare(ctx, "bridge-agent", bob, 0, time.Hour, "", ""); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("bob: %v", err)
+	}
+	if a := m.Agents(alice.String())[0]; !a.OwnersOnly || len(a.Owners) != 1 || a.Address != p.Address {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// Another owner's prepare binds a signed key its owner never committed,
+// and still gets its own key.
+func TestManagedPerOwnerSweep(t *testing.T) {
+	ctx := context.Background()
+	c := &multiChain{now: time.Unix(1_800_000_000, 0), sessions: map[crypto.Address][]chain.Session{}}
+	m, _ := newPerOwner(t, c, t.TempDir(), nil, false)
+	alice, bob := master(t).Caller(), master(t).Caller()
+	pa, err := m.Prepare(ctx, "bridge-agent", alice, 0, time.Hour, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.sign(t, alice, pa, nil)
+	if _, err := m.Prepare(ctx, "bridge-agent", bob, 0, time.Hour, "", ""); err != nil {
+		t.Fatalf("bob: %v", err)
+	}
+	if s, ok, _ := m.SignerFor("bridge-agent", alice.String()); !ok || s.Key().String() != pa.Address {
+		t.Fatal("alice's signed key not bound")
 	}
 }

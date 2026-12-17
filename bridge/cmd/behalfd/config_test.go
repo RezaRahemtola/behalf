@@ -109,6 +109,9 @@ func TestConfigValidation(t *testing.T) {
 		{"push incomplete", base(`"escrow":"gno.land/r/x/behalf/v0",` + ok + `,"web":{"push":{"vapidFile":"v"}},"agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "web.push needs"},
 		{"unknown sessions master", base(ok + `,"sessions":{"master":"owner"},"agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "sessions.master"},
 		{"negative cache", base(ok + `,"cache":{"maxTasks":-1},"agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "must not be negative"},
+		{"reclaim interval without signer", base(`"escrow":"gno.land/r/x/behalf/v0",` + ok + `,"reclaim":{"interval":"30m"},"agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "reclaim.interval"},
+		{"reclaim interval too short", base(`"escrow":"gno.land/r/x/behalf/v0",` + ok + `,"reclaim":{"signer":"k","interval":"10s"},"agents":[{"name":"a","realm":"gno.land/r/x/a"}]`), "reclaim.interval"},
+		{"reclaim interval", base(`"namespace":"` + ns + `","escrow":"gno.land/r/{ns}/behalf/v0",` + ok + `,"reclaim":{"signer":"k","interval":"30m"},` + agents), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := loadConfig(writeConfig(t, tc.body))
@@ -387,7 +390,7 @@ func TestManagedSignerConfig(t *testing.T) {
 	if err != nil || mgr == nil {
 		t.Fatal(err)
 	}
-	if ag := mgr.Agents(); len(ag) != 1 || ag[0].Name != "bot" || ag[0].Label != "Demo bot" || ag[0].Bound {
+	if ag := mgr.Agents(""); len(ag) != 1 || ag[0].Name != "bot" || ag[0].Label != "Demo bot" || ag[0].Bound {
 		t.Fatalf("%+v", ag)
 	}
 	sc, err := c.serverConfig(mgr)
@@ -471,7 +474,19 @@ func TestDemoConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ag := mgr.Agents(); len(ag) != 1 || ag[0].OwnerMaxTTLSeconds != 336*3600 || len(ag[0].Owners) != 1 || ag[0].Owners[0] != ns || ag[0].MaxTTLSeconds != 86400 {
+	if ag := mgr.Agents(""); len(ag) != 1 || ag[0].OwnerMaxTTLSeconds != 336*3600 || len(ag[0].Owners) != 1 || ag[0].Owners[0] != ns || ag[0].MaxTTLSeconds != 86400 ||
+		!ag[0].PerOwner || !ag[0].OwnersOnly {
 		t.Fatalf("%+v", ag)
+	}
+	// openBinding: any owner binds its own key.
+	c, err = loadConfig(writeConfig(t, cfg(`{"enabled":true,"client":"bot","owners":["`+ns+`"],"openBinding":true}`, inf, app)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mgr, err = c.sessionManager(nil, nil, slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if ag := mgr.Agents(""); !ag[0].PerOwner || ag[0].OwnersOnly {
+		t.Fatalf("open: %+v", ag)
 	}
 }

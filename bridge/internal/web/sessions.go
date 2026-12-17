@@ -17,7 +17,7 @@ import (
 // BridgeAgents hands out the session keys of bridge-run agents
 // (session.Manager). Its key material never reaches this package.
 type BridgeAgents interface {
-	Agents() []session.AgentInfo
+	Agents(owner string) []session.AgentInfo
 	Prepare(ctx context.Context, agent string, master crypto.Address, expiresAt int64, ttl time.Duration, requester, replaces string) (*session.Prepared, error)
 	Commit(ctx context.Context, agent string, address crypto.Address) (session.AgentInfo, error)
 }
@@ -168,6 +168,8 @@ func (s *Server) sessionError(w http.ResponseWriter, r *http.Request, err error)
 			Error: le.Master.String() + " has 16 session keys, the chain's maximum (expired ones count until revoked): revoke one first",
 			Code:  "session_limit",
 		})
+	case errors.Is(err, session.ErrNotAllowed):
+		writeValue(w, http.StatusForbidden, sessionErr{Error: err.Error(), Code: "not_allowed"})
 	case errors.Is(err, session.ErrBusy):
 		w.Header().Set("Retry-After", "60")
 		writeValue(w, http.StatusTooManyRequests, sessionErr{Error: err.Error(), Code: "busy"})

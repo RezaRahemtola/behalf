@@ -42,7 +42,7 @@ fields are errors. `"{ns}"` in `escrow` and agent `realm` is replaced by
 | `clients` | the only callers: `{"name", "signer", "tokenSHA256" or "tokenEnv", "label"}` (`label` names a managed client in the app). Each client's txs are signed by its signer; tasks belong to the client whose key is their on-chain client |
 | `agents` | `{"name", "realm", "kind": "realm" or "approvals", "paid"}` |
 | `sessions` | `session` CLI defaults: `master` (signer of the account sessions are created on), `dir` (key files, default `sessions`) |
-| `reclaim` | `reclaim` CLI defaults: `signer` (pays the txs), `lookback` (100000 blocks), `max` (20 per run) |
+| `reclaim` | `reclaim` CLI defaults: `signer` (pays the txs), `lookback` (100000 blocks), `max` (20 per run); `interval` (e.g. `"30m"`, at least `1m`, default off) has `behalfd serve` reclaim expired holds that often: the first run searches `lookback`, later ones only the new blocks plus holds still open; a failed run doubles the wait, up to 8 intervals |
 | `erc8004` | ERC-8004 registration files: `registry` (CAIP-10 identity registry), `agents` (`{name: agentId}`, written by `scripts/erc8004-register.sh`), optional `agentsRealm` (default `<namespace>/agents/<v>`, `<v>` the escrow's path version) and `image` (registration-v1 image URL; 8004scan shows it, so set it to a public PNG/SVG). Only Base Sepolia (`eip155:84532`) is accepted. Files are cached for 60s. See [ERC-8004 registration](#erc-8004-registration) |
 | `web` | approval/notify pages: `gnoweb` (base URL for Approve/Reject links), `gnotif` (`server`, `network`), `push` (backup Web Push: `vapidFile` from `vapid-keygen`, `subject`, `storeFile`, limits), `rateLimit`, `trustForwardedFor`, `app` (`enabled` serves the web app at `/app/` and `GET /api/config`; `rpcPublic` defaults to `rpc` and is handed to the visitor's wallet, so it must be reachable from browsers (behalfd warns at start if it is loopback/private while `baseURL` is public), `lookback` 100000, `maxStreams` 256, `maxStreamsPerIP` 4, which cap the `GET /api/events?address=` activity streams: server-sent events of that address's grants, ids `<height>:<txIndex>:<index>`, resumable with `Last-Event-ID`; `GET /api/approvals?approver=` lists the requests still pending for an approver). Build the app with `make web`; without it `/app/` says so |
 
@@ -110,7 +110,7 @@ and keep `sessions/` on persistent storage with mode 0700.
 ### Demo agent
 
 `"demo": {"enabled": true, "client": "<managed client>", "owners": ["g1…"],
-"payee": "<g1… or realm>", "injectionPayee": "g1…", "perHour": 8, "keyTTL": "336h"}` (off by
+"payee": "<g1… or realm>", "injectionPayee": "g1…", "perHour": 8, "keyTTL": "336h", "openBinding": false}` (off by
 default; needs `inference` and `web.app`) lets the app's Demo page drive that
 bridge agent:
 
@@ -127,8 +127,17 @@ bridge agent:
   dataset seller) or `injectionPayee` (the prompt injection's target,
   default `g1u7y667z64x2h7vc6fmpcprgey4ck233jaww9zq`): the endpoint cannot be
   used to pay anyone else.
-- `GET /api/demo`: the agent's client name, current address, payee and
-  injection payee (also in `/api/config.demo`).
+- `GET /api/demo?owner=g1…`: the agent's client name, its key from that
+  owner, the `owners`' keys (`hosted`), `open`, payee and injection payee
+  (also in `/api/config.demo`, which takes the same `owner`).
+
+The demo client holds one key per owner at once
+(`sessions/<client>.owners/<owner>.json`; a single `sessions/<client>.json`
+moves there at start). Only `owners` may give it a key unless `openBinding`
+is set, which lets any owner bind it with a normal 24h key and their own fees
+and run the demo on their own grant; `keyTTL` stays the `owners`'. The app's
+Demo page runs on the connected owner's grant to the agent when there is one,
+else on an `owners` grant (the hosted demo, no wallet needed).
 
 Both example configs carry the bridge agent `app-agent` (a managed signer
 and client) and a `demo` section that is off. To turn it on, set `enabled`,
@@ -138,18 +147,19 @@ placeholder with the dataset seller's address: on the local stack, dev-seed's
 in). On a public bridge keep `perHour` small: anyone who reaches the app can
 spend those actions.
 
-The agent acts only on grants whose owner is in `owners` (empty: none) and
-whose agent is its current session key, and spends only by its own
+The agent acts only on grants whose owner is in `owners` (empty: none; with
+`openBinding` any owner it holds a key from) and whose agent is its key from
+that owner, and spends only by its own
 `Authorize`, so the grant's on-chain rules (payees, limits, approval
 threshold) bound every spend. Anyone who reaches the app can trigger it on
 such a grant, which is the demo's point; the agent takes `perHour` actions
-an hour over all grants (default 8), one at a time per grant, and each IP
+an hour per owner over all their grants (default 8), one at a time per grant, and each IP
 has its own bucket. Every action spends its session key's fees and storage,
 so behalfd refuses a `perHour` above what a managed session's spend limit
 pays for (10 actions a day of the key's life); that limit stays the hard
 stop, a lifetime cap on chain. Holds placed by `pay`
 to a payee nobody captures go back to the grant at their deadline
-(`behalfd reclaim`). The hold window is the inference service's
+(`behalfd reclaim`, or `reclaim.interval`). The hold window is the inference service's
 (`inference.holdWindow`, default 1h). `keyTTL` (default 24h) lets `owners`
 bind the agent for longer, so a hosted demo outlives a day without a rebind;
 the app then offers them an end date for its grant.
@@ -460,7 +470,8 @@ deployment is `v1` under `g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4`:
 
 ## Hosting
 
-[`docker-compose.yml`](../docker-compose.yml) runs the onyx bridge from the
+[`docker-compose.yml`](../docker-compose.yml) runs the bridge (onyx unless the
+chain variables below say otherwise) from the
 root [`Dockerfile`](../Dockerfile): `behalfd` (web app embedded, the only
 public service, port 8090), `facilitator` (the pinned `gnofacilitator`,
 internal) and `fake-llm` (`scripts/fake-llm.py`, internal: the inference
@@ -474,7 +485,10 @@ the key files from the environment into a tmpfs (`/run/behalf`), then runs
 | `BEHALF_OPERATOR_MNEMONIC` | **required**: the inference operator's mnemonic (the key `SetOperator` named; a plain account with GNOT for its `MarkPaid`/`Complete`/`Fail`) |
 | `BEHALF_RECEIPT_KEY` | **required**: base64 ed25519 seed, the content of `behalfd receipt-keygen -out receipt.key`. Keep it: receipts are checked against its public key |
 | `BEHALF_TOKEN_APP_AGENT` | the managed app-agent's bearer token (≥ 16 chars); default: a random one per start |
-| `DEMO_ENABLED`, `DEMO_OWNERS`, `DEMO_PAYEE`, `DEMO_PER_HOUR`, `DEMO_KEY_TTL` | demo agent: on by default; owners comma-separated `g1…` (empty acts for nobody); the dataset seller; actions an hour (default 4, at most 10); longest key the owners may bind it to (Go duration, default `24h`) |
+| `DEMO_ENABLED`, `DEMO_OWNERS`, `DEMO_PAYEE`, `DEMO_PER_HOUR`, `DEMO_KEY_TTL`, `DEMO_OPEN_BINDING` | demo agent: on by default; owners comma-separated `g1…` (their grants are the hosted demo); the dataset seller; actions an hour per owner (default 4, at most 10); longest key the owners may bind it to (Go duration, default `24h`); `true` lets any owner bind it and run the demo on their own grant (default `false`) |
+| `BEHALF_CHAIN_ID`, `BEHALF_RPC_PUBLIC`, `BEHALF_INDEXER_WS`, `BEHALF_GNOWEB`, `BEHALF_GNOTIF_SERVER`, `BEHALF_GNOTIF_NETWORK` | the chain, onyx by default: chain id (also the facilitator's), the RPC browsers' wallets use (default `BEHALF_RPC`), tx-indexer GraphQL WS, gnoweb, gnotif server (set but empty disables gnotif) and its network label |
+| `BEHALF_GAS_FEE`, `BEHALF_GAS_WANTED` | every bridge tx's fee and gas (default `100000ugnot`, `50000000`) |
+| `BEHALF_RECLAIM_INTERVAL` | `reclaim.interval`, default `30m` (set but empty: off): the operator reclaims expired holds |
 | `BEHALF_LLM_BASE_URL`, `BEHALF_LLM_MODEL`, `BEHALF_LLM_API_KEY` | OpenAI-compatible LLM; unset: `fake-llm` answers `answer: <prompt>` |
 | `BEHALF_VAPID_PUBLIC_KEY`, `BEHALF_VAPID_PRIVATE_KEY`, `BEHALF_PUSH_SUBJECT` | backup Web Push, the two fields of `behalfd vapid-keygen`'s file; both unset disables it. Subject: `mailto:` or `https:`, default `BEHALF_BASE_URL` |
 | `BEHALF_OFFER_SECRET` | offer HMAC key (≥ 32 bytes); unset, a new one each start (open offers die on restart) |
@@ -486,9 +500,11 @@ Keys and secrets for the env: `docker run --rm --entrypoint sh <behalfd image> -
 'behalfd receipt-keygen -out /tmp/k >&2 && cat /tmp/k'` (same for `vapid-keygen`).
 
 The volume `behalf-data` (`/data`) holds `sessions/` (0700: the managed
-app-agent's session key, bound by an owner in the app) and
-`push-subscriptions.json`. Lose it and the app-agent is unbound (the owner's
-session stays on chain until revoked).
+app-agent's session keys, one per owner who bound it in the app) and
+`push-subscriptions.json`. Lose it and the app-agent is unbound (the owners'
+sessions stay on chain until revoked). Keys are per chain: behalfd refuses to
+start on a key file of another chain id, so a switch of chain needs a fresh
+volume.
 
 Dokploy:
 

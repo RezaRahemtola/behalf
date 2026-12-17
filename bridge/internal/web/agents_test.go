@@ -33,8 +33,13 @@ type fakeDemo struct {
 	err   error
 }
 
-func (d *fakeDemo) Info() demoagent.Info {
-	return demoagent.Info{Client: "app-agent", Address: agentKey, Payee: other, Inference: inferRealm, PerHour: 30}
+// Info holds agentKey from owner only.
+func (d *fakeDemo) Info(o string) demoagent.Info {
+	i := demoagent.Info{Client: "app-agent", Payee: other, Inference: inferRealm, PerHour: 30}
+	if o == owner {
+		i.Address = agentKey
+	}
+	return i
 }
 
 func (d *fakeDemo) Hire(_ context.Context, grant, prompt string) (*demoagent.Hired, error) {
@@ -55,7 +60,7 @@ func (d *fakeDemo) Pay(_ context.Context, grant, payee string, amount int64, pid
 // payers lists one bound and one unbound bridge agent.
 type payers struct{}
 
-func (payers) Agents() []session.AgentInfo {
+func (payers) Agents(string) []session.AgentInfo {
 	return []session.AgentInfo{{Name: "app-agent", Label: "Demo agent", Bound: true, Address: agentKey, Master: owner}, {Name: "spare", Label: "Spare"}}
 }
 
@@ -178,11 +183,17 @@ func demoPost(t *testing.T, h http.Handler, path, origin, body, ip string) (int,
 func TestAPIDemo(t *testing.T) {
 	f := newAgents(t, true)
 	const origin = "https://bridge.example"
-	code, body, _ := get(t, f.h, "/api/demo")
+	code, body, _ := get(t, f.h, "/api/demo?owner="+owner)
 	if code != 200 || !strings.Contains(body, `"address":"`+agentKey+`"`) {
 		t.Fatalf("info %d %s", code, body)
 	}
-	if _, body, _ := get(t, f.h, "/api/config"); !strings.Contains(body, `"demo":{"client":"app-agent"`) {
+	if code, body, _ := get(t, f.h, "/api/demo"); code != 200 || strings.Contains(body, `"address"`) {
+		t.Fatalf("info without owner %d %s", code, body)
+	}
+	if code, _, _ := get(t, f.h, "/api/demo?owner=nope"); code != 400 {
+		t.Fatalf("bad owner %d", code)
+	}
+	if _, body, _ := get(t, f.h, "/api/config?owner="+owner); !strings.Contains(body, `"demo":{"client":"app-agent","address":"`+agentKey+`"`) {
 		t.Fatalf("config %s", body)
 	}
 	code, body = demoPost(t, f.h, "/api/demo/hire", origin, `{"grant":"3","prompt":"hi"}`, "10.0.0.1")

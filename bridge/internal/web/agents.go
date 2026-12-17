@@ -15,7 +15,7 @@ import (
 
 // Demo is the bridge-run demo agent (demoagent.Agent).
 type Demo interface {
-	Info() demoagent.Info
+	Info(owner string) demoagent.Info
 	Hire(ctx context.Context, grant, prompt string) (*demoagent.Hired, error)
 	Pay(ctx context.Context, grant, payee string, amount int64, paymentID string) (*demoagent.Paid, error)
 }
@@ -124,7 +124,7 @@ func (s *Server) agents(ctx context.Context) (any, error) {
 	}
 	payers := []payerOut{}
 	if s.cfg.BridgeAgents != nil {
-		for i, a := range s.cfg.BridgeAgents.Agents() {
+		for i, a := range s.cfg.BridgeAgents.Agents("") {
 			if i == maxDirectoryAgents {
 				break
 			}
@@ -173,7 +173,12 @@ func (s *Server) registerDemo(mux *http.ServeMux) {
 		return
 	}
 	mux.Handle("GET /api/demo", s.reads(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeValue(w, http.StatusOK, s.cfg.Demo.Info())
+		owner, ok := ownerParam(r)
+		if !ok {
+			badRequest(w, "owner must be a g1 address")
+			return
+		}
+		writeValue(w, http.StatusOK, s.cfg.Demo.Info(owner))
 	})))
 	mux.Handle("POST /api/demo/hire", s.limited(s.sameOrigin(s.limitedBy(s.demoLimiter, http.HandlerFunc(s.apiDemoHire)))))
 	mux.Handle("POST /api/demo/pay", s.limited(s.sameOrigin(s.limitedBy(s.demoLimiter, http.HandlerFunc(s.apiDemoPay)))))
@@ -248,4 +253,11 @@ func (s *Server) demoAnswer(w http.ResponseWriter, v any, err error) {
 		body["hire"] = h
 	}
 	writeValue(w, e.Status, body)
+}
+
+// ownerParam is the optional ?owner= a reply is shaped for; ok is false
+// when it is not a g1 address.
+func ownerParam(r *http.Request) (string, bool) {
+	o := r.URL.Query().Get("owner")
+	return o, o == "" || validAddress(o)
 }

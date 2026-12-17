@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -36,10 +37,11 @@ import (
 // app with the demo agent.
 type demoStack struct {
 	url   string
-	agent string // the managed agent's session address
+	agent string // the managed agent's session address from owner
 }
 
-func startDemo(t *testing.T, e env, owner chain.Signer, seller, mallory, llmURL string) *demoStack {
+// startDemo binds the agent for owner; with open, any owner may bind it.
+func startDemo(t *testing.T, e env, owner chain.Signer, seller, mallory, llmURL string, open bool) *demoStack {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	f, err := events.New(events.Config{
@@ -73,15 +75,16 @@ func startDemo(t *testing.T, e env, owner chain.Signer, seller, mallory, llmURL 
 	}
 	mgr, err := session.NewManager(session.ManagerConfig{
 		Chain: e.c, ChainID: "dev", Namespace: ns, SpendLimit: 5_000_000,
-		Agents: []session.ManagedAgent{{Name: "app-agent", Label: "Behalf demo agent", File: filepath.Join(t.TempDir(), "app-agent.json")}},
-		Bind:   srv.BindSigner, Logger: log,
+		Agents: []session.ManagedAgent{{Name: "app-agent", Label: "Behalf demo agent", File: filepath.Join(t.TempDir(), "app-agent.json"),
+			Owners: []string{owner.Caller().String()}, PerOwner: true, OwnersOnly: !open}},
+		Bind: srv.BindKey, Logger: log,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	demo, err := demoagent.New(demoagent.Config{
 		Client: "app-agent", Escrow: behalf, InferenceAgent: "inference", InferenceRealm: inference,
-		Payee: seller, Injection: mallory, Owners: []string{owner.Caller().String()}, MinHoldWindow: infer.MinHoldWindow(infer.DefaultLLMTimeout),
+		Payee: seller, Injection: mallory, Owners: []string{owner.Caller().String()}, Open: open, MinHoldWindow: infer.MinHoldWindow(infer.DefaultLLMTimeout),
 		Chain: e.c, A2A: srv, Infer: svc, Signers: mgr,
 	})
 	if err != nil {
@@ -114,7 +117,13 @@ func startDemo(t *testing.T, e env, owner chain.Signer, seller, mallory, llmURL 
 	go func() { pages.Run(ctx); done <- struct{}{} }()
 	t.Cleanup(func() { cancel(); <-done; <-done; hs.Close() })
 
-	// The owner gives the agent its session, as the app does.
+	return &demoStack{url: base, agent: bindDemo(t, e, base, owner)}
+}
+
+// bindDemo gives the demo agent a session of owner, as the app does, and
+// returns its address.
+func bindDemo(t *testing.T, e env, base string, owner chain.Signer) string {
+	t.Helper()
 	code, body := postJSON(t, base, "/api/sessions/prepare", `{"agent":"app-agent","master":"`+owner.Caller().String()+`","ttlSeconds":3600}`)
 	if code != 200 {
 		t.Fatalf("prepare %d %s", code, body)
@@ -137,7 +146,7 @@ func startDemo(t *testing.T, e env, owner chain.Signer, seller, mallory, llmURL 
 	if code, body := postJSON(t, base, "/api/sessions/commit", `{"agent":"app-agent","address":"`+p.Address+`"}`); code != 200 {
 		t.Fatalf("commit %d %s", code, body)
 	}
-	return &demoStack{url: base, agent: p.Address}
+	return p.Address
 }
 
 // The demo's beats on the local stack: the bridge agent hires inference from
@@ -149,7 +158,7 @@ func TestDemoAgentPays(t *testing.T) {
 	ctx := ctxT(t, 4*time.Minute)
 	owner := master(t, ctx, e)
 	seller, mallory := freshKey(t).Key().String(), freshKey(t).Key().String()
-	d := startDemo(t, e, owner, seller, mallory, fakeLLM(t).URL)
+	d := startDemo(t, e, owner, seller, mallory, fakeLLM(t).URL, false)
 
 	if code, body := postJSON(t, d.url, "/api/demo/pay", `{"grant":"1","payee":"`+seller+`","amount":"1"}`); code != 403 || !strings.Contains(body, "owner_not_allowed") {
 		t.Fatalf("another owner's grant: %d %s", code, body)
@@ -237,5 +246,47 @@ func TestDemoAgentPays(t *testing.T) {
 	}
 	if a := dir.Agents[0]; a.Price == nil || *a.Price != 100000 || len(a.Skills) == 0 || a.Stats.Earned < 1 {
 		t.Fatalf("inference in the directory: %+v", a)
+	}
+}
+
+// With open binding a second owner binds the agent beside the first and
+// has it hire from their own grant with their own key; both keys work.
+func TestDemoAgentTwoOwners(t *testing.T) {
+	e := setup(t)
+	ctx := ctxT(t, 4*time.Minute)
+	alice, bob := master(t, ctx, e), master(t, ctx, e)
+	seller, mallory := freshKey(t).Key().String(), freshKey(t).Key().String()
+	d := startDemo(t, e, alice, seller, mallory, fakeLLM(t).URL, true)
+	bobKey := bindDemo(t, e, d.url, bob)
+	if bobKey == d.agent {
+		t.Fatal("one key for two owners")
+	}
+	hire := func(o chain.Signer, key string) {
+		t.Helper()
+		gid, _, err := e.c.CallWith(ctx, o, chain.TxOpts{Send: "1000000ugnot"}, behalf, "OpenGrant",
+			key, "session", "budget=1000000;payees="+inference, o.Caller().String(), strconv.FormatInt(time.Now().Add(23*time.Hour).Unix(), 10))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, body := postJSON(t, d.url, "/api/demo/hire", `{"grant":"`+gid+`","prompt":"hi"}`)
+		var h demoagent.Hired
+		if code != 200 || json.Unmarshal([]byte(body), &h) != nil || h.CaptureTx == "" {
+			t.Fatalf("hire on %s's grant: %d %s", o.Caller(), code, body)
+		}
+		if s := taskState(t, ctx, e, h.Task); s != "TASK_STATE_COMPLETED" {
+			t.Fatalf("task %s", s)
+		}
+	}
+	hire(bob, bobKey)
+	hire(alice, d.agent)
+	resp, err := http.Get(d.url + "/api/demo?owner=" + bob.Caller().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	code, body := resp.StatusCode, string(raw)
+	if code != 200 || !strings.Contains(body, `"address":"`+bobKey+`"`) || !strings.Contains(body, `"hosted":[{"owner":"`+alice.Caller().String()+`","address":"`+d.agent+`"}]`) {
+		t.Fatalf("demo info %d %s", code, body)
 	}
 }

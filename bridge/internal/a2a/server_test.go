@@ -1238,6 +1238,49 @@ func TestManagedClientBind(t *testing.T) {
 	}
 }
 
+// A managed client may hold one key per owner: BindKey adds a key (or
+// replaces prev), SendAs and CancelAs sign with the key they name, and
+// every key's tasks stay the client's.
+func TestManagedClientKeys(t *testing.T) {
+	ts := newTestServer(t, newFakeChain(), nil, func(c *Config) {
+		c.Clients = append(c.Clients, ClientConfig{Name: "carol", TokenHash: sha256.Sum256([]byte(carolToken)), Managed: true})
+	})
+	ka, kb := fresh(t).AsSession(ts.alice.Caller()), fresh(t).AsSession(ts.bob.Caller())
+	for _, k := range []chain.Signer{ka, kb} {
+		if err := ts.srv.BindKey("carol", k, chain.Signer{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	ta, err := ts.srv.SendAs(ctx, "carol", ka.Key().String(), "echo", "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := ta.Metadata["gno"].(map[string]any); g["client"] != ka.Key().String() {
+		t.Fatalf("task client %v", g["client"])
+	}
+	tb, err := ts.srv.SendAs(ctx, "carol", "", "echo", "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := tb.Metadata["gno"].(map[string]any); g["client"] != kb.Key().String() {
+		t.Fatalf("default key: task client %v", g["client"])
+	}
+	if _, err := ts.srv.SendAs(ctx, "carol", fresh(t).Key().String(), "echo", "hi"); !errors.Is(err, ErrUnbound) {
+		t.Fatalf("unknown key: %v", err)
+	}
+	ka2 := fresh(t).AsSession(ts.alice.Caller())
+	if err := ts.srv.BindKey("carol", ka2, ka); err != nil {
+		t.Fatal(err)
+	}
+	if ts.srv.clients.key(ka.Key().String()) != nil || ts.srv.clients.key(kb.Key().String()) == nil {
+		t.Fatal("BindKey dropped the wrong key")
+	}
+	if err := ts.srv.CancelAs(ctx, "carol", ka.Key().String(), "echo", string(tb.ID)); !errors.Is(err, ErrUnbound) {
+		t.Fatalf("cancel with a dropped key: %v", err)
+	}
+}
+
 func fresh(t *testing.T) chain.Signer {
 	t.Helper()
 	e, _ := bip39.NewEntropy(256)

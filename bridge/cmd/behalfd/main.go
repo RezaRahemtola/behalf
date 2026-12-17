@@ -112,7 +112,7 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 		return err
 	}
 	var srv *a2a.Server
-	mgr, err := cfg.sessionManager(c, func(n string, s chain.Signer) error { return srv.BindSigner(n, s) }, log.With("service", "sessions"))
+	mgr, err := cfg.sessionManager(c, func(n string, s, prev chain.Signer) error { return srv.BindKey(n, s, prev) }, log.With("service", "sessions"))
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 		}
 		if d := cfg.Demo; d != nil && d.Enabled {
 			agent, err := demoagent.New(demoagent.Config{
-				Client: d.Client, Payee: d.Payee, Injection: d.InjectionPayee, Owners: d.Owners, PerHour: d.PerHour, Escrow: cfg.Escrow,
+				Client: d.Client, Payee: d.Payee, Injection: d.InjectionPayee, Owners: d.Owners, Open: d.OpenBinding, PerHour: d.PerHour, Escrow: cfg.Escrow,
 				InferenceAgent: cfg.Inference.Agent, InferenceRealm: cfg.agentRealm(cfg.Inference.Agent),
 				HoldWindow:    time.Duration(cfg.Inference.HoldWindow),
 				MinHoldWindow: infer.MinHoldWindow(cmp.Or(time.Duration(cfg.Inference.LLM.Timeout), infer.DefaultLLMTimeout)),
@@ -178,9 +178,12 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 				return err
 			}
 			wc.Demo = agent
-			if len(d.Owners) == 0 {
+			switch {
+			case d.OpenBinding:
+				log.Warn("demo agent enabled with openBinding: any owner may give it a key, and anyone reaching the app can have it spend from grants naming that key, within their rules", "client", d.Client, "owners", d.Owners)
+			case len(d.Owners) == 0:
 				log.Warn("demo agent enabled with no demo.owners: it acts for nobody", "client", d.Client)
-			} else {
+			default:
 				log.Warn("demo agent enabled: anyone reaching the app can have it spend from the listed owners' grants naming its key, within their rules", "client", d.Client, "owners", d.Owners)
 			}
 		}
@@ -200,6 +203,13 @@ func run(ctx context.Context, cfg *config, log *slog.Logger) error {
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
+	}
+	if iv := time.Duration(cfg.Reclaim.Interval); iv > 0 {
+		l, err := cfg.reclaimLoop(c, feed, log.With("service", "reclaim"))
+		if err != nil {
+			return err
+		}
+		go l.Run(ctx)
 	}
 	hs := &http.Server{Handler: root, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 3)

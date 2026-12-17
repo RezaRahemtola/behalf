@@ -393,7 +393,8 @@ func sessionUnbind(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	pending, _ := filepath.Glob(filepath.Join(session.PendingDir(agent.File), "*.json"))
-	files := pending
+	owned, _ := filepath.Glob(filepath.Join(session.OwnersDir(agent.File), "*.json"))
+	files := append(pending, owned...)
 	if kf, err := session.ReadKeyFile(agent.File); err == nil {
 		fmt.Fprintf(stdout, "%s is bound to %s (session %s, expires %s)\n", agent.Name, kf.Master, kf.Address,
 			time.Unix(kf.ExpiresAt, 0).UTC().Format(time.RFC3339))
@@ -420,6 +421,23 @@ func sessionUnbind(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "restart behalfd: a running bridge keeps the agent's key until then")
 	return 0
+}
+
+// reclaimLoop is behalfd serve's reclaim sweep (reclaim.interval).
+func (cfg *config) reclaimLoop(c reclaim.Chain, h reclaim.History, log *slog.Logger) (*reclaim.Loop, error) {
+	s, err := cfg.signer(cfg.Reclaim.Signer)
+	if err != nil {
+		return nil, fmt.Errorf("reclaim.signer: %w", err)
+	}
+	l := &reclaim.Loop{Chain: c, Events: h, Signer: s, Escrow: cfg.Escrow, Interval: time.Duration(cfg.Reclaim.Interval),
+		Lookback: cfg.Reclaim.Lookback, Max: cfg.Reclaim.Max, Logger: log}
+	if ic := cfg.Inference; ic != nil {
+		if l.Operator, err = cfg.signer(ic.Operator); err != nil {
+			return nil, fmt.Errorf("inference.operator: %w", err)
+		}
+		l.Realm = cfg.agentRealm(ic.Agent)
+	}
+	return l, nil
 }
 
 func reclaimCmd(args []string, stdout, stderr io.Writer) int {

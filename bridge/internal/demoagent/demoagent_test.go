@@ -42,6 +42,7 @@ type fake struct {
 	signer    chain.Signer
 	bound     bool
 	sent      []string
+	keys      []string // SendAs and CancelAs keys
 	cancelled []string
 	paid      []string
 	n         int
@@ -75,9 +76,10 @@ func (f *fake) QEval(_ context.Context, pkg, expr string) (string, error) {
 	return "", fmt.Errorf("unexpected qeval %s.%s", pkg, expr)
 }
 
-func (f *fake) SendAs(_ context.Context, client, agent, text string) (*sdk.Task, error) {
+func (f *fake) SendAs(_ context.Context, client, key, agent, text string) (*sdk.Task, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.keys = append(f.keys, key)
 	if client != "app-agent" || agent != "inference" {
 		return nil, errors.New("wrong client or agent")
 	}
@@ -86,8 +88,9 @@ func (f *fake) SendAs(_ context.Context, client, agent, text string) (*sdk.Task,
 	return &sdk.Task{ID: sdk.TaskID(fmt.Sprintf("task-%d", f.n)), Status: sdk.TaskStatus{State: sdk.TaskStateInputRequired}}, nil
 }
 
-func (f *fake) CancelAs(_ context.Context, _, _, id string) error {
+func (f *fake) CancelAs(_ context.Context, _, key, _, id string) error {
 	f.mu.Lock()
+	f.keys = append(f.keys, key)
 	f.cancelled = append(f.cancelled, id)
 	f.mu.Unlock()
 	return nil
@@ -104,7 +107,8 @@ func (f *fake) PayHeld(_ context.Context, task, hold string) (*infer.Result, err
 	return &infer.Result{Task: task, Output: "answer", Hold: hold, CaptureTx: "abcd", Receipt: infer.Receipt{Task: task}}, nil
 }
 
-func (f *fake) Signer(name string) (chain.Signer, bool, error) {
+// SignerFor holds the one key, from every owner.
+func (f *fake) SignerFor(name, _ string) (chain.Signer, bool, error) {
 	if name != "app-agent" || !f.bound {
 		return chain.Signer{}, false, nil
 	}
@@ -217,7 +221,7 @@ func TestGrantChecks(t *testing.T) {
 	if len(f.calls) != 0 || len(f.sent) != 0 {
 		t.Fatalf("reached the chain: %+v %v", f.calls, f.sent)
 	}
-	if i := a.Info(); i.Address != "" || i.Client != "app-agent" {
+	if i := a.Info(owner); i.Address != "" || i.Client != "app-agent" || len(i.Hosted) != 0 {
 		t.Fatalf("unbound info %+v", i)
 	}
 }
@@ -262,8 +266,8 @@ func TestPay(t *testing.T) {
 	}
 }
 
-// The agent gets PerHour actions an hour over all grants, one at a time per
-// grant.
+// The agent gets PerHour actions an hour per owner over all its grants, one
+// at a time per grant.
 func TestCap(t *testing.T) {
 	clock := now
 	a, f := newAgent(t, func(c *Config) { c.PerHour = 2; c.Now = func() time.Time { return clock } })
@@ -285,11 +289,14 @@ func TestCap(t *testing.T) {
 	if _, err := a.Pay(ctx, "3", mallory, 1, ""); err != nil {
 		t.Fatalf("an hour later: %v", err)
 	}
+	if err := a.take(mallory, "9"); err != nil {
+		t.Fatalf("another owner: %v", err)
+	}
 	clock = clock.Add(time.Hour)
-	if err := a.take("7"); err != nil {
+	if err := a.take(owner, "7"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.take("7"); code(err) != "busy" {
+	if err := a.take(owner, "7"); code(err) != "busy" {
 		t.Fatalf("concurrent action: %v", err)
 	}
 }
@@ -353,5 +360,26 @@ func TestDefaultPerHour(t *testing.T) {
 	a, _ := newAgent(t, func(c *Config) { c.PerHour = 0 })
 	if a.cfg.PerHour != DefaultPerHour {
 		t.Fatalf("default %d", a.cfg.PerHour)
+	}
+}
+
+// With Open the agent acts for any owner whose key it holds; Info shows the
+// asking owner's key and the hosted owners' keys.
+func TestOpen(t *testing.T) {
+	a, f := newAgent(t, func(c *Config) { c.Open = true })
+	ctx := context.Background()
+	if _, err := a.Hire(ctx, "8", "hi"); err != nil {
+		t.Fatalf("another owner's grant: %v", err)
+	}
+	key := f.signer.Key().String()
+	if len(f.keys) != 1 || f.keys[0] != key {
+		t.Fatalf("SendAs keys %v", f.keys)
+	}
+	i := a.Info(mallory)
+	if !i.Open || i.Address != key || len(i.Hosted) != 1 || i.Hosted[0] != (Hosted{Owner: owner, Address: key}) {
+		t.Fatalf("info %+v", i)
+	}
+	if i := a.Info(""); i.Address != "" || len(i.Hosted) != 1 {
+		t.Fatalf("info without owner %+v", i)
 	}
 }

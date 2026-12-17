@@ -78,11 +78,14 @@ type config struct {
 		Master string `json:"master"` // signer creating and revoking sessions
 		Dir    string `json:"dir"`    // key files; default "sessions"
 	} `json:"sessions"`
-	// Reclaim is the reclaim CLI's defaults.
+	// Reclaim is the reclaim CLI's defaults, and behalfd serve's sweep.
 	Reclaim struct {
 		Signer   string `json:"signer"`   // pays the Reclaim txs
 		Lookback int64  `json:"lookback"` // blocks searched for holds; default 100000
 		Max      int    `json:"max"`      // holds reclaimed per run; default 20
+		// Interval has behalfd serve reclaim expired holds this often; 0
+		// never.
+		Interval duration `json:"interval"`
 	} `json:"reclaim"`
 
 	Signers map[string]signerConfig `json:"signers"`
@@ -124,6 +127,9 @@ type demoConfig struct {
 	// KeyTTL is the longest key Owners may bind the client to; default the
 	// 24h every owner gets.
 	KeyTTL duration `json:"keyTTL"`
+	// OpenBinding lets any owner bind the client (one key per owner) and
+	// have it act on their grants; otherwise only Owners may.
+	OpenBinding bool `json:"openBinding"`
 	// InjectionPayee is the payee the prompt-injection beat tries; default
 	// demoagent.DefaultInjection.
 	InjectionPayee string `json:"injectionPayee"`
@@ -365,8 +371,11 @@ func (c *config) validate() error {
 		return fmt.Errorf("feed durations must not be negative")
 	}
 	if c.MaxOpenTasks < 0 || c.Cache.TaskTTL < 0 || c.Cache.MaxTasks < 0 || c.ApprovalsLookback < 0 ||
-		c.Reclaim.Lookback < 0 || c.Reclaim.Max < 0 || c.PollInterval < 0 {
+		c.Reclaim.Lookback < 0 || c.Reclaim.Max < 0 || c.Reclaim.Interval < 0 || c.PollInterval < 0 {
 		return fmt.Errorf("maxOpenTasks, cache, approvalsLookback, reclaim and pollInterval must not be negative")
+	}
+	if iv := time.Duration(c.Reclaim.Interval); iv > 0 && (iv < time.Minute || c.Reclaim.Signer == "" || c.Escrow == "") {
+		return fmt.Errorf("reclaim.interval %v: want at least 1m, with reclaim.signer and escrow set", iv)
 	}
 	for name, sc := range c.Signers {
 		n := 0
@@ -752,13 +761,14 @@ func (c *config) managedSpend() (int64, error) {
 
 // sessionManager is nil without managed clients; bind is called once the
 // A2A server exists.
-func (c *config) sessionManager(ch session.Chain, bind func(string, chain.Signer) error, log *slog.Logger) (*session.Manager, error) {
+func (c *config) sessionManager(ch session.Chain, bind func(string, chain.Signer, chain.Signer) error, log *slog.Logger) (*session.Manager, error) {
 	var agents []session.ManagedAgent
 	for _, cc := range c.Clients {
 		if sc := c.Signers[cc.Signer]; sc.Managed {
 			a := session.ManagedAgent{Name: cc.Name, Label: cc.Label, File: c.path(sc.SessionFile)}
 			if d := c.Demo; d != nil && d.Enabled && d.Client == cc.Name {
 				a.OwnerMaxTTL, a.Owners = time.Duration(d.KeyTTL), d.Owners
+				a.PerOwner, a.OwnersOnly = true, !d.OpenBinding
 			}
 			agents = append(agents, a)
 		}
@@ -799,7 +809,11 @@ func (c *config) serverConfig(m *session.Manager) (a2a.Config, error) {
 			if err != nil {
 				return a2a.Config{}, fmt.Errorf("client %s: %w", cc.Name, err)
 			}
-			out.Clients = append(out.Clients, a2a.ClientConfig{Name: cc.Name, TokenHash: h, Signer: s, Managed: true})
+			keys, err := m.Signers(cc.Name)
+			if err != nil {
+				return a2a.Config{}, fmt.Errorf("client %s: %w", cc.Name, err)
+			}
+			out.Clients = append(out.Clients, a2a.ClientConfig{Name: cc.Name, TokenHash: h, Signer: s, Keys: keys, Managed: true})
 			continue
 		}
 		s, err := c.signer(cc.Signer)

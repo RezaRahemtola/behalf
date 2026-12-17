@@ -78,7 +78,7 @@ func newSessions(t *testing.T) *sessFixture {
 	m, err := session.NewManager(session.ManagerConfig{
 		Chain: f.c, ChainID: "dev", Namespace: owner, SpendLimit: 4_000_000,
 		Agents: []session.ManagedAgent{{Name: "bridge-agent", Label: "Bridge agent", File: filepath.Join(f.dir, "bridge-agent.json")}},
-		Bind:   func(n string, s chain.Signer) error { f.binds[n] = s; return nil },
+		Bind:   func(n string, s, _ chain.Signer) error { f.binds[n] = s; return nil },
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {

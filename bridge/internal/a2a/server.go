@@ -203,6 +203,12 @@ func (s *Server) BindSigner(client string, signer chain.Signer) error {
 	return s.clients.bind(client, signer)
 }
 
+// BindKey gives managed client name key signer in place of prev, keeping
+// its other keys; signer becomes its default. Either may be zero.
+func (s *Server) BindKey(client string, signer, prev chain.Signer) error {
+	return s.clients.bindKey(client, signer, prev, false)
+}
+
 // URL is the A2A endpoint of the named agent.
 func (s *Server) URL(name string) string { return s.cfg.BaseURL + "/agents/" + name }
 
@@ -588,13 +594,14 @@ func (s *Server) importApproval(ctx context.Context, a *agent, id, evType string
 }
 
 // SendAs sends text to the named agent as client, as if over A2A with its
-// bearer token: the task is the client's, its txs signed by its signer.
-func (s *Server) SendAs(ctx context.Context, client, agentName, text string) (*sdk.Task, error) {
-	a, c, err := s.as(client, agentName)
+// bearer token: the task is the client's, its txs signed by its key key
+// ("" for its default).
+func (s *Server) SendAs(ctx context.Context, client, key, agentName, text string) (*sdk.Task, error) {
+	a, c, err := s.as(client, key, agentName)
 	if err != nil {
 		return nil, err
 	}
-	res, err := a.h.SendMessage(withPrincipal(ctx, c), &sdk.SendMessageRequest{Message: sdk.NewMessage(sdk.MessageRoleUser, sdk.NewTextPart(text))})
+	res, err := a.h.SendMessage(withKey(withPrincipal(ctx, c), key), &sdk.SendMessageRequest{Message: sdk.NewMessage(sdk.MessageRoleUser, sdk.NewTextPart(text))})
 	if err != nil {
 		return nil, err
 	}
@@ -605,24 +612,25 @@ func (s *Server) SendAs(ctx context.Context, client, agentName, text string) (*s
 	return t, nil
 }
 
-// CancelAs cancels client's task id on the named agent.
-func (s *Server) CancelAs(ctx context.Context, client, agentName, id string) error {
-	a, c, err := s.as(client, agentName)
+// CancelAs cancels client's task id on the named agent, signing with key
+// as SendAs.
+func (s *Server) CancelAs(ctx context.Context, client, key, agentName, id string) error {
+	a, c, err := s.as(client, key, agentName)
 	if err != nil {
 		return err
 	}
-	_, err = a.h.CancelTask(withPrincipal(ctx, c), &sdk.CancelTaskRequest{ID: sdk.TaskID(id)})
+	_, err = a.h.CancelTask(withKey(withPrincipal(ctx, c), key), &sdk.CancelTaskRequest{ID: sdk.TaskID(id)})
 	return err
 }
 
-func (s *Server) as(client, agentName string) (*agent, *client, error) {
+func (s *Server) as(client, key, agentName string) (*agent, *client, error) {
 	a := s.agent(agentName)
 	if a == nil {
 		return nil, nil, fmt.Errorf("agent %q not configured", agentName)
 	}
 	for _, c := range s.clients.list {
 		if c.cfg.Name == client {
-			if _, err := s.clients.signer(c); err != nil {
+			if _, err := s.clients.signerFor(c, key); err != nil {
 				return nil, nil, err
 			}
 			return a, c, nil

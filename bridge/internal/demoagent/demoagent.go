@@ -1,5 +1,6 @@
 // Package demoagent is a bridge-run agent the web app drives for the demo:
-// the managed client acting with the session key its owner gave it. It hires
+// the managed client acting with the session key a grant's owner gave it
+// (one key per owner). It hires
 // the paid inference agent (SubmitTask, Authorize, held payment) and makes
 // bare Authorize calls. Every spend is an Authorize by the agent's own
 // session key on a grant naming that key, so the grant's rules, enforced on
@@ -35,8 +36,8 @@ type Chain interface {
 
 // A2A is the bridge's A2A server, called in-process as the client.
 type A2A interface {
-	SendAs(ctx context.Context, client, agent, text string) (*sdk.Task, error)
-	CancelAs(ctx context.Context, client, agent, id string) error
+	SendAs(ctx context.Context, client, key, agent, text string) (*sdk.Task, error)
+	CancelAs(ctx context.Context, client, key, agent, id string) error
 }
 
 // Inference is the paid inference service, called in-process.
@@ -45,9 +46,9 @@ type Inference interface {
 	PayHeld(ctx context.Context, task, hold string) (*infer.Result, error)
 }
 
-// Signers gives the managed client's current session signer.
+// Signers gives the managed client's session key from an owner.
 type Signers interface {
-	Signer(name string) (chain.Signer, bool, error)
+	SignerFor(name, master string) (chain.Signer, bool, error)
 }
 
 // Config is the demo agent.
@@ -58,9 +59,10 @@ type Config struct {
 	// Injection is the payee the app's prompt-injection beat tries to pay;
 	// default DefaultInjection. Pay takes only Payee and Injection.
 	Injection string
-	// Owners are the only grant owners the agent acts for; empty refuses
-	// every action.
+	// Owners are the grant owners the agent acts for; with Open it acts for
+	// any owner that gave it a key. Owners' keys run the hosted demo.
 	Owners         []string
+	Open           bool
 	Escrow         string // r/behalf
 	InferenceAgent string // paid A2A agent name
 	InferenceRealm string // its realm: the hold's payee
@@ -68,9 +70,9 @@ type Config struct {
 	// must be at least MinHoldWindow, the inference service's minimum.
 	HoldWindow    time.Duration
 	MinHoldWindow time.Duration
-	// PerHour caps the agent's actions (hires and payments) an hour, over
-	// all grants: they all spend its one session key's fees and storage.
-	// Default DefaultPerHour.
+	// PerHour caps the agent's actions (hires and payments) an hour per
+	// owner, over all its grants: they all spend that owner's session key's
+	// fees and storage. Default DefaultPerHour.
 	PerHour int
 	TxOpts  chain.TxOpts
 	Chain   Chain
@@ -96,8 +98,8 @@ type Agent struct {
 	cfg Config
 
 	mu   sync.Mutex
-	runs []time.Time     // action times within the last hour, any grant
-	busy map[string]bool // grant -> an action is running
+	runs map[string][]time.Time // owner -> action times within the last hour
+	busy map[string]bool        // grant -> an action is running
 }
 
 // DefaultInjection is the injected payee: a valid address no demo grant
@@ -142,14 +144,21 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Agent{cfg: cfg, busy: map[string]bool{}}, nil
+	return &Agent{cfg: cfg, runs: map[string][]time.Time{}, busy: map[string]bool{}}, nil
 }
 
 // Info is what the app shows of the agent.
 type Info struct {
-	Client  string `json:"client"`
-	Address string `json:"address,omitempty"` // its session key; empty while unbound
-	Payee   string `json:"payee,omitempty"`
+	Client string `json:"client"`
+	// Address is its session key from the owner asked about; empty when it
+	// holds none.
+	Address string `json:"address,omitempty"`
+	// Hosted are Owners' keys: the hosted demo runs on their grants.
+	Hosted []Hosted `json:"hosted,omitempty"`
+	// Open: any owner may give it a key; otherwise only Owners.
+	Open   bool     `json:"open"`
+	Owners []string `json:"owners,omitempty"`
+	Payee  string   `json:"payee,omitempty"`
 	// Injection is the payee the prompt-injection beat names.
 	Injection string `json:"injection"`
 	// Inference is the realm it hires.
@@ -157,10 +166,25 @@ type Info struct {
 	PerHour   int    `json:"perHour"`
 }
 
-func (a *Agent) Info() Info {
-	out := Info{Client: a.cfg.Client, Payee: a.cfg.Payee, Injection: a.cfg.Injection, Inference: a.cfg.InferenceRealm, PerHour: a.cfg.PerHour}
-	if s, ok, err := a.cfg.Signers.Signer(a.cfg.Client); ok && err == nil {
-		out.Address = s.Key().String()
+// Hosted is an owner's key the hosted demo runs on.
+type Hosted struct {
+	Owner   string `json:"owner"`
+	Address string `json:"address"`
+}
+
+// Info is the agent as owner ("" for none) sees it.
+func (a *Agent) Info(owner string) Info {
+	out := Info{Client: a.cfg.Client, Open: a.cfg.Open, Owners: a.cfg.Owners, Payee: a.cfg.Payee, Injection: a.cfg.Injection,
+		Inference: a.cfg.InferenceRealm, PerHour: a.cfg.PerHour}
+	if owner != "" {
+		if s, ok, err := a.cfg.Signers.SignerFor(a.cfg.Client, owner); ok && err == nil {
+			out.Address = s.Key().String()
+		}
+	}
+	for _, o := range a.cfg.Owners {
+		if s, ok, err := a.cfg.Signers.SignerFor(a.cfg.Client, o); ok && err == nil {
+			out.Hosted = append(out.Hosted, Hosted{Owner: o, Address: s.Key().String()})
+		}
 	}
 	return out
 }
@@ -194,14 +218,15 @@ func (a *Agent) Hire(ctx context.Context, grant, prompt string) (*Hired, error) 
 		return nil, err
 	}
 	defer done()
-	t, err := a.cfg.A2A.SendAs(ctx, a.cfg.Client, a.cfg.InferenceAgent, prompt)
+	key := s.Key().String()
+	t, err := a.cfg.A2A.SendAs(ctx, a.cfg.Client, key, a.cfg.InferenceAgent, prompt)
 	if err != nil {
 		return nil, refuse(502, "chain", "SubmitTask: "+err.Error())
 	}
 	id := string(t.ID)
 	// Chain calls from here on outlive a client that hangs up.
 	ctx = context.WithoutCancel(ctx)
-	cancelTask := func() { _ = a.cfg.A2A.CancelAs(ctx, a.cfg.Client, a.cfg.InferenceAgent, id) }
+	cancelTask := func() { _ = a.cfg.A2A.CancelAs(ctx, a.cfg.Client, key, a.cfg.InferenceAgent, id) }
 	if t.Status.State != sdk.TaskStateInputRequired {
 		if !t.Status.State.Terminal() {
 			cancelTask()
@@ -287,15 +312,12 @@ func (a *Agent) authorize(ctx context.Context, s chain.Signer, grant, payee, amo
 	return res, tx, nil
 }
 
-// begin checks the agent is bound and grant is a live grant to its key,
-// then takes one of the grant's hourly actions; done ends the action.
+// begin checks grant is a live grant of an owner the agent acts for, to its
+// key from that owner, then takes one of the owner's hourly actions; done
+// ends the action.
 func (a *Agent) begin(ctx context.Context, grant string) (chain.Signer, func(), error) {
 	if !canonicalUint(grant) {
 		return chain.Signer{}, nil, refuse(400, "invalid", "grant must be a grant id")
-	}
-	s, ok, err := a.cfg.Signers.Signer(a.cfg.Client)
-	if err != nil || !ok {
-		return chain.Signer{}, nil, refuse(409, "unbound", "the demo agent has no session yet: give it one in the Behalf app")
 	}
 	raw, err := a.cfg.Chain.QEval(ctx, a.cfg.Escrow, "GetGrant("+grant+")")
 	if err != nil {
@@ -309,8 +331,12 @@ func (a *Agent) begin(ctx context.Context, grant string) (chain.Signer, func(), 
 	if raw == "{}" || json.Unmarshal([]byte(raw), &g) != nil {
 		return chain.Signer{}, nil, refuse(404, "no_grant", "no grant "+grant)
 	}
-	if !slices.Contains(a.cfg.Owners, g.Owner) {
+	if !a.cfg.Open && !slices.Contains(a.cfg.Owners, g.Owner) {
 		return chain.Signer{}, nil, refuse(403, "owner_not_allowed", "the demo agent does not act for grant "+grant+"'s owner on this bridge")
+	}
+	s, ok, err := a.cfg.Signers.SignerFor(a.cfg.Client, g.Owner)
+	if err != nil || !ok {
+		return chain.Signer{}, nil, refuse(409, "unbound", "the demo agent has no session from grant "+grant+"'s owner yet: give it one in the Behalf app")
 	}
 	if g.Agent != s.Key().String() {
 		return chain.Signer{}, nil, refuse(403, "wrong_grant", "grant "+grant+" is not for the demo agent's key "+s.Key().String())
@@ -318,7 +344,7 @@ func (a *Agent) begin(ctx context.Context, grant string) (chain.Signer, func(), 
 	if g.Revoked {
 		return chain.Signer{}, nil, refuse(409, "revoked", "grant "+grant+" is revoked")
 	}
-	if err := a.take(grant); err != nil {
+	if err := a.take(g.Owner, grant); err != nil {
 		return chain.Signer{}, nil, err
 	}
 	return s, func() {
@@ -328,24 +354,30 @@ func (a *Agent) begin(ctx context.Context, grant string) (chain.Signer, func(), 
 	}, nil
 }
 
-// take counts an action against the agent's hourly cap; one action per
-// grant runs at a time.
-func (a *Agent) take(grant string) error {
+// take counts an action against owner's hourly cap; one action per grant
+// runs at a time.
+func (a *Agent) take(owner, grant string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.cfg.Now()
-	i := 0
-	for i < len(a.runs) && now.Sub(a.runs[i]) >= time.Hour {
-		i++
+	for o, runs := range a.runs {
+		i := 0
+		for i < len(runs) && now.Sub(runs[i]) >= time.Hour {
+			i++
+		}
+		if i == len(runs) {
+			delete(a.runs, o)
+		} else {
+			a.runs[o] = runs[i:]
+		}
 	}
-	a.runs = a.runs[i:]
 	if a.busy[grant] {
 		return refuse(409, "busy", "the demo agent is already acting on grant "+grant)
 	}
-	if len(a.runs) >= a.cfg.PerHour {
-		return refuse(429, "cap", fmt.Sprintf("the demo agent acts at most %d times an hour", a.cfg.PerHour))
+	if len(a.runs[owner]) >= a.cfg.PerHour {
+		return refuse(429, "cap", fmt.Sprintf("the demo agent acts at most %d times an hour for one owner", a.cfg.PerHour))
 	}
-	a.runs = append(a.runs, now)
+	a.runs[owner] = append(a.runs[owner], now)
 	a.busy[grant] = true
 	return nil
 }

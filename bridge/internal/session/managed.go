@@ -21,7 +21,8 @@ import (
 // gives through the web app: Prepare draws the key and keeps it pending,
 // the owner signs MsgCreateSession for it, Commit checks the session on
 // chain and binds the client to it. An agent stays bound to its owner until
-// that owner's session for it is revoked or expired.
+// that owner's session for it is revoked or expired. A PerOwner agent holds
+// one such binding per owner at once.
 
 // ManagedAgent is one bridge-run client.
 type ManagedAgent struct {
@@ -31,6 +32,24 @@ type ManagedAgent struct {
 	// OwnerMaxTTL replaces the manager's MaxTTL for keys of Owners.
 	OwnerMaxTTL time.Duration
 	Owners      []string
+	// PerOwner binds one key per master at a time, each in its own file
+	// under OwnersDir(File); otherwise the agent holds one key, in File.
+	PerOwner bool
+	// OwnersOnly refuses keys from masters not in Owners.
+	OwnersOnly bool
+}
+
+// OwnersDir holds a PerOwner agent's key files, one per master.
+func OwnersDir(file string) string {
+	return strings.TrimSuffix(file, ".json") + ".owners"
+}
+
+// keyFile is where a's key from master lives once bound.
+func (a ManagedAgent) keyFile(master string) string {
+	if !a.PerOwner {
+		return a.File
+	}
+	return filepath.Join(OwnersDir(a.File), master+".json")
 }
 
 // maxTTL is the longest key a may take from master.
@@ -54,6 +73,11 @@ type AgentInfo struct {
 	MaxTTLSeconds      int64    `json:"maxTtlSeconds"`
 	OwnerMaxTTLSeconds int64    `json:"ownerMaxTtlSeconds,omitempty"`
 	Owners             []string `json:"owners,omitempty"`
+	// PerOwner agents report the binding of the owner asked about; Keys
+	// lists every bound key.
+	PerOwner   bool     `json:"perOwner,omitempty"`
+	OwnersOnly bool     `json:"ownersOnly,omitempty"`
+	Keys       []string `json:"keys,omitempty"`
 }
 
 // Prepared is a pending key as the owner signs it; it holds no secret.
@@ -75,8 +99,9 @@ type ManagerConfig struct {
 	// SpendLimit (ugnot) is every managed session's limit.
 	SpendLimit int64
 	Agents     []ManagedAgent
-	// Bind swaps the signer of an A2A client (a2a.Server.BindSigner).
-	Bind func(client string, s chain.Signer) error
+	// Bind gives an A2A client key s in place of prev (a2a.Server.BindKey);
+	// either may be zero.
+	Bind func(client string, s, prev chain.Signer) error
 	// MaxTTL caps a session's lifetime; default DefaultManagedTTL.
 	MaxTTL time.Duration
 	// PendingTTL is how long a prepared key waits for its session; default
@@ -99,6 +124,8 @@ var (
 	ErrUnknownAgent = errors.New("not a bridge agent")
 	// ErrBusy refuses a prepare while too many keys wait for their session.
 	ErrBusy = errors.New("too many keys are waiting for their session; try again in a few minutes")
+	// ErrNotAllowed refuses a master an OwnersOnly agent does not list.
+	ErrNotAllowed = errors.New("this agent takes keys only from its listed owners")
 )
 
 // BoundError refuses to rebind an agent whose current owner's session is
@@ -120,7 +147,7 @@ type Manager struct {
 	locks map[string]*sync.Mutex
 
 	mu    sync.Mutex
-	bound map[string]*KeyFile // agent -> key in use
+	bound map[string]map[string]*KeyFile // agent -> master -> key in use
 	// requester of each pending key's address, for MaxPendingRequester.
 	requester map[string]string
 }
@@ -149,7 +176,7 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 	if cfg.SpendLimit <= 0 {
 		return nil, errors.New("managed agents need a positive spend limit")
 	}
-	m := &Manager{cfg: cfg, bound: map[string]*KeyFile{}, requester: map[string]string{}, locks: map[string]*sync.Mutex{}}
+	m := &Manager{cfg: cfg, bound: map[string]map[string]*KeyFile{}, requester: map[string]string{}, locks: map[string]*sync.Mutex{}}
 	names, files := map[string]bool{}, map[string]bool{}
 	for _, a := range cfg.Agents {
 		if a.Name == "" || names[a.Name] || a.File == "" || files[a.File] {
@@ -157,19 +184,60 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 		}
 		names[a.Name], files[a.File] = true, true
 		m.locks[a.Name] = &sync.Mutex{}
-		kf, err := ReadKeyFile(a.File)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+		m.bound[a.Name] = map[string]*KeyFile{}
+		if err := m.load(a); err != nil {
 			return nil, fmt.Errorf("managed agent %s: %w", a.Name, err)
 		}
-		if kf.ChainID != "" && kf.ChainID != cfg.ChainID {
-			return nil, fmt.Errorf("managed agent %s: key is for chain %s, not %s", a.Name, kf.ChainID, cfg.ChainID)
-		}
-		m.bound[a.Name] = kf
 	}
 	return m, nil
+}
+
+// load reads a's bindings. A PerOwner agent's File, from when it held one
+// key, moves to its owner's file unless that one exists.
+func (m *Manager) load(a ManagedAgent) error {
+	read := func(p string) error {
+		kf, err := ReadKeyFile(p)
+		if err != nil {
+			return err
+		}
+		if kf.ChainID != "" && kf.ChainID != m.cfg.ChainID {
+			return fmt.Errorf("key is for chain %s, not %s", kf.ChainID, m.cfg.ChainID)
+		}
+		m.bound[a.Name][kf.Master] = kf
+		return nil
+	}
+	if !a.PerOwner {
+		if err := read(a.File); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if kf, err := ReadKeyFile(a.File); err == nil {
+		if dst := a.keyFile(kf.Master); !exists(dst) {
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				return err
+			}
+			if err := os.Rename(a.File, dst); err != nil {
+				return err
+			}
+		} else {
+			m.cfg.Logger.Warn("single key file left unused: its owner has a newer one", "file", a.File, "owner", kf.Master)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	paths, _ := filepath.Glob(filepath.Join(OwnersDir(a.File), "*.json"))
+	for _, p := range paths {
+		if err := read(p); err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+	}
+	return nil
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 func (m *Manager) agent(name string) (ManagedAgent, bool) {
@@ -181,10 +249,28 @@ func (m *Manager) agent(name string) (ManagedAgent, bool) {
 	return ManagedAgent{}, false
 }
 
-// Signer is the bound signer of agent at start; ok is false while unbound.
+// current is a's key in use for master (any master unless PerOwner); m.mu
+// must be held.
+func (m *Manager) current(a ManagedAgent, master string) *KeyFile {
+	if a.PerOwner {
+		return m.bound[a.Name][master]
+	}
+	for _, kf := range m.bound[a.Name] {
+		return kf
+	}
+	return nil
+}
+
+// Signer is agent's default signer: its key, or a PerOwner agent's key
+// expiring last; ok is false while unbound.
 func (m *Manager) Signer(agent string) (s chain.Signer, ok bool, err error) {
 	m.mu.Lock()
-	kf := m.bound[agent]
+	var kf *KeyFile
+	for _, k := range m.bound[agent] {
+		if kf == nil || k.ExpiresAt > kf.ExpiresAt || (k.ExpiresAt == kf.ExpiresAt && k.Master < kf.Master) {
+			kf = k
+		}
+	}
 	m.mu.Unlock()
 	if kf == nil {
 		return chain.Signer{}, false, nil
@@ -193,28 +279,71 @@ func (m *Manager) Signer(agent string) (s chain.Signer, ok bool, err error) {
 	return s, err == nil, err
 }
 
-func (m *Manager) info(a ManagedAgent, kf *KeyFile) AgentInfo {
+// SignerFor is agent's key from master; ok is false when it holds none.
+func (m *Manager) SignerFor(agent, master string) (s chain.Signer, ok bool, err error) {
+	m.mu.Lock()
+	kf := m.bound[agent][master]
+	m.mu.Unlock()
+	if kf == nil {
+		return chain.Signer{}, false, nil
+	}
+	s, err = kf.Signer()
+	return s, err == nil, err
+}
+
+// Signers are all of agent's bound keys, by master.
+func (m *Manager) Signers(agent string) ([]chain.Signer, error) {
+	m.mu.Lock()
+	kfs := make([]*KeyFile, 0, len(m.bound[agent]))
+	for _, kf := range m.bound[agent] {
+		kfs = append(kfs, kf)
+	}
+	m.mu.Unlock()
+	slices.SortFunc(kfs, func(x, y *KeyFile) int { return strings.Compare(x.Master, y.Master) })
+	var out []chain.Signer
+	for _, kf := range kfs {
+		s, err := kf.Signer()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// info is a's state as owner sees it; m.mu must be held.
+func (m *Manager) info(a ManagedAgent, owner string) AgentInfo {
 	label := a.Label
 	if label == "" {
 		label = a.Name
 	}
-	out := AgentInfo{Name: a.Name, Label: label, MaxTTLSeconds: int64(m.cfg.MaxTTL / time.Second)}
+	out := AgentInfo{Name: a.Name, Label: label, MaxTTLSeconds: int64(m.cfg.MaxTTL / time.Second), PerOwner: a.PerOwner, OwnersOnly: a.OwnersOnly}
 	if a.OwnerMaxTTL > 0 && len(a.Owners) > 0 {
-		out.OwnerMaxTTLSeconds, out.Owners = int64(a.OwnerMaxTTL/time.Second), a.Owners
+		out.OwnerMaxTTLSeconds = int64(a.OwnerMaxTTL / time.Second)
 	}
-	if kf != nil {
+	if (a.OwnerMaxTTL > 0 || a.OwnersOnly) && len(a.Owners) > 0 {
+		out.Owners = a.Owners
+	}
+	if a.PerOwner {
+		for _, kf := range m.bound[a.Name] {
+			out.Keys = append(out.Keys, kf.Address)
+		}
+		slices.Sort(out.Keys)
+	}
+	if kf := m.current(a, owner); kf != nil {
 		out.Bound, out.Address, out.Master, out.ExpiresAt = true, kf.Address, kf.Master, kf.ExpiresAt
 	}
 	return out
 }
 
-// Agents lists the managed agents in config order.
-func (m *Manager) Agents() []AgentInfo {
+// Agents lists the managed agents in config order, a PerOwner agent with
+// owner's binding.
+func (m *Manager) Agents(owner string) []AgentInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]AgentInfo, 0, len(m.cfg.Agents))
 	for _, a := range m.cfg.Agents {
-		out = append(out, m.info(a, m.bound[a.Name]))
+		out = append(out, m.info(a, owner))
 	}
 	return out
 }
@@ -223,9 +352,11 @@ func (m *Manager) Agents() []AgentInfo {
 func (m *Manager) Managed(address string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, kf := range m.bound {
-		if kf.Address == address {
-			return true
+	for _, kfs := range m.bound {
+		for _, kf := range kfs {
+			if kf.Address == address {
+				return true
+			}
 		}
 	}
 	return false
@@ -248,10 +379,11 @@ func (m *Manager) live(ctx context.Context, kf *KeyFile) (bool, error) {
 	return slices.ContainsFunc(ss, func(s chain.Session) bool { return s.Address.String() == kf.Address && !s.Expired(now) }), nil
 }
 
-// free refuses with a BoundError while agent's current session is live.
-func (m *Manager) free(ctx context.Context, agent string) error {
+// free refuses with a BoundError while a's current session for master is
+// live.
+func (m *Manager) free(ctx context.Context, a ManagedAgent, master string) error {
 	m.mu.Lock()
-	kf := m.bound[agent]
+	kf := m.current(a, master)
 	m.mu.Unlock()
 	if kf == nil {
 		return nil
@@ -280,10 +412,13 @@ func (m *Manager) Prepare(ctx context.Context, agent string, master crypto.Addre
 	if !ok {
 		return nil, ErrUnknownAgent
 	}
+	if a.OwnersOnly && !slices.Contains(a.Owners, master.String()) {
+		return nil, ErrNotAllowed
+	}
 	l := m.locks[agent]
 	l.Lock()
 	defer l.Unlock()
-	if err := m.free(ctx, agent); err != nil {
+	if err := m.free(ctx, a, master.String()); err != nil {
 		return nil, err
 	}
 	if err := m.sweep(ctx, a, requester, master.String(), replaces); err != nil {
@@ -362,9 +497,10 @@ func (m *Manager) drop(w waiting) {
 }
 
 // sweep resolves agent a's pending keys: the oldest key its master signed
-// is bound right away (the agent is free: the caller checked); a key not
-// signed past PendingTTL is dropped; a key whose state the chain can't
-// tell is kept; replaces is dropped per Prepare. Then it refuses with
+// is bound right away (the agent is free for master: the caller checked);
+// a PerOwner agent binds other masters' signed keys too, dropping those of
+// a master it is still bound to; a key not signed past PendingTTL is
+// dropped; a key whose state the chain can't tell is kept; replaces is dropped per Prepare. Then it refuses with
 // ErrBusy when a cap is reached, or with a BoundError when it bound the
 // agent. a's lock must be held.
 func (m *Manager) sweep(ctx context.Context, a ManagedAgent, requester, master, replaces string) error {
@@ -381,6 +517,19 @@ func (m *Manager) sweep(ctx context.Context, a ManagedAgent, requester, master, 
 		}
 		signed, err := m.signed(ctx, w.kf, now)
 		switch {
+		case err == nil && signed && a.PerOwner && w.kf.Master != master:
+			var be *BoundError
+			switch ferr := m.free(ctx, a, w.kf.Master); {
+			case errors.As(ferr, &be):
+				m.drop(w)
+				continue
+			case ferr == nil:
+				addr, _ := crypto.AddressFromBech32(w.kf.Address)
+				if _, err := m.bindLocked(ctx, a, addr); err != nil {
+					return err
+				}
+				continue
+			}
 		case err == nil && signed:
 			addr, _ := crypto.AddressFromBech32(w.kf.Address)
 			info, err := m.bindLocked(ctx, a, addr)
@@ -421,21 +570,34 @@ func (m *Manager) Commit(ctx context.Context, agent string, address crypto.Addre
 	l.Lock()
 	defer l.Unlock()
 	m.mu.Lock()
-	cur := m.bound[agent]
-	m.mu.Unlock()
-	if cur != nil && cur.Address == address.String() {
-		return m.info(a, cur), nil
+	for master, kf := range m.bound[agent] {
+		if kf.Address == address.String() {
+			defer m.mu.Unlock()
+			return m.info(a, master), nil
+		}
 	}
-	if err := m.free(ctx, agent); err != nil {
+	m.mu.Unlock()
+	master := ""
+	if a.PerOwner {
+		kf, err := ReadKeyFile(PendingPath(a.File, address.String()))
+		if errors.Is(err, os.ErrNotExist) {
+			return AgentInfo{}, ErrNoPending
+		}
+		if err != nil {
+			return AgentInfo{}, err
+		}
+		master = kf.Master
+	}
+	if err := m.free(ctx, a, master); err != nil {
 		return AgentInfo{}, err
 	}
 	return m.bindLocked(ctx, a, address)
 }
 
 // bindLocked binds a to the verified pending key of address, then makes it
-// a's key file; the agent must be free and a's lock held. The master's
-// other waiting keys of a that it signed are dropped: one binding per
-// signature round, so a master can't keep spare signed keys in the queue.
+// a's key file (its master's, PerOwner); the agent must be free for that
+// master and a's lock held. The master's other waiting keys of a that it
+// signed are dropped: one binding per signature round, so a master can't keep spare signed keys in the queue.
 func (m *Manager) bindLocked(ctx context.Context, a ManagedAgent, address crypto.Address) (AgentInfo, error) {
 	kf, err := Verify(ctx, m.cfg.Chain, a.File, address)
 	if err != nil {
@@ -446,27 +608,30 @@ func (m *Manager) bindLocked(ctx context.Context, a ManagedAgent, address crypto
 		return AgentInfo{}, err
 	}
 	m.mu.Lock()
-	prev := m.bound[a.Name]
+	prev := m.current(a, kf.Master)
 	m.mu.Unlock()
-	if err := m.cfg.Bind(a.Name, s); err != nil {
+	back := chain.Signer{}
+	if prev != nil {
+		if ps, perr := prev.Signer(); perr == nil {
+			back = ps
+		}
+	}
+	if err := m.cfg.Bind(a.Name, s, back); err != nil {
 		return AgentInfo{}, fmt.Errorf("bind %s: %w", a.Name, err)
 	}
-	if err := Promote(a.File, kf.Address); errors.Is(err, ErrNotDurable) {
+	if err := PromoteTo(a.File, kf.Address, a.keyFile(kf.Master)); errors.Is(err, ErrNotDurable) {
 		m.cfg.Logger.Warn("managed key saved but not synced", "agent", a.Name, "err", err)
 	} else if err != nil {
-		back := chain.Signer{}
-		if prev != nil {
-			if ps, perr := prev.Signer(); perr == nil {
-				back = ps
-			}
-		}
-		if berr := m.cfg.Bind(a.Name, back); berr != nil {
+		if berr := m.cfg.Bind(a.Name, back, s); berr != nil {
 			m.cfg.Logger.Error("rolling back a bind failed", "agent", a.Name, "err", berr)
 		}
 		return AgentInfo{}, fmt.Errorf("save %s key: %w", a.Name, err)
 	}
 	m.mu.Lock()
-	m.bound[a.Name] = kf
+	if !a.PerOwner {
+		clear(m.bound[a.Name])
+	}
+	m.bound[a.Name][kf.Master] = kf
 	delete(m.requester, kf.Address)
 	m.mu.Unlock()
 	if now, err := m.cfg.Chain.BlockTime(ctx); err == nil {
@@ -479,15 +644,18 @@ func (m *Manager) bindLocked(ctx context.Context, a ManagedAgent, address crypto
 		}
 	}
 	m.cfg.Logger.Info("managed session bound", "agent", a.Name, "master", kf.Master, "address", kf.Address)
-	return m.info(a, kf), nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.info(a, kf.Master), nil
 }
 
-// Unbind removes agent's key file and every waiting key (operator command;
-// the running bridge keeps its signer until restarted).
+// Unbind removes agent's key files and every waiting key (operator command;
+// the running bridge keeps its signers until restarted).
 func Unbind(a ManagedAgent) ([]string, error) {
 	var removed []string
 	paths, _ := filepath.Glob(filepath.Join(PendingDir(a.File), "*.json"))
-	for _, p := range append(paths, a.File) {
+	owned, _ := filepath.Glob(filepath.Join(OwnersDir(a.File), "*.json"))
+	for _, p := range append(append(paths, owned...), a.File) {
 		if err := os.Remove(p); err == nil {
 			removed = append(removed, p)
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -495,5 +663,6 @@ func Unbind(a ManagedAgent) ([]string, error) {
 		}
 	}
 	os.Remove(PendingDir(a.File))
+	os.Remove(OwnersDir(a.File))
 	return removed, nil
 }

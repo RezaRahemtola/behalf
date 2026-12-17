@@ -154,7 +154,13 @@ type apiConfig struct {
 	Demo *demoagent.Info `json:"demo,omitempty"`
 }
 
+// apiConfig shows bridge agents and the demo agent as ?owner= sees them.
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
+	owner, ok := ownerParam(r)
+	if !ok {
+		badRequest(w, "owner must be a g1 address")
+		return
+	}
 	agents := s.cfg.Agents
 	if agents == nil {
 		agents = []RealmAgent{}
@@ -165,10 +171,10 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 		Gas: GasTable(), Agents: agents, Sizing: sessionSizing(), BridgeAgents: []session.AgentInfo{},
 	}
 	if s.cfg.BridgeAgents != nil {
-		out.BridgeAgents = s.cfg.BridgeAgents.Agents()
+		out.BridgeAgents = s.cfg.BridgeAgents.Agents(owner)
 	}
 	if s.cfg.Demo != nil {
-		i := s.cfg.Demo.Info()
+		i := s.cfg.Demo.Info(owner)
 		out.Demo = &i
 	}
 	bz, err := json.Marshal(out)

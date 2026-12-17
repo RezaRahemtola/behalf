@@ -56,7 +56,7 @@ func TestManagedAgentSession(t *testing.T) {
 	mgr, err := session.NewManager(session.ManagerConfig{
 		Chain: e.c, ChainID: "dev", Namespace: ns, SpendLimit: 5_000_000,
 		Agents: []session.ManagedAgent{{Name: "agent", Label: "E2E agent", File: filepath.Join(dir, "agent.json")}},
-		Bind:   b.srv.BindSigner,
+		Bind:   b.srv.BindKey,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
 	if err != nil {

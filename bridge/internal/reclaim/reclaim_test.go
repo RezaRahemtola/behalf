@@ -168,3 +168,51 @@ func TestFailStranded(t *testing.T) {
 		}
 	}
 }
+
+type fakeHistory struct {
+	head  int64
+	evs   []events.Event
+	reads [][2]int64
+}
+
+func (h *fakeHistory) Head(context.Context) (int64, error) { return h.head, nil }
+
+func (h *fakeHistory) History(_ context.Context, _ string, _ []string, from, to int64) ([]events.Event, error) {
+	h.reads = append(h.reads, [2]int64{from, to})
+	var out []events.Event
+	for _, e := range h.evs {
+		if e.Height >= from && e.Height <= to {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// A Loop searches its lookback once, then only new blocks, and keeps the
+// holds still held for the next run.
+func TestLoop(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	f := &fakeChain{now: now, holds: map[string]Hold{
+		"1/a": {Grant: 1, State: "held", Deadline: now.Unix() - 10},
+		"1/b": {Grant: 1, State: "held", Deadline: now.Unix() + 10},
+	}}
+	at := func(e events.Event, h int64) events.Event { e.Height = h; return e }
+	h := &fakeHistory{head: 100, evs: []events.Event{at(ev("HoldAuthorized", "1/a"), 95), at(ev("HoldAuthorized", "1/b"), 96)}}
+	l := &Loop{Chain: f, Events: h, Escrow: "esc", Interval: time.Minute, Lookback: 10, Max: 5}
+	if n, err := l.Once(context.Background()); n != 1 || err != nil || !reflect.DeepEqual(l.open, []string{"1/b"}) {
+		t.Fatalf("first run %d %v open %v", n, err, l.open)
+	}
+	f.now = now.Add(time.Minute)
+	h.head = 110
+	h.evs = append(h.evs, at(ev("HoldAuthorized", "2/c"), 105))
+	f.holds["2/c"] = Hold{Grant: 2, State: "held", Deadline: now.Unix()}
+	if n, err := l.Once(context.Background()); n != 2 || err != nil || len(l.open) != 0 {
+		t.Fatalf("second run %d %v open %v", n, err, l.open)
+	}
+	if want := [][2]int64{{91, 100}, {101, 110}}; !reflect.DeepEqual(h.reads, want) {
+		t.Fatalf("reads %v", h.reads)
+	}
+	if !reflect.DeepEqual(f.calls, []string{"Reclaim 1/a", "Reclaim 1/b", "Reclaim 2/c"}) {
+		t.Fatalf("calls %v", f.calls)
+	}
+}

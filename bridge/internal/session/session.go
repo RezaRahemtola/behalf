@@ -378,12 +378,18 @@ var syncDir = func(dir string) error {
 // Promote renames the pending key of address to out, replacing out, and
 // syncs the directory so the rename survives a crash. An error wrapping
 // ErrNotDurable means the rename happened.
-func Promote(out, address string) error {
-	if err := os.Rename(PendingPath(out, address), out); err != nil {
+func Promote(out, address string) error { return PromoteTo(out, address, out) }
+
+// PromoteTo is Promote with the key moved to file instead of out.
+func PromoteTo(out, address, file string) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	if err := os.Rename(PendingPath(out, address), file); err != nil {
 		return err
 	}
 	os.Remove(PendingDir(out))
-	if err := syncDir(filepath.Dir(out)); err != nil {
+	if err := syncDir(filepath.Dir(file)); err != nil {
 		return fmt.Errorf("%w: %w", ErrNotDurable, err)
 	}
 	return nil
