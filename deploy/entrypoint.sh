@@ -76,12 +76,14 @@ jq -n \
 	--arg llmBase "$llmBase" --arg llmModel "$llmModel" --arg apiKeyFile "$apiKeyFile" \
 	--argjson maxTokens "${BEHALF_LLM_MAX_TOKENS:-256}" \
 	--argjson demo "${DEMO_ENABLED:-true}" --argjson owners "$owners" --arg payee "${DEMO_PAYEE:-}" \
-	--argjson perHour "${DEMO_PER_HOUR:-4}" --arg keyTTL "${DEMO_KEY_TTL:-}" \
+	--argjson perHour "${DEMO_PER_HOUR:-4}" --arg keyTTL "${DEMO_KEY_TTL:-}" --argjson openBinding "${DEMO_OPEN_BINDING:-false}" \
 	--argjson rpcRate "${BEHALF_RPC_RATE:-5}" --arg feedPoll "${BEHALF_FEED_POLL_INTERVAL:-5s}" \
+	--arg gasFee "${BEHALF_GAS_FEE:-100000ugnot}" --argjson gasWanted "${BEHALF_GAS_WANTED:-50000000}" \
+	--arg reclaimEvery "${BEHALF_RECLAIM_INTERVAL:-}" \
 	'{
 	listen: $listen, baseURL: $base, rpc: $rpc, chainId: $chain, indexerWS: $indexer,
 	namespace: $ns, escrow: "gno.land/r/{ns}/behalf/v1", default: "names",
-	gas: {fee: "100000ugnot", wanted: 50000000},
+	gas: {fee: $gasFee, wanted: $gasWanted},
 	pollInterval: "2s", rateLimit: {perSecond: 5, burst: 20}, maxOpenTasks: 32,
 	rpcRateLimit: {perSecond: $rpcRate}, feed: {pollInterval: $feedPoll},
 	cache: {taskTTL: "1h", maxTasks: 10000}, approvalsLookback: 50000,
@@ -97,7 +99,7 @@ jq -n \
 		{name: "approvals", realm: "gno.land/r/{ns}/behalf/v1", kind: "approvals"}
 	],
 	sessions: {dir: "\($data)/sessions"},
-	reclaim: {signer: "operator"},
+	reclaim: ({signer: "operator"} + (if $reclaimEvery == "" then {} else {interval: $reclaimEvery} end)),
 	web: ({
 		gnoweb: $gnoweb,
 		app: {enabled: true, rpcPublic: $rpcPublic},
@@ -105,7 +107,7 @@ jq -n \
 		rateLimit: {perSecond: 2, burst: 10},
 		trustForwardedFor: $trustXFF
 	} + (if $push == null then {} else {push: $push} end)),
-	demo: ({enabled: $demo, client: "app-agent", owners: $owners, perHour: $perHour}
+	demo: ({enabled: $demo, client: "app-agent", owners: $owners, perHour: $perHour, openBinding: $openBinding}
 		+ (if $payee == "" then {} else {payee: $payee} end)
 		+ (if $keyTTL == "" then {} else {keyTTL: $keyTTL} end)),
 	inference: ({

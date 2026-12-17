@@ -1,4 +1,5 @@
-# Hosted bridge on onyx-1 (Dokploy compose). Only behalfd is public: its
+# Hosted bridge (Dokploy compose), onyx-1 unless the chain variables say
+# otherwise. Only behalfd is public: its
 # domain is set in Dokploy's Domains tab (service behalfd, port 8090), which
 # adds the Traefik labels and dokploy-network. Variables: bridge/README.md
 # "Hosting".
@@ -14,6 +15,16 @@ services:
       BEHALF_BASE_URL: ${BEHALF_BASE_URL:-https://behalf.reza.dev}
       BEHALF_NAMESPACE: ${BEHALF_NAMESPACE:-g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4}
       BEHALF_RPC: ${BEHALF_RPC:-https://rpc.onyx.testnets.gno.land:443}
+      BEHALF_RPC_PUBLIC: ${BEHALF_RPC_PUBLIC:-}
+      BEHALF_CHAIN_ID: ${BEHALF_CHAIN_ID:-onyx-1}
+      BEHALF_INDEXER_WS: ${BEHALF_INDEXER_WS:-wss://indexer.onyx.testnets.gno.land/graphql/query}
+      BEHALF_GNOWEB: ${BEHALF_GNOWEB:-https://onyx.testnets.gno.land}
+      # Set but empty disables gnotif.
+      BEHALF_GNOTIF_SERVER: ${BEHALF_GNOTIF_SERVER-https://gnotif.xyz/onyx}
+      BEHALF_GNOTIF_NETWORK: ${BEHALF_GNOTIF_NETWORK:-onyx}
+      BEHALF_GAS_FEE: ${BEHALF_GAS_FEE:-100000ugnot}
+      BEHALF_GAS_WANTED: ${BEHALF_GAS_WANTED:-50000000}
+      BEHALF_RECLAIM_INTERVAL: ${BEHALF_RECLAIM_INTERVAL-30m}
       BEHALF_TRUST_FORWARDED_FOR: ${BEHALF_TRUST_FORWARDED_FOR:-true}
       BEHALF_RPC_RATE: ${BEHALF_RPC_RATE:-5}
       BEHALF_FEED_POLL_INTERVAL: ${BEHALF_FEED_POLL_INTERVAL:-5s}
@@ -32,6 +43,7 @@ services:
       DEMO_PAYEE: ${DEMO_PAYEE:-}
       DEMO_PER_HOUR: ${DEMO_PER_HOUR:-4}
       DEMO_KEY_TTL: ${DEMO_KEY_TTL:-}
+      DEMO_OPEN_BINDING: ${DEMO_OPEN_BINDING:-false}
     volumes:
       - behalf-data:/data
     tmpfs:
@@ -44,7 +56,7 @@ services:
     command:
       - -listen=:8402
       - -rpc=${BEHALF_RPC:-https://rpc.onyx.testnets.gno.land:443}
-      - -chain-id=onyx-1
+      - -chain-id=${BEHALF_CHAIN_ID:-onyx-1}
       - -escrow-realm=gno.land/r/${BEHALF_NAMESPACE:-g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4}/behalf/v1
       - -approval-url=${BEHALF_BASE_URL:-https://behalf.reza.dev}
 
