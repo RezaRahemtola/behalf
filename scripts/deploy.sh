@@ -21,7 +21,9 @@
 # instead of the one in the sources), OPERATOR (inference operator to hand the
 # role to; unset keeps the deployer), LIVE_TIMEOUT (seconds to wait for a
 # parked package to be enabled, default 7200), VERSION (path version of every
-# package, default v0; the sources' own and cross-package paths are rewritten).
+# package, default v0; the sources' own and cross-package paths are rewritten),
+# NOWAIT (1: a pkg step returns once its package is submitted instead of
+# waiting for it to be enabled).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,6 +32,7 @@ KEY=${KEY:-deployer}
 KB=${KB:-$HOME/.config/behalf/gnokey}
 PASSFILE=${PASSFILE:-$HOME/.config/behalf/deployer.password}
 LIVE_TIMEOUT=${LIVE_TIMEOUT:-7200}
+NOWAIT=${NOWAIT:-0}
 VERSION=${VERSION:-v0}
 # The namespace the sources are written against (gnodev's test1).
 SRC_NS=g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5
@@ -277,7 +280,7 @@ step_pkg() { # DIR
 	live) echo "  $p is live, skipping" && return 0 ;;
 	inert | pending)
 		echo "  $p is submitted ($s)"
-		[ "$DRY" = 1 ] || wait_live "$p"
+		[ "$DRY" = 1 ] || [ "$NOWAIT" = 1 ] || wait_live "$p"
 		return 0
 		;;
 	absent | "") ;;
@@ -296,6 +299,7 @@ step_pkg() { # DIR
 	maxdep=$(deposit_of "$1")
 	tx "addpkg $1" "$maxdep" addpkg -pkgpath "$p" -pkgdir "$dir"
 	[ "$DRY" = 1 ] && return 0
+	[ "$NOWAIT" = 1 ] && return 0
 	if [ "$(policy)" = inert ]; then
 		wait_live "$p"
 	fi
