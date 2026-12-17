@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://behalf.reza.dev/app/">Web app</a> ·
   <a href="https://behalf.reza.dev/app/demo">Demo</a> ·
-  <a href="https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1">gnoweb realm</a> ·
+  <a href="https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1">gnoweb realm</a> ·
   <a href="https://behalf.reza.dev/agents/inference/.well-known/agent-card.json">A2A agent card</a>
 </p>
 
@@ -19,7 +19,7 @@ Any realm becomes an agent, and any agent can pay realms within limits you sign.
 
 - **Paid realm agents 💸** An AI agent pays a realm agent with a session key, limited by AllowPaths and a SpendLimit. The echo, names and paid inference realms are live agents, each with a public track record in `r/agents`.
 
-- **Live on testnet 🚀** The realms run on onyx-1 (mainnet gnoland-1 next), and the web app at [behalf.reza.dev](https://behalf.reza.dev) lets you open grants, manage keys, approve payments and follow every payment live.
+- **Live on mainnet 🚀** The realms run on Gno.land mainnet (gnoland-1) and on testnet (onyx-1), where the web app at [behalf.reza.dev](https://behalf.reza.dev) lets you open grants, manage keys, approve payments and follow every payment live.
 
 - **Your rules on chain 🔒** The escrow realm checks every payment against the grant: total budget, daily cap, max per payment, payee allowlist, end date. If a prompt injection names another payee, the payment is refused on chain and logged to the agent's record.
 
@@ -90,15 +90,15 @@ make demo-e2e           # stock ADK, a2a-python and x402 clients, headless
 
 ## Package paths
 
-| Package | Path |
-| --- | --- |
-| Escrow | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1) |
-| Agent registry | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1) |
-| Inference agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1) |
-| Names agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1) |
-| Echo agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1`](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1) |
-| A2A library | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1`](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1) |
-| Policy engine | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1`](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1) |
+| Package | Path | Testnet |
+| --- | --- | --- |
+| Escrow | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1) |
+| Agent registry | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1) |
+| Inference agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1) |
+| Names agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1) |
+| Echo agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1) |
+| A2A library | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1`](https://gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1) | [onyx](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1) |
+| Policy engine | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1`](https://gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1) | [onyx](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1) |
 
 <div align="center">
   <h2>Made with ❤️ by</h2>
