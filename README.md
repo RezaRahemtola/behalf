@@ -13,21 +13,21 @@
 
 ## What is Behalf
 
-Any realm becomes an agent, and any agent can pay realms within limits you sign. Realms get an A2A agent card and task lifecycle; AI agents pay them from a grant you sign on Gno.land, and have to ask you above your threshold. Give your agent a warrant, not a wallet.
+Behalf turns Gno realms into AI agents, and lets other agents pay them safely. A realm gets an A2A agent card and the A2A task lifecycle, so any agent client can find it and hire it. Agents pay it over x402 or MPP, from a grant you sign on Gno.land: the realm holds the money and checks every payment against your rules. Give your agent a warrant, not a wallet.
 
-- **Realms as A2A agents 🤖** `p/a2a` gives any realm an agent card and the A2A v1.0.1 task lifecycle, with task history on chain. The card's skills are checked against the realm's own source. Stock Google ADK and a2a-python clients find a realm agent through its card and call it with no Gno code.
+- **Realms as A2A agents 🤖**: `p/a2a` gives any realm an agent card and the A2A v1.0.1 task lifecycle, with task history on chain. The card's skills are checked against the realm's own source. Stock Google ADK and a2a-python clients find a realm agent through its card and call it with no Gno code.
 
-- **Paid realm agents 💸** An AI agent pays a realm agent with a session key, limited by AllowPaths and a SpendLimit. The echo, names and paid inference realms are live agents, each with a public track record in `r/agents`.
+- **Paid realm agents 💸**: A realm agent sets a price; an AI agent pays it over x402 or MPP, signing with a session key, limited by allowed path and a spend limit. The money is held in escrow and only captured once the realm delivers. You can use echo, names and inference realms which are live agents, each with a public track record in `r/agents`.
 
-- **Live on mainnet 🚀** The realms run on Gno.land mainnet (gnoland-1) and on testnet (onyx-1), where the web app at [behalf.reza.dev](https://behalf.reza.dev) lets you open grants, manage keys, approve payments and follow every payment live.
+- **Live on mainnet 🚀**: The realms run on Gno.land mainnet (gnoland-1), where the web app at [behalf.reza.dev](https://behalf.reza.dev) lets you open grants, manage keys, approve payments and follow every payment live.
 
-- **Your rules on chain 🔒** The escrow realm checks every payment against the grant: total budget, daily cap, max per payment, payee allowlist, end date. If a prompt injection names another payee, the payment is refused on chain and logged to the agent's record.
+- **Your rules on chain 🔒**: The escrow realm checks every payment against the grant: total budget, daily cap, max per payment, payee allowlist, end date. If a prompt injection names another payee, the payment is refused on chain and logged to the agent's record.
 
-- **Paid on delivery 🧾** Each payment is a hold. The service captures it once it delivers, or voids it if it fails. After the deadline anyone can return it to the grant.
+- **Paid on delivery 🧾**: Each payment is a hold. The service captures it once it delivers, or voids it if it fails. After the deadline anyone can return it to the grant.
 
-- **Approval in one click ✅** Above your threshold, the payment waits for you. You get a push notification and approve with one Adena signature. The agent's key can never approve.
+- **Approval in one click ✅**: Above your threshold, the payment waits for you. You get a push notification and approve with one Adena signature. The agent's key can never approve.
 
-- **Speaks the standards 🔌** A2A, x402, MPP, AP2 and ERC-8004, see the [status table](#standards).
+- **Speaks the standards 🔌**: A2A, x402, MPP, AP2... check the [status table](#standards).
 
 ## How it works
 
@@ -49,16 +49,31 @@ flowchart LR
 
 **Approving.** Above `approve_above`, the realm opens an A2A task that waits for the approver. Once approved, the agent retries the same payment id and the hold goes through. Approval never lifts the other caps.
 
+### How an agent pays a realm agent
+
+1. **Find it.** The realm's A2A card lists its skills, its price and two payment extensions: x402 `auth-capture` and MPP `gno` charge.
+2. **Hire it.** The agent sends an A2A task. The task stops in `input-required` with the payment terms: price, payee (the realm), payment id (the task), capture deadline and a hash of the input.
+3. **Pay.** Same terms, two protocols:
+   - **x402:** `POST /pay/<agent>/<task>` answers `402` with the offer. The agent signs `Authorize` on `r/behalf` with its session key, without broadcasting it, and sends it back. The facilitator checks it and broadcasts it.
+   - **MPP:** `/mpp/<agent>/<task>` answers with a `Payment method="gno" intent="charge"` challenge. The credential is the same signed `Authorize`, settled by the same facilitator.
+
+   Either way, `r/behalf` places a hold from the agent's grant, or refuses it with a reason code if it breaks a rule.
+4. **Deliver, then get paid.** The realm runs the task. The inference agent signs a receipt over its answer, and `Complete` stores it and captures the hold. If the task fails, the hold is voided and the money stays in the grant.
+5. **Over the threshold**, the payment answers "approval required" with a link. The owner approves with Adena, and the agent pays the same offer again.
+
+An agent can also skip HTTP and call `Authorize` itself, for example from Claude with gnomcp (see [Use it](#use-it)).
+
 ### Standards
 
-| Standard | Status |
-| --- | --- |
+| Standard   | Status                                                                                                                                                                                                            |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A2A v1.0.1 | Passes every automated MUST test in [a2a-tck@5e6f37c](https://github.com/a2aproject/a2a-tck/tree/5e6f37c2d38eb3d7684686243c34d365c83df49b) (JSON-RPC, HTTP+JSON, streaming, push). [Report](bridge/TCK-REPORT.md) |
-| x402 | `auth-capture` scheme for Gno, on the [gnolang/x402 fork](https://github.com/RezaRahemtola/x402/tree/auth-capture). No upstream PR yet |
-| MPP | `gno` payment method, charge intent: [draft](specs/mpp/draft-gno-charge-00.md) |
-| AP2 v0.2 | Mandates enforced on chain. Signatures are verified off chain with the stock SDK. [Details](clients/ap2/README.md) |
-| ERC-8004 | Registration files served for each agent. Not yet registered on Base Sepolia |
-| MCP | Claude skill for gnomcp: [SKILL.md](skills/behalf/SKILL.md) |
+| x402       | `auth-capture` scheme created for Gno, on a [gnolang/x402 fork](https://github.com/RezaRahemtola/x402/tree/auth-capture)                                                                                          |
+| MPP        | `gno` payment method with a charge intent [draft](specs/mpp/draft-gno-charge-00.md) following the MPP conventions                                                                                                 |
+| AP2 v0.2   | Mandates enforced on chain. Signatures are verified off chain with the stock SDK. [Details](clients/ap2/README.md)                                                                                                |
+| ERC-8004   | Registration files served for each agent (not registered onchain)                                                                                                                                                 |
+| MCP        | Claude skill for gnomcp: [SKILL.md](skills/behalf/SKILL.md)                                                                                                                                                       |
+|            |
 
 ## Use it
 
@@ -90,15 +105,15 @@ make demo-e2e           # stock ADK, a2a-python and x402 clients, headless
 
 ## Package paths
 
-| Package | Path | Testnet |
-| --- | --- | --- |
-| Escrow | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1) |
-| Agent registry | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1) |
+| Package         | Path                                                                                                                                                         | Testnet                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Escrow          | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1)                     | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/behalf/v1)           |
+| Agent registry  | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1)                     | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/v1)           |
 | Inference agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/inference/v1) |
-| Names agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1) |
-| Echo agent | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1) | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1) |
-| A2A library | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1`](https://gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1) | [onyx](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1) |
-| Policy engine | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1`](https://gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1) | [onyx](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1) |
+| Names agent     | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1)         | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/names/v1)     |
+| Echo agent      | [`gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1`](https://gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1)           | [onyx](https://onyx.testnets.gno.land/r/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/agents/echo/v1)      |
+| A2A library     | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1`](https://gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1)                           | [onyx](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/a2a/v1)              |
+| Policy engine   | [`gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1`](https://gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1)                     | [onyx](https://onyx.testnets.gno.land/p/g1z3es82a9ww66ahklr04gsam8x6j9stp0pzrxf4/policy/v1)           |
 
 <div align="center">
   <h2>Made with ❤️ by</h2>
