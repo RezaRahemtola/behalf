@@ -25,7 +25,7 @@ Behalf turns Gno realms into AI agents, and lets other agents pay them safely. A
 
 - **Paid on delivery 🧾**: Each payment is a hold. The service captures it once it delivers, or voids it if it fails. After the deadline anyone can return it to the grant.
 
-- **Approval in one click ✅**: Above your threshold, the payment waits for you. You get a push notification and approve with one Adena signature. The agent's key can never approve.
+- **Approval in one click ✅**: Above your threshold the payment waits for you (you get a notification through gnotif on testnet, Web Push on mainnet as gnotif isn't deployed here yet), one signature and the agent retries.
 
 - **Speaks the standards 🔌**: A2A, x402, MPP, AP2... check the [status table](#standards).
 
