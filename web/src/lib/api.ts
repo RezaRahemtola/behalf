@@ -38,6 +38,7 @@ export interface AgentStats {
   distinctCounterparties: number
   earned: number // captures paid to it as payee
   earnedVolume: number
+  keys?: number // set when summed over a per-owner agent's keys
 }
 
 export interface AgentSkill {
@@ -65,6 +66,16 @@ export interface DirectoryAgent {
   gnoweb: string
   profile?: string
   stats: AgentStats | null
+  tasks?: TaskCounts | null // A2A tasks it handled, by latest state
+}
+
+export interface TaskCounts {
+  total: number
+  completed: number
+  failed: number
+  canceled: number
+  rejected: number
+  open: number
 }
 
 // PayingAgent is a bridge-run agent and its current key's track record.

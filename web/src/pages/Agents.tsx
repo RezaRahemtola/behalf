@@ -120,7 +120,7 @@ function PayerCard({ agent: p, keys }: { agent: PayingAgent; keys: string[] }) {
           </p>
         </div>
       </div>
-      {p.address && <TrackSummary stats={p.stats} />}
+      {(p.address || p.stats) && <TrackSummary stats={p.stats} />}
       {reasons.length > 0 && (
         <ul className="flex flex-col gap-1 text-sm" aria-label="Blocked, by reason">
           {reasons.map(([r, n]) => (
@@ -189,17 +189,20 @@ function AgentCard({ agent: a }: { agent: DirectoryAgent }) {
           ))}
         </ul>
       )}
-      <TrackSummary stats={a.stats} />
+      <ServiceSummary agent={a} />
       <Links agent={a} className="relative z-[1] mt-auto" />
     </Box>
   )
 }
 
-function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
+function Stat({ label, value, tone, hint }: { label: string; value: string; tone?: string; hint?: string }) {
   return (
     <div className="flex flex-col">
       <dt className="text-13 text-muted">{label}</dt>
-      <dd className={cn('font-medium', tone)}>{value}</dd>
+      <dd className={cn('font-medium', tone)}>
+        {value}
+        {hint && <span className="block text-13 font-normal text-muted">{hint}</span>}
+      </dd>
     </div>
   )
 }
@@ -214,6 +217,22 @@ function TrackSummary({ stats: s }: { stats: AgentStats | null }) {
       <Stat label="Paid" value={gnot(s.volume)} />
       <Stat label="Earned" value={gnot(s.earnedVolume)} />
       <Stat label="Blocked" value={String(s.denied)} tone={s.denied > 0 ? 'text-danger' : ''} />
+    </dl>
+  )
+}
+
+// ServiceSummary is a service's record: the tasks it handled and what it
+// earned; payer-side stats only when non-zero.
+function ServiceSummary({ agent: a }: { agent: DirectoryAgent }) {
+  const s = a.stats
+  const t = a.tasks
+  if (!s && !t) return <p className="text-13 text-muted">No on-chain record yet</p>
+  return (
+    <dl className="grid grid-cols-4 gap-2 border-t border-line pt-3" aria-label="Track record">
+      <Stat label="Tasks" value={t ? String(t.total) : '–'} hint={t && t.total > 0 ? `${t.completed} completed` : undefined} />
+      <Stat label="Earned" value={gnot(s?.earnedVolume ?? 0)} />
+      {s && s.volume > 0 && <Stat label="Paid" value={gnot(s.volume)} />}
+      {s && s.denied > 0 && <Stat label="Blocked" value={String(s.denied)} tone="text-danger" />}
     </dl>
   )
 }
@@ -263,6 +282,7 @@ function AgentDetail({ agent: a }: { agent: DirectoryAgent }) {
           ) : (
             <div className="flex flex-col gap-4">
               <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                {a.tasks && <Stat label="Tasks" value={String(a.tasks.total)} hint={`${a.tasks.completed} completed · ${a.tasks.failed + a.tasks.canceled + a.tasks.rejected} failed · ${a.tasks.open} open`} />}
                 <Stat label="Actions" value={String(s.actions)} />
                 <Stat label="Paid" value={gnot(s.volume)} />
                 <Stat label="Earned" value={`${gnot(s.earnedVolume)} (${s.earned})`} />

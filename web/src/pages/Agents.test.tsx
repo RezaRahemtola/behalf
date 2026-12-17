@@ -20,8 +20,14 @@ const inference: DirectoryAgent = {
     id: INFER, name: 'inference', registered: true, actions: 2, volume: 0, captured: 0, voided: 1, reclaimed: 0, approved: 0, rejected: 0, delegated: 0,
     denied: 3, deniedByReason: { payee_not_allowed: 2, budget_exceeded: 1 }, distinctCounterparties: 0, earned: 4, earnedVolume: 400000,
   },
+  tasks: { total: 5, completed: 4, failed: 1, canceled: 0, rejected: 0, open: 0 },
 }
-const names: DirectoryAgent = { ...inference, name: 'names', realm: 'gno.land/r/x/names', paid: false, title: 'Names', price: null, stats: null, registration: undefined, payUrl: undefined, mppUrl: undefined }
+const echo: DirectoryAgent = {
+  ...inference, name: 'echo', realm: 'gno.land/r/x/echo', paid: false, title: 'Echo', price: null, registration: undefined, payUrl: undefined, mppUrl: undefined,
+  stats: { ...inference.stats!, actions: 0, volume: 0, denied: 0, deniedByReason: {}, earned: 0, earnedVolume: 0 },
+  tasks: { total: 1, completed: 1, failed: 0, canceled: 0, rejected: 0, open: 0 },
+}
+const names: DirectoryAgent = { ...inference, name: 'names', realm: 'gno.land/r/x/names', paid: false, title: 'Names', price: null, stats: null, tasks: null, registration: undefined, payUrl: undefined, mppUrl: undefined }
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -32,7 +38,7 @@ function setup(fail = false) {
       if (u === '/api/config') return new Response(JSON.stringify({ ...config, bridgeAgents: [{ name: 'spare', label: 'Spare agent', bound: false, perOwner: true, keys: ['g1perowner0000000000000000000000000000000'] }] }))
       if (u === '/api/agents' && !fail) {
         const payer = { name: 'app-agent', label: 'Behalf demo agent', address: OWNER, master: 'g1other', stats: { ...inference.stats!, id: OWNER, denied: 1, deniedByReason: { payee_not_allowed: 1 } } }
-        return new Response(JSON.stringify({ agents: [inference, names], bridgeAgents: [payer, { name: 'spare', label: 'Spare agent', stats: null }] }))
+        return new Response(JSON.stringify({ agents: [inference, echo, names], bridgeAgents: [payer, { name: 'spare', label: 'Spare agent', stats: { ...inference.stats!, actions: 7, denied: 0, deniedByReason: {}, keys: 1 } }] }))
       }
       return new Response('{"error":"chain unavailable"}', { status: 502 })
     }),
@@ -57,6 +63,14 @@ describe('Agents', () => {
     const record = within(card).getByLabelText('Track record')
     expect(within(record).getByText('0.4 GNOT')).toBeInTheDocument()
     expect(within(record).getByText('3')).toBeInTheDocument()
+    expect(within(record).getByText('Tasks').nextSibling?.firstChild?.textContent).toBe('5')
+    expect(within(record).getByText('4 completed')).toBeInTheDocument()
+    expect(within(record).queryByText('Actions')).not.toBeInTheDocument()
+    const ec = within(screen.getByRole('link', { name: 'Echo' }).closest('li')!).getByLabelText('Track record')
+    expect(within(ec).getByText('1 completed')).toBeInTheDocument()
+    expect(within(ec).getByText('0 GNOT')).toBeInTheDocument()
+    expect(within(ec).queryByText('Blocked')).not.toBeInTheDocument()
+    expect(within(ec).queryByText('Paid')).not.toBeInTheDocument()
     expect(within(card).getByRole('link', { name: 'A2A card' })).toHaveAttribute('href', inference.card)
     expect(within(card).getByRole('link', { name: 'ERC-8004 registration' })).toHaveAttribute('href', inference.registration)
     const other = screen.getByRole('link', { name: 'Names' }).closest('li')!
@@ -69,6 +83,7 @@ describe('Agents', () => {
     expect(within(spare).getByText('In use')).toBeInTheDocument()
     expect(within(spare).queryByText('No key yet')).not.toBeInTheDocument()
     expect(within(spare).getByText(/^key g1perow/)).toBeInTheDocument()
+    expect(within(within(spare).getByLabelText('Track record')).getByText('Actions').nextSibling?.textContent).toBe('7')
   })
 
   it('details an agent: refusals by reason in words and how it gets paid', async () => {
