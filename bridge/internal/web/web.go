@@ -163,6 +163,7 @@ type Server struct {
 	csp         string
 	notifCSP    string
 	api         *apiState
+	tasks       *taskIndex
 	hub         *hub // the activity feed; nil without App or feed
 }
 
@@ -208,6 +209,7 @@ func New(c Chain, feed Subscriber, cfg Config) (*Server, error) {
 		s.cfg.App = &a
 		s.readLimiter = newLimiter(a.ReadLimit, 10000)
 		s.api = newAPIState()
+		s.tasks = newTaskIndex()
 		if feed != nil {
 			s.hub = newHub(s)
 		}

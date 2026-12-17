@@ -16,6 +16,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 
 	"behalf/bridge/internal/demoagent"
+	"behalf/bridge/internal/events"
 	"behalf/bridge/internal/infer"
 	"behalf/bridge/internal/session"
 )
@@ -80,6 +81,11 @@ type agentsFixture struct {
 
 func newAgents(t *testing.T, demo bool) *agentsFixture {
 	t.Helper()
+	return newAgentsWith(t, demo, nil, payers{})
+}
+
+func newAgentsWith(t *testing.T, demo bool, feed Subscriber, ba BridgeAgents) *agentsFixture {
+	t.Helper()
 	c := &fakeChain{
 		height: 100,
 		evals:  map[string]string{inferRealm + ".price": "100000"},
@@ -91,7 +97,7 @@ func newAgents(t *testing.T, demo bool) *agentsFixture {
 	f := &agentsFixture{c: c, demo: &fakeDemo{}}
 	cfg := Config{
 		BaseURL: "https://bridge.example", Escrow: escrow, Gnoweb: "https://gnoweb.example", AgentsRealm: agentsRealm,
-		App: &App{RPCPublic: "http://127.0.0.1:26657"}, RateLimit: RateLimit{PerSecond: 1000, Burst: 1000},
+		App: &App{RPCPublic: "http://127.0.0.1:26657", Lookback: 1000}, RateLimit: RateLimit{PerSecond: 1000, Burst: 1000},
 		Agents: []RealmAgent{
 			{Name: "names", Realm: namesRealm},
 			{Name: "inference", Realm: inferRealm, Paid: true, PayURL: "https://bridge.example/pay/inference", MPPURL: "https://bridge.example/mpp/inference", Registration: true},
@@ -103,18 +109,93 @@ func newAgents(t *testing.T, demo bool) *agentsFixture {
 			return map[string]any{"name": "Inference", "description": "Paid AI inference.", "version": "1.0.0",
 				"skills": []map[string]any{{"id": "infer", "name": "Infer", "description": "Answers a prompt", "tags": []string{"ai"}}}}
 		},
-		BridgeAgents: payers{},
+		BridgeAgents: ba,
 		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if demo {
 		cfg.Demo = f.demo
 	}
-	s, err := New(c, nil, cfg)
+	s, err := New(c, feed, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.h = s.Handler()
 	return f
+}
+
+// perOwner is a per-owner bridge agent holding two keys, neither bound for
+// the empty owner.
+type perOwner struct{ payers }
+
+const key2 = "g1u7y667z64x2h7vc6fmpcprgey4ck233jaww9zq"
+
+func (perOwner) Agents(string) []session.AgentInfo {
+	return []session.AgentInfo{{Name: "app-agent", Label: "Demo agent", PerOwner: true, Keys: []string{agentKey, key2}}}
+}
+
+func taskEvent(realm, task, state string, h int64) events.Event {
+	return events.Event{Type: "TaskUpdated", PkgPath: realm, Height: h, Attrs: map[string]string{"task": task, "state": state}}
+}
+
+// Each realm agent counts its tasks by latest state from TaskUpdated
+// history, scanning only new blocks on later refreshes; a per-owner agent
+// sums its keys' stats.
+func TestAPIAgentsTasks(t *testing.T) {
+	feed := &fakeFeed{indexed: 100, history: []events.Event{
+		taskEvent(inferRealm, "a", "TASK_STATE_SUBMITTED", 10),
+		taskEvent(inferRealm, "a", "TASK_STATE_INPUT_REQUIRED", 10),
+		taskEvent(inferRealm, "a", "TASK_STATE_COMPLETED", 12),
+		taskEvent(inferRealm, "b", "TASK_STATE_SUBMITTED", 20),
+		taskEvent(inferRealm, "b", "TASK_STATE_FAILED", 21),
+		taskEvent(inferRealm, "c", "TASK_STATE_SUBMITTED", 30),
+		taskEvent(inferRealm, "c", "TASK_STATE_INPUT_REQUIRED", 30),
+		taskEvent(namesRealm, "n", "TASK_STATE_SUBMITTED", 40),
+		taskEvent(namesRealm, "n", "TASK_STATE_COMPLETED", 40),
+		{Type: "Other", PkgPath: namesRealm, Height: 41, Attrs: map[string]string{"task": "x", "state": "TASK_STATE_COMPLETED"}},
+	}}
+	f := newAgentsWith(t, false, feed, perOwner{})
+	f.c.stats[key2] = `{"id":"` + key2 + `","registered":true,"actions":2,"volume":500,"denied":2,"deniedByReason":{"payee_not_allowed":1,"over_budget":1}}`
+	type out struct {
+		Agents       []agentOut
+		BridgeAgents []payerOut
+	}
+	_, body, _ := get(t, f.h, "/api/agents")
+	got := decode[out](t, body)
+	n, inf := got.Agents[0].Tasks, got.Agents[1].Tasks
+	if n == nil || *n != (taskCounts{Total: 1, Completed: 1}) {
+		t.Fatalf("names %+v", n)
+	}
+	if inf == nil || *inf != (taskCounts{Total: 3, Completed: 1, Failed: 1, Open: 1}) {
+		t.Fatalf("inference %+v", inf)
+	}
+	var st struct {
+		Actions, Volume, Denied, Keys int
+		Registered                    bool
+		DeniedByReason                map[string]int
+	}
+	if len(got.BridgeAgents) != 1 || json.Unmarshal(got.BridgeAgents[0].Stats, &st) != nil || st.Actions != 5 || st.Volume != 500 || st.Denied != 3 ||
+		st.Keys != 2 || !st.Registered || st.DeniedByReason["payee_not_allowed"] != 2 || st.DeniedByReason["over_budget"] != 1 {
+		t.Fatalf("per-owner stats %s", got.BridgeAgents[0].Stats)
+	}
+
+	feed.mu.Lock()
+	feed.history = append(feed.history, taskEvent(inferRealm, "c", "TASK_STATE_COMPLETED", 105))
+	feed.indexed, f.c.height = 110, 110
+	ranges := len(feed.ranges)
+	feed.mu.Unlock()
+	time.Sleep(listTTL + 100*time.Millisecond)
+	_, body, _ = get(t, f.h, "/api/agents")
+	got = decode[out](t, body)
+	if inf := got.Agents[1].Tasks; inf == nil || *inf != (taskCounts{Total: 3, Completed: 2, Failed: 1}) {
+		t.Fatalf("after refresh %+v", inf)
+	}
+	feed.mu.Lock()
+	defer feed.mu.Unlock()
+	for _, r := range feed.ranges[ranges:] {
+		if r != [2]int64{101, 110} {
+			t.Fatalf("rescanned %v", feed.ranges[ranges:])
+		}
+	}
 }
 
 // The directory lists each realm agent with its card, price, payment URLs

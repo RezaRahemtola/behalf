@@ -50,6 +50,9 @@ type agentOut struct {
 	Profile      string `json:"profile,omitempty"`      // its r/agents profile on gnoweb
 	// Stats is r/agents Stats for the realm; null without a record.
 	Stats json.RawMessage `json:"stats"`
+	// Tasks counts the A2A tasks it handled over the app lookback; null
+	// when the task events are unavailable.
+	Tasks *taskCounts `json:"tasks"`
 }
 
 // cardView is the part of an A2A card the directory shows.
@@ -76,6 +79,13 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) agents(ctx context.Context) (any, error) {
 	var err error
 	out := []agentOut{}
+	realms := make([]string, 0, len(s.cfg.Agents))
+	for i, a := range s.cfg.Agents {
+		if i < maxDirectoryAgents {
+			realms = append(realms, a.Realm)
+		}
+	}
+	tasks := s.taskCounts(ctx, realms)
 	for i, a := range s.cfg.Agents {
 		if i == maxDirectoryAgents {
 			break
@@ -120,6 +130,9 @@ func (s *Server) agents(ctx context.Context) (any, error) {
 			}
 			o.Stats = st
 		}
+		if c, ok := tasks[a.Realm]; ok {
+			o.Tasks = &c
+		}
 		out = append(out, o)
 	}
 	payers := []payerOut{}
@@ -132,6 +145,10 @@ func (s *Server) agents(ctx context.Context) (any, error) {
 			if a.Address != "" && s.cfg.AgentsRealm != "" {
 				p.Profile = s.gnoweb + strings.TrimPrefix(s.cfg.AgentsRealm, "gno.land") + ":" + a.Address
 				if p.Stats, err = s.stats(ctx, a.Address); err != nil {
+					return nil, err
+				}
+			} else if len(a.Keys) > 0 && s.cfg.AgentsRealm != "" {
+				if p.Stats, err = s.keysStats(ctx, a.Keys); err != nil {
 					return nil, err
 				}
 			}
@@ -166,6 +183,58 @@ func (s *Server) stats(ctx context.Context, id string) (json.RawMessage, error) 
 		return nil, nil
 	}
 	return json.RawMessage(raw), nil
+}
+
+// maxStatsKeys caps the keys whose stats one per-owner agent sums.
+const maxStatsKeys = 32
+
+// keysStats sums the r/agents Stats of a per-owner agent's keys: every
+// number field, and deniedByReason per reason. distinctCounterparties is
+// the sum over keys, an upper bound. Nil when no key has a record.
+func (s *Server) keysStats(ctx context.Context, keys []string) (json.RawMessage, error) {
+	sum := map[string]any{}
+	reasons := map[string]float64{}
+	found := false
+	for i, k := range keys {
+		if i == maxStatsKeys {
+			break
+		}
+		raw, err := s.stats(ctx, k)
+		if err != nil {
+			return nil, err
+		}
+		var m map[string]any
+		if raw == nil || json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		found = true
+		for f, v := range m {
+			switch v := v.(type) {
+			case float64:
+				n, _ := sum[f].(float64)
+				sum[f] = n + v
+			case map[string]any:
+				if f == "deniedByReason" {
+					for r, c := range v {
+						if c, ok := c.(float64); ok {
+							reasons[r] += c
+						}
+					}
+				}
+			case bool:
+				if f == "registered" {
+					b, _ := sum[f].(bool)
+					sum[f] = b || v
+				}
+			}
+		}
+	}
+	if !found {
+		return nil, nil
+	}
+	sum["deniedByReason"] = reasons
+	sum["keys"] = min(len(keys), maxStatsKeys)
+	return json.Marshal(sum)
 }
 
 func (s *Server) registerDemo(mux *http.ServeMux) {
