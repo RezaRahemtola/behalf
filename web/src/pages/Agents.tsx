@@ -14,6 +14,7 @@ export function Agents() {
   const { name } = useParams()
   const { api } = useWallet()
   const res = useLoad('agents', () => api.agents())
+  const cfg = useLoad('config', () => api.config())
   if (res.loading) {
     return (
       <>
@@ -82,7 +83,7 @@ export function Agents() {
           <ul className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2">
             {payers.map((p) => (
               <li key={p.name}>
-                <PayerCard agent={p} />
+                <PayerCard agent={p} keys={cfg.data?.bridgeAgents?.find((b) => b.name === p.name)?.keys ?? []} />
               </li>
             ))}
           </ul>
@@ -92,7 +93,8 @@ export function Agents() {
   )
 }
 
-function PayerCard({ agent: p }: { agent: PayingAgent }) {
+// keys: every key a per-owner agent holds; its PayingAgent carries none.
+function PayerCard({ agent: p, keys }: { agent: PayingAgent; keys: string[] }) {
   const { address } = useWallet()
   const reasons = p.stats ? Object.entries(p.stats.deniedByReason).sort((x, y) => y[1] - x[1]) : []
   return (
@@ -102,7 +104,7 @@ function PayerCard({ agent: p }: { agent: PayingAgent }) {
         <div className="min-w-0 flex-1 leading-5">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-medium">{p.label}</h3>
-            <Tag>{p.address ? 'In use' : 'Available'}</Tag>
+            <Tag>{p.address || keys.length > 0 ? 'In use' : 'Available'}</Tag>
           </div>
           <p className="text-13 text-muted">
             {p.address ? (
@@ -110,6 +112,8 @@ function PayerCard({ agent: p }: { agent: PayingAgent }) {
                 key {shortAddress(p.address)}
                 {p.master && <> · works for {p.master === address ? 'you' : shortAddress(p.master)}</>}
               </>
+            ) : keys.length > 0 ? (
+              keys.length === 1 ? `key ${shortAddress(keys[0]!)}` : `${keys.length} keys`
             ) : (
               'No key yet'
             )}

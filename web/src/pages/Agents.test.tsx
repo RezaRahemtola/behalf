@@ -29,7 +29,7 @@ function setup(fail = false) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (u: string) => {
-      if (u === '/api/config') return new Response(JSON.stringify(config))
+      if (u === '/api/config') return new Response(JSON.stringify({ ...config, bridgeAgents: [{ name: 'spare', label: 'Spare agent', bound: false, perOwner: true, keys: ['g1perowner0000000000000000000000000000000'] }] }))
       if (u === '/api/agents' && !fail) {
         const payer = { name: 'app-agent', label: 'Behalf demo agent', address: OWNER, master: 'g1other', stats: { ...inference.stats!, id: OWNER, denied: 1, deniedByReason: { payee_not_allowed: 1 } } }
         return new Response(JSON.stringify({ agents: [inference, names], bridgeAgents: [payer, { name: 'spare', label: 'Spare agent', stats: null }] }))
@@ -65,7 +65,10 @@ describe('Agents', () => {
     const payer = screen.getByRole('heading', { name: 'Behalf demo agent' }).closest('li')!
     expect(within(within(payer).getByLabelText('Blocked, by reason')).getByText('Blocked · payee not allowed')).toBeInTheDocument()
     expect(within(payer).getByText('In use')).toBeInTheDocument()
-    expect(screen.getByText('No key yet')).toBeInTheDocument()
+    const spare = screen.getByRole('heading', { name: 'Spare agent' }).closest('li')!
+    expect(within(spare).getByText('In use')).toBeInTheDocument()
+    expect(within(spare).queryByText('No key yet')).not.toBeInTheDocument()
+    expect(within(spare).getByText(/^key g1perow/)).toBeInTheDocument()
   })
 
   it('details an agent: refusals by reason in words and how it gets paid', async () => {
