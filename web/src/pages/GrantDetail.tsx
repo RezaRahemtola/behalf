@@ -22,7 +22,7 @@ import { countNodes, grantStatus, holdLabel, loadTree, otherGrantsOfAgent, statu
 import { sessionLimitGnot } from '../lib/sizing'
 import { addSession, bindAP2, decide, delegate, reclaim, revoke, withdraw } from '../lib/owner'
 import { clearPending, loadPending, savePending } from '../lib/pending'
-import { bridgeError, bridgeKey, commitBridge, stale, type BridgeKey } from '../lib/bridge'
+import { bridgeAgentOf, bridgeError, bridgeKey, commitBridge, stale, type BridgeKey } from '../lib/bridge'
 import { parsePubKey } from '../lib/pubkey'
 import { toGnot, toGnot2, toUgnot } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
@@ -137,7 +137,7 @@ function Detail({ data, sessions: loaded, labels, reload }: { data: Data; sessio
   // A bridge agent's key is drawn per grant: once gone, no key can serve
   // this grant's agent address again.
   const pending = loadPending(String(g.id))
-  const hosted = cfg?.bridgeAgents?.find((a) => a.address === g.agent)
+  const hosted = bridgeAgentOf(cfg, g.agent)
   const bridgeBound = !!hosted
   const bridgeKeyGone = !pending?.bridgeAgent && bridgeBound
   const status = grantStatus(g)

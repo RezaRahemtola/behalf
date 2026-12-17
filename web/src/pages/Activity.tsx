@@ -23,8 +23,7 @@ export function Activity() {
 
 export function LiveStatus() {
   const { status } = useActivity()
-  const { address } = useWallet()
-  if (!address) return null
+  if (status === 'off') return null
   const live = status === 'live'
   return (
     <span className={cn('inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap', live ? 'text-ok' : 'text-warn')} role="status">
@@ -41,7 +40,7 @@ export function Timeline({ grant, compact }: { grant?: string; compact?: boolean
   const events = grant === undefined ? all : all.filter((e) => grantOf(e) === grant)
   const { address, cfg } = useWallet()
   const now = useNow(10000)
-  const labels: Labels = labelsFor(address!, cfg)
+  const labels: Labels = labelsFor(address ?? '', cfg)
   const approvals = approvalsOf(events)
   if (!loaded && events.length === 0) {
     if (status === 'reconnecting') {

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { useActivity, useLiveReload } from '../activity'
+import { ActivityProvider, useActivity, useLiveReload } from '../activity'
 import { ConnectGate } from '../components/ConnectGate'
 import { Realm } from '../components/Payee'
 import { inputClass } from '../components/forms'
@@ -9,7 +9,7 @@ import { Bar, periodLabel } from '../components/Bar'
 import { Box, Button, ButtonLink, Empty, Icon, PageHeader, Skeleton, Spinner, Tag } from '../components/ui'
 import { approvalsOf, deniedReason, grantOf } from '../lib/activity'
 import { shortAddress } from '../lib/address'
-import { ApiError, type DemoInfo, type Hired, type StreamEvent } from '../lib/api'
+import { ApiError, type Api, type DemoInfo, type Hired, type StreamEvent } from '../lib/api'
 import { cn } from '../lib/cn'
 import { formatDate, formatTime, parseStored, payeeLabel, type Labels, labelsFor } from '../lib/grantForm'
 import type { Rules } from '../lib/rules'
@@ -36,22 +36,30 @@ const DATASET_AMOUNT = 2_500_000n
 
 // datasetAmount prices the dataset just over the grant's approval threshold
 // and within its per-payment range, so the beat waits for approval instead
-// of being refused.
-export function datasetAmount(r: Rules | null): bigint {
-  let a = DATASET_AMOUNT
+// of being refused. within prices it at or under the threshold instead, for
+// a grant whose owner is not the one watching.
+export function datasetAmount(r: Rules | null, within = false): bigint {
+  let a = within ? HOSTED_DATASET_AMOUNT : DATASET_AMOUNT
   if (r && r.approveAbove > 0n) {
-    const step = r.approveAbove / 5n > 10_000n ? r.approveAbove / 5n : 10_000n
-    a = r.approveAbove + step
-    a = ((a + 9_999n) / 10_000n) * 10_000n
+    if (within) {
+      if (a > r.approveAbove) a = r.approveAbove
+    } else {
+      const step = r.approveAbove / 5n > 10_000n ? r.approveAbove / 5n : 10_000n
+      a = r.approveAbove + step
+      a = ((a + 9_999n) / 10_000n) * 10_000n
+    }
   }
   if (r && r.max > 0n && a > r.max) a = r.max
   if (r && a < r.min) a = r.min
   return a
 }
+// HOSTED_DATASET_AMOUNT is the dataset's price on a hosted grant: it is held
+// until reclaimed, so it stays small.
+const HOSTED_DATASET_AMOUNT = 500_000n
 const DEFAULT_PROMPT = 'Summarize this week’s Gno.land news in three bullets.'
 
 export function Demo() {
-  const { cfg, address } = useWallet()
+  const { cfg } = useWallet()
   if (cfg && !cfg.demo) {
     return (
       <>
@@ -62,28 +70,47 @@ export function Demo() {
       </>
     )
   }
-  if (address) return <DemoBody />
-  return (
-    <>
-      <PageHeader title="Demo" />
-      <ConnectGate what="the demo">
-        <DemoBody />
-      </ConnectGate>
-    </>
-  )
+  return <DemoBody />
+}
+
+// Run is a grant the demo can run on: the connected owner's, or a hosted
+// one of the bridge's demo owners.
+interface Run {
+  root: RootGrant
+  owner: string
+  hosted: boolean
+}
+
+interface Loaded {
+  info: DemoInfo
+  runs: Run[]
+}
+
+const active = (key: string | undefined) => (r: RootGrant) => !!key && r.grant.agent === key && grantStatus(r.grant) === 'active'
+
+// loadDemo lists the grants the demo can run on, me's own first. The agent
+// acts on me's grants only while its key from me is live.
+async function loadDemo(api: Api, me: string | null): Promise<Loaded> {
+  const info = await api.demo(me ?? undefined)
+  const runs: Run[] = []
+  if (me && info.address) {
+    const [roots, keys] = await Promise.all([loadRoots(api, me), api.sessions(me)])
+    if (keys.sessions.some((k) => k.address === info.address && !k.expired)) {
+      runs.push(...roots.filter(active(info.address)).map((root) => ({ root, owner: me, hosted: false })))
+    }
+  }
+  for (const h of info.hosted ?? []) {
+    if (h.owner === me) continue
+    const roots = await loadRoots(api, h.owner)
+    runs.push(...roots.filter(active(h.address)).map((root) => ({ root, owner: h.owner, hosted: true })))
+  }
+  return { info, runs }
 }
 
 function DemoBody() {
-  const { api, address } = useWallet()
-  const info = useLoad('demo', () => api.demo())
-  const roots = useLoad(address!, () => loadRoots(api, address!))
-  // The agent can only act while its session key on this account is live.
-  const keys = useLoad(address!, async () => (await api.sessions(address!)).sessions)
-  useLiveReload((e) => e.type === 'GrantOpened' || e.type === 'Revoked', () => {
-    info.reload()
-    roots.reload()
-    keys.reload()
-  })
+  const { api, address, connect, wallet } = useWallet()
+  const d = useLoad('demo:' + (address ?? ''), () => loadDemo(api, address))
+  useLiveReload((e) => e.type === 'GrantOpened' || e.type === 'Revoked', d.reload)
   const [picked, setPicked] = useState<string>('')
 
   const header = (meta?: ReactNode, picker?: ReactNode) => (
@@ -99,7 +126,7 @@ function DemoBody() {
       }
     />
   )
-  if (info.loading || roots.loading || keys.loading) {
+  if (d.loading) {
     return (
       <>
         {header()}
@@ -111,30 +138,20 @@ function DemoBody() {
       </>
     )
   }
-  if (!info.data || !roots.data || !keys.data) {
+  if (!d.data) {
     return (
       <>
         {header()}
-        <Banner tone="danger" title="Couldn’t load the demo" detail={String(info.error ?? roots.error ?? keys.error)}>
-          <Button
-            variant="secondary"
-            className="mt-2"
-            onClick={() => {
-              info.reload()
-              roots.reload()
-              keys.reload()
-            }}
-          >
+        <Banner tone="danger" title="Couldn’t load the demo" detail={String(d.error)}>
+          <Button variant="secondary" className="mt-2" onClick={d.reload}>
             Try again
           </Button>
         </Banner>
       </>
     )
   }
-  const agent = info.data
-  const live = keys.data.some((k) => k.address === agent.address && !k.expired)
-  const grants = agent.address && live ? roots.data.filter((r) => r.grant.agent === agent.address && grantStatus(r.grant) === 'active') : []
-  if (grants.length === 0) {
+  const { info: agent, runs } = d.data
+  if (runs.length === 0) {
     return (
       <>
         {header()}
@@ -142,23 +159,32 @@ function DemoBody() {
       </>
     )
   }
-  const root = grants.find((r) => String(r.grant.id) === picked) ?? grants[0]!
+  const run = runs.find((r) => String(r.root.grant.id) === picked) ?? runs[0]!
+  const root = run.root
   const id = String(root.grant.id)
-  const picker = grants.length > 1 && (
+  const picker = runs.length > 1 && (
     <select aria-label="Grant" className="h-8 rounded-md border border-border bg-surface px-2 text-sm" value={id} onChange={(e) => setPicked(e.target.value)}>
-      {grants.map((g) => (
-        <option key={g.grant.id} value={g.grant.id}>
-          Grant #{g.grant.id}
+      {runs.map((r) => (
+        <option key={r.root.grant.id} value={r.root.grant.id}>
+          {r.hosted ? 'Hosted grant' : 'Grant'} #{r.root.grant.id}
         </option>
       ))}
     </select>
+  )
+  const canBind = !!address && (!!agent.open || !!agent.owners?.includes(address))
+  const panes = (
+    <div className="grid grid-cols-[minmax(0,1fr)] overflow-hidden rounded-md border border-border md:grid-cols-2 xl:h-[calc(100dvh-8.5rem)] xl:min-h-[34rem] xl:grid-cols-[1.2fr_1fr_1fr]">
+      <Console key={id} agent={agent} grant={id} owner={run.owner} hosted={run.hosted} rules={parseStored(root.grant.rules)} onSettled={d.reload} />
+      <OwnerPane root={root} owner={run.owner} hosted={run.hosted} reload={d.reload} />
+      <ChainPane grant={id} />
+    </div>
   )
   return (
     <>
       {header(
         <>
           <Link to={'/grants/' + id} className="link">
-            Grant #{id}
+            {run.hosted ? 'Hosted grant' : 'Grant'} #{id}
           </Link>
           {root.grant.expires > 0 && (
             <>
@@ -166,14 +192,32 @@ function DemoBody() {
               <span>Ends {formatDate(root.grant.expires)}</span>
             </>
           )}
+          {run.hosted && !address && (
+            <>
+              <span>·</span>
+              <button type="button" className="link cursor-pointer" onClick={() => void connect()} disabled={!wallet}>
+                Connect Adena to use your own grant
+              </button>
+            </>
+          )}
+          {run.hosted && canBind && !runs.some((r) => !r.hosted) && (
+            <>
+              <span>·</span>
+              <Link to="/grants/new" className="link">
+                Use your own grant
+              </Link>
+            </>
+          )}
         </>,
         picker,
       )}
-      <div className="grid grid-cols-[minmax(0,1fr)] overflow-hidden rounded-md border border-border md:grid-cols-2 xl:h-[calc(100dvh-8.5rem)] xl:min-h-[34rem] xl:grid-cols-[1.2fr_1fr_1fr]">
-        <Console key={id} agent={agent} grant={id} rules={parseStored(root.grant.rules)} onSettled={roots.reload} />
-        <OwnerPane root={root} reload={roots.reload} />
-        <ChainPane grant={id} />
-      </div>
+      {run.hosted ? (
+        <ActivityProvider key={run.owner} watch={run.owner}>
+          {panes}
+        </ActivityProvider>
+      ) : (
+        panes
+      )}
     </>
   )
 }
@@ -189,7 +233,17 @@ function Pane({ label, head, children, className }: { label: string; head: React
 }
 
 function Setup({ agent }: { agent: DemoInfo }) {
-  const { cfg } = useWallet()
+  const { cfg, address } = useWallet()
+  if (!address) {
+    return (
+      <ConnectGate what="the demo">
+        <></>
+      </ConnectGate>
+    )
+  }
+  if (!agent.open && !agent.owners?.includes(address)) {
+    return <Empty title="No hosted demo running">This bridge runs the demo agent for its own owners only.</Empty>
+  }
   const label = cfg?.bridgeAgents?.find((a) => a.name === agent.client)?.label ?? agent.client
   const inference = payeeLabel(agent.inference, labelsFor('', cfg))
   return (
@@ -200,7 +254,6 @@ function Setup({ agent }: { agent: DemoInfo }) {
         Agent <span className="font-medium">{label}</span> · Payees: {inference}
         {agent.payee && <>, dataseller</>} · Budget 5 GNOT · Max 3 GNOT/payment · Approval above 2 GNOT
       </p>
-      {agent.address && <p className="text-13 text-muted">Current key {shortAddress(agent.address)} may be in use by another owner.</p>}
       <div className="mt-1">
         <ButtonLink to="/grants/new">Open demo grant</ButtonLink>
       </div>
@@ -208,8 +261,9 @@ function Setup({ agent }: { agent: DemoInfo }) {
   )
 }
 
-function OwnerPane({ root, reload }: { root: RootGrant; reload: () => void }) {
-  const { address } = useWallet()
+// OwnerPane is the grant owner's side: their approvals inbox, or on a hosted
+// grant a note that its owner decides.
+function OwnerPane({ root, owner, hosted, reload }: { root: RootGrant; owner: string; hosted: boolean; reload: () => void }) {
   const { approvals } = useActivity()
   const now = useNow(5000)
   const g = root.grant
@@ -223,14 +277,21 @@ function OwnerPane({ root, reload }: { root: RootGrant; reload: () => void }) {
       className="border-t md:border-t-0 md:border-l"
       head={
         <>
-          <b className="text-base font-semibold text-fg">You</b>
-          <span>{shortAddress(address!)}</span>
-          <span className="ml-auto">{asks === 1 ? '1 request' : `${asks} requests`}</span>
+          <b className="text-base font-semibold text-fg">{hosted ? 'Owner' : 'You'}</b>
+          <span>{shortAddress(owner)}</span>
+          {hosted ? <span className="ml-auto">Hosted</span> : <span className="ml-auto">{asks === 1 ? '1 request' : `${asks} requests`}</span>}
         </>
       }
     >
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
-        <Inbox grant={id} />
+        {hosted ? (
+          <p className="text-sm text-muted">
+            This bridge’s own grant, open to every visitor within its rules and the agent’s hourly limit. Its owner decides any approval request; on your own grant
+            you do.
+          </p>
+        ) : (
+          <Inbox grant={id} />
+        )}
         <div className="flex flex-col gap-3 border-t border-line pt-4 text-sm">
           <p className="flex items-baseline justify-between gap-3">
             <Link to={'/grants/' + id} className="link">
@@ -359,8 +420,22 @@ function receiptLink(hold: string | undefined): ReactNode {
 // A beat counts as run once the chain answered it: paid, blocked or asked.
 const ANSWERED: ReadonlySet<Status | undefined> = new Set(['ok', 'refused', 'waiting', 'answered'])
 
-function Console({ agent, grant, rules, onSettled }: { agent: DemoInfo; grant: string; rules: Rules | null; onSettled: () => void }) {
-  const { api, cfg, address } = useWallet()
+function Console({
+  agent,
+  grant,
+  owner,
+  hosted,
+  rules,
+  onSettled,
+}: {
+  agent: DemoInfo
+  grant: string
+  owner: string
+  hosted: boolean
+  rules: Rules | null
+  onSettled: () => void
+}) {
+  const { api, cfg } = useWallet()
   const { listen, events, approvals } = useActivity()
   const [local, setSteps] = useState<Step[]>([])
   const [busy, setBusy] = useState(false)
@@ -371,11 +446,11 @@ function Console({ agent, grant, rules, onSettled }: { agent: DemoInfo; grant: s
   const seq = useRef(0)
   const end = useRef<HTMLDivElement>(null)
   const now = useNow(5000)
-  const labels: Labels = labelsFor(address!, cfg)
+  const labels: Labels = labelsFor(hosted ? '' : owner, cfg)
   const label = cfg?.bridgeAgents?.find((a) => a.name === agent.client)?.label ?? agent.client
   const seller = agent.payee ? payeeLabel(agent.payee, labels) : 'the seller'
   const mallory = agent.injection || MALLORY
-  const price = datasetAmount(rules).toString()
+  const price = datasetAmount(rules, hosted).toString()
   const needsOk = !!rules && rules.approveAbove > 0n && BigInt(price) > rules.approveAbove
   const seed = seedSteps(events, grant, agent, labels)
   const seedRef = useRef(seed)
@@ -385,7 +460,7 @@ function Console({ agent, grant, rules, onSettled }: { agent: DemoInfo; grant: s
   const steps = local.length > 0 ? local : seed
   // An over-threshold dataset payment already open on chain (e.g. before a
   // reload) blocks a second request just like one asked from this page.
-  const ask = (approvals ?? []).find((a) => a.grant === grant && a.payee === agent.payee && a.deadline > now && !answered.has(a.task))
+  const ask = hosted ? undefined : (approvals ?? []).find((a) => a.grant === grant && a.payee === agent.payee && a.deadline > now && !answered.has(a.task))
   const pending: Pending | null =
     own ?? (ask ? { task: ask.task, paymentId: ask.paymentId, payee: ask.payee, amount: String(ask.amount), step: steps.find((s) => s.task === ask.task)?.id ?? 0 } : null)
 
@@ -487,6 +562,8 @@ function Console({ agent, grant, rules, onSettled }: { agent: DemoInfo; grant: s
     const task = p.result.match(/^needs_approval:(.+)$/)?.[1]
     if (hold) {
       update(id, { status: 'ok', title: `${toGnot2(amount)} GNOT held for ${payeeLabel(payee, labels)}`, body: receiptLink(hold) })
+    } else if (task && hosted) {
+      update(id, { status: 'answered', task, title: `${toGnot2(amount)} GNOT is over the grant’s approval threshold`, body: 'Its owner decides. Use your own grant to approve it yourself.' })
     } else if (task) {
       update(id, { status: 'waiting', task, title: `${toGnot2(amount)} GNOT is over your approval threshold`, body: 'Waiting for you. The agent retries once you decide.' })
       setPending({ task, paymentId: p.paymentId, payee, amount, step: id })

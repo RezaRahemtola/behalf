@@ -13,6 +13,7 @@ import { toGnot2 } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
 import { useNow } from '../lib/useNow'
 import { useWallet } from '../wallet'
+import { bridgeAgentOf } from '../lib/bridge'
 
 export function Grants() {
   const { address } = useWallet()
@@ -170,7 +171,7 @@ function facts({ g, labels, waiting, sessions }: RowProps, agentLabel?: string) 
 function GrantRow(p: RowProps) {
   const { cfg } = useWallet()
   const { g } = p
-  const agentLabel = cfg?.bridgeAgents?.find((a) => a.address === g.agent)?.label
+  const agentLabel = bridgeAgentOf(cfg, g.agent)?.label
   const f = facts(p, agentLabel)
   const faded = f.status !== 'active'
   return (
@@ -214,7 +215,7 @@ function GrantRow(p: RowProps) {
 function GrantItem(p: RowProps) {
   const { cfg } = useWallet()
   const { g } = p
-  const agentLabel = cfg?.bridgeAgents?.find((a) => a.address === g.agent)?.label
+  const agentLabel = bridgeAgentOf(cfg, g.agent)?.label
   const f = facts(p, agentLabel)
   return (
     <li className="relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-line py-3">

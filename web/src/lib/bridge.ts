@@ -43,6 +43,11 @@ export function bridgeTtlFor(a: BridgeAgent | undefined, owner: string): number 
   return ownerPicksEnd(a, owner) ? a!.ownerMaxTtlSeconds : a?.maxTtlSeconds
 }
 
+// bridgeAgentOf is the bridge agent holding key address, if any.
+export function bridgeAgentOf(cfg: AppConfig | null | undefined, address: string): BridgeAgent | undefined {
+  return cfg?.bridgeAgents?.find((a) => a.address === address || a.keys?.includes(address))
+}
+
 export function stale(k: BridgeKey, nowMs = Date.now()): boolean {
   return !k.reuse && nowMs - k.preparedAt > KEY_MAX_AGE_MS
 }
@@ -59,9 +64,10 @@ export async function bridgeKey(api: Api, cfg: AppConfig, agent: string, owner: 
   const fresh = await api.config()
   const a = fresh.bridgeAgents?.find((x) => x.name === agent)
   if (!a) throw new Error('This bridge no longer runs that agent.')
-  if (a.bound && a.master === owner && a.address) {
+  const held = a.perOwner ? (a.keys ?? []) : a.bound && a.master === owner && a.address ? [a.address] : []
+  if (held.length > 0) {
     const { sessions } = await api.sessions(owner)
-    const s = sessions.find((x) => x.address === a.address && !x.expired)
+    const s = sessions.find((x) => held.includes(x.address) && !x.expired)
     if (s) return { agent, label: a.label, address: s.address, spendLimit: ugnot(s.spendLimit), expiresAt: s.expiresAt, reuse: true, preparedAt: Date.now() }
   }
   expires ??= bridgeExpiry(a.maxTtlSeconds)
@@ -93,6 +99,8 @@ export function bridgeError(e: unknown, owner: string): string {
         return 'The bridge lost this key. Draw a new one.'
       case 'unknown_agent':
         return 'This bridge no longer runs that agent.'
+      case 'not_allowed':
+        return 'This agent takes keys from its listed owners only. Pick another agent.'
       case 'busy':
         return 'Too many unsigned keys for this agent. Retry in a few minutes.'
       case 'rate_limited':

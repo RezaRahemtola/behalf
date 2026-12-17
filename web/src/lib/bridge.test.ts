@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApi, type AppConfig } from './api'
 import { ApiError } from './api'
-import { bridgeError, bridgeExpiry, bridgeKey, bridgeTtlFor, commitBridge, KEY_MAX_AGE_MS, ownerPicksEnd, stale, type BridgeKey } from './bridge'
+import { bridgeAgentOf, bridgeError, bridgeExpiry, bridgeKey, bridgeTtlFor, commitBridge, KEY_MAX_AGE_MS, ownerPicksEnd, stale, type BridgeKey } from './bridge'
 import { parsePubKey } from './pubkey'
 import keys from './testdata/pubkeys.json'
 
@@ -70,6 +70,19 @@ describe('bridgeKey', () => {
     expect(calls.some((c) => c.path === '/api/sessions/prepare')).toBe(false)
   })
 
+  it('reuses my live session of a per-owner agent, found among its keys', async () => {
+    const { api, calls } = fetcher({
+      '/api/config': config({ perOwner: true, keys: [key('payee').address, AGENT.address] }),
+      ['/api/sessions?account=' + OWNER]: [[200, { sessions: [{ address: AGENT.address, expired: false, expiresAt: EXP, spendLimit: '9ugnot' }] }]],
+    })
+    expect(await bridgeKey(api, cfg, 'bot', OWNER, EXP - 10)).toMatchObject({ reuse: true, address: AGENT.address })
+    expect(calls.some((c) => c.path === '/api/sessions/prepare')).toBe(false)
+  })
+
+  it('says when the agent takes keys from its owners only', () => {
+    expect(bridgeError(new ApiError(403, 'x', 'not_allowed'), OWNER)).toBe('This agent takes keys from its listed owners only. Pick another agent.')
+  })
+
   it('says who holds a bound agent', async () => {
     const { api } = fetcher({
       '/api/config': config({ bound: true, master: OTHER, address: AGENT.address }),
@@ -132,5 +145,14 @@ describe('bridge key terms', () => {
     const exp = (calls[1]!.body as { expiresAt: number }).expiresAt
     expect(exp).toBeGreaterThanOrEqual(before + 3000)
     expect(exp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 3000)
+  })
+})
+
+describe('bridgeAgentOf', () => {
+  it('finds the agent by its key or any of its per-owner keys', () => {
+    const c = { bridgeAgents: [{ name: 'a', label: 'A', bound: true, address: OWNER }, { name: 'b', label: 'B', bound: false, perOwner: true, keys: [AGENT.address] }] } as AppConfig
+    expect(bridgeAgentOf(c, OWNER)?.name).toBe('a')
+    expect(bridgeAgentOf(c, AGENT.address)?.name).toBe('b')
+    expect(bridgeAgentOf(c, OTHER)).toBeUndefined()
   })
 })

@@ -77,10 +77,14 @@ export interface PayingAgent {
   stats: AgentStats | null
 }
 
-// DemoInfo is the bridge-run demo agent; address is empty while unbound.
+// DemoInfo is the bridge-run demo agent as one owner sees it: address is
+// its key from that owner, empty when it holds none.
 export interface DemoInfo {
   client: string
   address?: string
+  hosted?: Array<{ owner: string; address: string }> // the hosted demo's owners' keys
+  open?: boolean // any owner may give it a key; otherwise only owners
+  owners?: string[]
   payee?: string
   injection: string // the payee the prompt-injection beat tries
   inference: string
@@ -132,6 +136,9 @@ export interface BridgeAgent {
   maxTtlSeconds?: number // longest key it takes
   ownerMaxTtlSeconds?: number // longest key it takes from owners
   owners?: string[]
+  perOwner?: boolean // one key per owner; bound/address/master are the asking owner's
+  ownersOnly?: boolean // takes keys from owners only
+  keys?: string[] // perOwner: every bound key
 }
 
 // PreparedSession is a key the bridge drew for a bridge agent, waiting for
@@ -360,7 +367,7 @@ export function createApi(f: Fetch = (...a) => fetch(...a)) {
       post<PreparedSession>(f, '/api/sessions/prepare', replaces ? { agent, master, expiresAt, replaces } : { agent, master, expiresAt }),
     commitSession: (agent: string, address: string) => post<BridgeAgent>(f, '/api/sessions/commit', { agent, address }),
     agents: () => must(get<{ agents: DirectoryAgent[]; bridgeAgents?: PayingAgent[] }>(f, '/api/agents'), 'agents'),
-    demo: () => must(get<DemoInfo>(f, '/api/demo'), 'demo agent'),
+    demo: (owner?: string) => must(get<DemoInfo>(f, '/api/demo' + (owner ? '?owner=' + q(owner) : '')), 'demo agent'),
     hire: (grant: string, prompt: string) => post<Hired>(f, '/api/demo/hire', { grant, prompt }),
     pay: (grant: string, payee: string, amount: string, paymentId?: string) =>
       post<Paid>(f, '/api/demo/pay', paymentId ? { grant, payee, amount, paymentId } : { grant, payee, amount }),

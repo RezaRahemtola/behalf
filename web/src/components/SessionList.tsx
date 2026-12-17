@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type { SessionInfo } from '../lib/api'
-import { MAX_SESSIONS } from '../lib/bridge'
+import { bridgeAgentOf, MAX_SESSIONS } from '../lib/bridge'
 import { formatDate } from '../lib/grantForm'
 import { behalfScoped } from '../lib/msgs'
 import { revokeKey } from '../lib/owner'
@@ -86,7 +86,7 @@ function SessionRow({ s, grants, onChange, canRevoke, detail }: { s: SessionInfo
   const [confirm, setConfirm] = useState(false)
   const limit = ugnot(s.spendLimit)
   const used = ugnot(s.spendUsed)
-  const bridge = cfg?.bridgeAgents?.find((a) => a.address === s.address)
+  const bridge = bridgeAgentOf(cfg, s.address)
   const name = bridge
     ? bridge.label
     : s.bridgeManaged

@@ -15,6 +15,7 @@ import { toGnot2 } from '../lib/units'
 import { useLoad } from '../lib/useLoad'
 import { useNow } from '../lib/useNow'
 import { useWallet } from '../wallet'
+import { bridgeAgentOf } from '../lib/bridge'
 
 export function Approvals() {
   return (
@@ -203,7 +204,7 @@ function RequestCard({
   const wrongAccount = !unknownApprover && address !== req.approver
   const blocked = unknownApprover || wrongAccount
   const who = (a: string) => (a === address ? 'You' : <Address value={a} />)
-  const hosted = cfg?.bridgeAgents?.find((a) => a.address === req.agent)?.label
+  const hosted = bridgeAgentOf(cfg, req.agent)?.label
 
   const run = async (approve: boolean) => {
     setChoice(approve ? 'approve' : 'reject')

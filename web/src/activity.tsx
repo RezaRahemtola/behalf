@@ -51,8 +51,10 @@ interface Inbox {
   error: unknown
 }
 
-export function ActivityProvider({ children, Source }: { children: ReactNode; Source?: EventSourceCtor }) {
-  const { api, address } = useWallet()
+// watch follows that account instead of the connected one.
+export function ActivityProvider({ children, Source, watch }: { children: ReactNode; Source?: EventSourceCtor; watch?: string }) {
+  const { api, address: me } = useWallet()
+  const address = watch ?? me
   // State is tagged with the address it belongs to; another address reads
   // as empty.
   const [feed, setFeed] = useState<Feed | null>(null)

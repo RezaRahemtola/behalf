@@ -16,7 +16,15 @@ const SELLER = key('payee').address
 const ESCROW = 'gno.land/r/' + OWNER + '/behalf/v0'
 const INFER = 'gno.land/r/' + OWNER + '/agents/inference/v0'
 
-const demo = { client: 'app-agent', address: AGENT, payee: SELLER, injection: MALLORY, inference: INFER, perHour: 30 }
+const HOST = key('approver').address
+const HOST_KEY = key('child').address
+const demo = { client: 'app-agent', address: AGENT, payee: SELLER, injection: MALLORY, inference: INFER, perHour: 30, open: true }
+const hostedGrant: Grant = {
+  id: 9, owner: HOST, agent: HOST_KEY, keyType: 'session', approver: HOST, parent: 0, root: 9,
+  rules: `approve_above=2000000;budget=5000000;max=3000000;payees=${INFER},${SELLER}`,
+  spent: 0, periodSpent: 0, periodCount: 0, deposit: 5_000_000, paid: 0, held: 0, revoked: false,
+  children: [], expires: 4102444800, ap2Mandate: '', ap2Verifier: '', ap2Live: '', free: 5_000_000,
+}
 const config = (on = true) => ({
   chainId: 'dev', rpcPublic: 'http://127.0.0.1:26657', gnoweb: 'http://127.0.0.1:8888', escrow: ESCROW, agentsRealm: '', namespace: OWNER,
   gas: {}, agents: [{ name: 'inference', realm: INFER, paid: true }],
@@ -67,6 +75,8 @@ interface World {
   keyLive?: boolean
   hireFails?: boolean
   approvals?: unknown[]
+  demo?: object // the agent as the connected owner (or nobody) sees it
+  wallet?: boolean
 }
 
 function setup(w: World = {}) {
@@ -76,7 +86,11 @@ function setup(w: World = {}) {
   const grants = w.grants ?? [grant]
   const routes: Record<string, () => unknown> = {
     '/api/config': () => config(w.on ?? true),
-    '/api/demo': () => demo,
+    ['/api/demo?owner=' + OWNER]: () => ({ ...demo, ...w.demo }),
+    '/api/demo': () => ({ ...demo, address: undefined, ...w.demo }),
+    ['/api/grants?owner=' + HOST]: () => ({ grants: [{ id: '9', root: '9', parent: '0', depth: 0 }] }),
+    '/api/grants/9': () => hostedGrant,
+    ['/api/approvals?approver=' + HOST]: () => ({ approver: HOST, approvals: [] }),
     ['/api/approvals?approver=' + OWNER]: () => ({ approver: OWNER, approvals: w.approvals ?? [] }),
     ['/api/grants?owner=' + OWNER]: () => ({ grants: grants.map((g) => ({ id: String(g.id), root: String(g.id), parent: '0', depth: 0 })) }),
     '/api/grants/7': () => grant,
@@ -112,6 +126,7 @@ function setup(w: World = {}) {
       return new Response(JSON.stringify(r()), { status: 200 })
     }),
   )
+  if (w.wallet === false) return Object.assign(posts, { reads })
   window.adena = {
     AddEstablish: async () => ok('CONNECTION_SUCCESS'),
     AddNetwork: async () => ok('ADD_NETWORK_SUCCESS'),
@@ -151,6 +166,44 @@ describe('Demo', () => {
     at('/demo')
     expect(await screen.findByText('Open a grant for the demo agent')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Hire inference' })).toBeNull()
+  })
+
+  it('says when the agent takes keys from its owners only', async () => {
+    setup({ grants: [], demo: { open: false } })
+    at('/demo')
+    expect(await screen.findByText('No hosted demo running')).toBeInTheDocument()
+  })
+
+  it('runs on the hosted grant without a wallet', async () => {
+    const posts = setup({ wallet: false, demo: { hosted: [{ owner: HOST, address: HOST_KEY }] } })
+    at('/demo')
+    const pane = await agentPane()
+    const owner = screen.getByRole('region', { name: 'Owner' })
+    expect(owner).toHaveTextContent('Hosted')
+    expect(owner).toHaveTextContent('Its owner decides any approval request')
+    expect(screen.getByRole('link', { name: 'Hosted grant #9' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Connect Adena to use your own grant' })).toBeInTheDocument()
+    fireEvent.click(within(pane).getByRole('button', { name: 'Hire inference' }))
+    expect(await within(pane).findByText('Paid 0.10 GNOT · answer received')).toBeInTheDocument()
+    expect(posts[0]!.body.grant).toBe('9')
+    // The dataset is priced within the threshold: nobody here can approve.
+    expect(within(pane).getByRole('button', { name: 'Buy dataset · 0.5 GNOT' })).toBeInTheDocument()
+    await vi.waitFor(() => expect(FakeSource.last?.url).toContain(HOST))
+  })
+
+  it('runs on the hosted grant until the connected owner has their own', async () => {
+    setup({ grants: [], demo: { hosted: [{ owner: HOST, address: HOST_KEY }] } })
+    at('/demo')
+    expect(await screen.findByRole('link', { name: 'Use your own grant' })).toHaveAttribute('href', '/grants/new')
+    expect(screen.getByRole('link', { name: 'Hosted grant #9' })).toBeInTheDocument()
+  })
+
+  it('picks the connected owner’s own grant over the hosted one', async () => {
+    setup({ demo: { hosted: [{ owner: HOST, address: HOST_KEY }] } })
+    at('/demo')
+    const picker = await screen.findByRole('combobox', { name: 'Grant' })
+    expect(screen.getByRole('region', { name: 'Owner' })).toHaveTextContent('You')
+    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Grant #7', 'Hosted grant #9'])
   })
 
   it('hires inference and shows the answer, the payment and the owner’s side', async () => {
@@ -263,6 +316,11 @@ describe('datasetAmount', () => {
     expect(datasetAmount(r('approve_above=2000000;max=3000000'))).toBe(2_400_000n)
     expect(datasetAmount(r('approve_above=950000;max=1000000'))).toBe(1_000_000n)
     expect(datasetAmount(r('approve_above=10'))).toBe(20_000n)
+  })
+  it('stays within the threshold on a hosted grant', () => {
+    expect(datasetAmount(r('approve_above=2000000;max=3000000'), true)).toBe(500_000n)
+    expect(datasetAmount(r('approve_above=200000'), true)).toBe(200_000n)
+    expect(datasetAmount(null, true)).toBe(500_000n)
   })
   it('falls back to 2.5 GNOT, capped by the max and raised to the min', () => {
     expect(datasetAmount(null)).toBe(2_500_000n)
