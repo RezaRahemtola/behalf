@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { Address } from '../components/Copy'
 import { ConnectGate } from '../components/ConnectGate'
 import { Field, GnotInput, PeriodInput, TextInput, inputClass } from '../components/forms'
@@ -16,7 +16,10 @@ import {
   dayEnd,
   formatDate,
   labelsFor,
+  demoGrantForm,
+  halfOf,
   newGrantForm,
+  type DemoPrefill,
   STEP_FIELDS,
   type AgentKind,
   type CheckedGrant,
@@ -69,7 +72,10 @@ function Wizard() {
   // never changes who signs or who the default approver is.
   const [owner, setOwner] = useState(address!)
   const me = owner
-  const [form, setForm] = useState<GrantForm>(() => newGrantForm(new Date(), sessionLimitGnot(cfg)))
+  const demo = (useLocation().state as { demo?: DemoPrefill } | null)?.demo
+  const freshForm = () => (demo ? demoGrantForm(new Date(), sessionLimitGnot(cfg), demo) : newGrantForm(new Date(), sessionLimitGnot(cfg)))
+  const [form, setForm] = useState<GrantForm>(freshForm)
+  const [approveTouched, setApproveTouched] = useState(!!demo)
   const [depositLinked, setDepositLinked] = useState(true)
   const [step, setStep] = useState(0)
   const [shown, setShown] = useState<boolean[]>([false, false])
@@ -92,7 +98,8 @@ function Wizard() {
 
   const startOver = () => {
     setOwner(address!)
-    setForm(newGrantForm(new Date(), sessionLimitGnot(cfg)))
+    setForm(freshForm())
+    setApproveTouched(!!demo)
     setDepositLinked(true)
     setShown([false, false])
     setBridge(null)
@@ -102,13 +109,16 @@ function Wizard() {
   const checked = useMemo(() => checkGrant(form, me, undefined, key, bridgeTtl, pickEnd), [form, me, key, bridgeTtl, pickEnd])
   const labels: Labels = labelsFor(me, cfg)
 
-  const set = <K extends keyof GrantForm>(k: K, v: GrantForm[K]) =>
+  const set = <K extends keyof GrantForm>(k: K, v: GrantForm[K]) => {
+    if (k === 'approveAbove') setApproveTouched(true)
     setForm((f) => {
       const next = { ...f, [k]: v }
       if (k === 'budget' && depositLinked) next.deposit = v as string
+      if (k === 'maxPerCall' && !approveTouched) next.approveAbove = halfOf(v as string) ?? f.approveAbove
       if (k === 'payees') next.charge = f.charge.filter((c) => (v as string[]).includes(c))
       return next
     })
+  }
 
   const stepErrors = (i: number) => STEP_FIELDS[i]!.filter((k) => checked.errors[k])
   const err = (k: FieldName) => (shown[step] ? checked.errors[k] : undefined)

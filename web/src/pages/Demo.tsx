@@ -11,7 +11,7 @@ import { approvalsOf, deniedReason, grantOf } from '../lib/activity'
 import { shortAddress } from '../lib/address'
 import { ApiError, type Api, type DemoInfo, type Hired, type StreamEvent } from '../lib/api'
 import { cn } from '../lib/cn'
-import { formatDate, formatTime, parseStored, payeeLabel, type Labels, labelsFor } from '../lib/grantForm'
+import { DEMO_GRANT, formatDate, formatTime, type DemoPrefill, parseStored, payeeLabel, type Labels, labelsFor } from '../lib/grantForm'
 import type { Rules } from '../lib/rules'
 import { grantStatus, loadRoots, type RootGrant } from '../lib/grants'
 import { toGnot, toGnot2 } from '../lib/units'
@@ -56,7 +56,7 @@ export function datasetAmount(r: Rules | null, within = false): bigint {
 // HOSTED_DATASET_AMOUNT is the dataset's price on a hosted grant: it is held
 // until reclaimed, so it stays small.
 const HOSTED_DATASET_AMOUNT = 500_000n
-const DEFAULT_PROMPT = 'Summarize this week’s Gno.land news in three bullets.'
+const DEFAULT_PROMPT = 'In three sentences, explain why an AI agent should pay through a spending grant with on-chain limits instead of holding a wallet key.'
 
 export function Demo() {
   const { cfg } = useWallet()
@@ -252,10 +252,12 @@ function Setup({ agent }: { agent: DemoInfo }) {
       <h2 className="text-lg font-semibold">Open a grant for the demo agent</h2>
       <p>
         Agent <span className="font-medium">{label}</span> · Payees: {inference}
-        {agent.payee && <>, dataseller</>} · Budget 5 GNOT · Max 3 GNOT/payment · Approval above 2 GNOT
+        {agent.payee && <>, dataseller</>} · Budget {DEMO_GRANT.budget} GNOT · {DEMO_GRANT.periodBudget} GNOT/day · Max {DEMO_GRANT.maxPerCall} GNOT/payment · Approval above {DEMO_GRANT.approveAbove} GNOT
       </p>
       <div className="mt-1">
-        <ButtonLink to="/grants/new">Open demo grant</ButtonLink>
+        <ButtonLink to="/grants/new" state={{ demo: { bridgeAgent: agent.client, payees: [agent.inference, ...(agent.payee ? [agent.payee] : [])] } satisfies DemoPrefill }}>
+          Open demo grant
+        </ButtonLink>
       </div>
     </Box>
   )

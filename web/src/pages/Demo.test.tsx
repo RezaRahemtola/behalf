@@ -159,6 +159,7 @@ describe('Demo', () => {
     at('/demo')
     expect(await screen.findByText('Open a grant for the demo agent')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open demo grant' })).toHaveAttribute('href', '/grants/new')
+    expect(screen.getByText(/Budget 3 GNOT · 2 GNOT\/day · Max 1 GNOT\/payment · Approval above 0.5 GNOT/)).toBeInTheDocument()
   })
 
   it('asks for a new grant once the owner revoked the agent’s key', async () => {

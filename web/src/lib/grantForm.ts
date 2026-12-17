@@ -67,6 +67,29 @@ export function newGrantForm(now = new Date(), sessionLimit = '5'): GrantForm {
   }
 }
 
+// DEMO_GRANT is the limits the demo's "Open demo grant" prefills, in GNOT.
+export const DEMO_GRANT = { budget: '3', periodBudget: '2', maxPerCall: '1', approveAbove: '0.5' } as const
+
+export interface DemoPrefill {
+  bridgeAgent: string
+  payees: string[]
+}
+
+export function demoGrantForm(now: Date, sessionLimit: string, p: DemoPrefill): GrantForm {
+  const { budget, periodBudget, maxPerCall, approveAbove } = DEMO_GRANT
+  return {
+    ...newGrantForm(now, sessionLimit),
+    agentKind: 'bridge', bridgeAgent: p.bridgeAgent, budget, deposit: budget, periodBudget, period: 'day',
+    maxPerCall, approveAbove, payees: p.payees,
+  }
+}
+
+// halfOf is half of a GNOT amount as typed, or null when it isn't a positive amount.
+export function halfOf(gnot: string): string | null {
+  const u = toUgnot(gnot)
+  return u === null || u <= 0n ? null : toGnot(u / 2n)
+}
+
 export interface Agent {
   address: string
   keyType: 'session' | 'account'

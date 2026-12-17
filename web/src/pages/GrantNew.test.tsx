@@ -82,7 +82,9 @@ async function fillToReview() {
 
   fireEvent.change(screen.getByLabelText('Spend up to'), { target: { value: '12' } })
   expect(screen.getByLabelText('Deposit')).toHaveValue('12')
-  fireEvent.change(screen.getByLabelText('Per payment'), { target: { value: '2' } })
+  fireEvent.change(screen.getByLabelText('Per payment'), { target: { value: '1' } })
+  expect(screen.getByLabelText('Approval threshold')).toHaveValue('0.5')
+  fireEvent.change(screen.getByLabelText('Approval threshold'), { target: { value: '2' } })
   fireEvent.click(screen.getByRole('button', { name: 'Review' }))
   expect(screen.getByText('Add at least one payee.')).toBeInTheDocument()
   expect(screen.getByText('Approval threshold must be below max per payment.')).toBeInTheDocument()
